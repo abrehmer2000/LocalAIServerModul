@@ -48,7 +48,7 @@ func setup(t *testing.T) *fixture {
 		t.Fatal(err)
 	}
 	h := sha256.Sum256([]byte(key))
-	c := config.Config{Listen: "127.0.0.1:1", Database: filepath.Join(dir, "audit.db"), TLSCert: filepath.Join(pkiDir, "gateway.crt"), TLSKey: filepath.Join(pkiDir, "gateway.key"), ControlCACert: filepath.Join(pkiDir, "ca.crt"), ControlCAKey: filepath.Join(pkiDir, "ca.key"), Keys: []config.Key{{ID: "app", SHA256: hex.EncodeToString(h[:])}}, TimeoutSeconds: 10, MaxBodyBytes: 4096, MaxOutputTokens: 128}
+	c := config.Config{Listen: "127.0.0.1:1", Database: filepath.Join(dir, "audit.db"), TLSCert: filepath.Join(pkiDir, "gateway.crt"), TLSKey: filepath.Join(pkiDir, "gateway.key"), ControlCACert: filepath.Join(pkiDir, "ca.crt"), ControlCAKey: filepath.Join(pkiDir, "ca.key"), Keys: []config.Key{{ID: "app", SHA256: hex.EncodeToString(h[:])}}, TimeoutSeconds: 10, QueueWaitSeconds: 1, MaxBodyBytes: 4096, MaxOutputTokens: 128}
 	store, err := audit.Open(c.Database)
 	if err != nil {
 		t.Fatal(err)
@@ -128,7 +128,7 @@ func TestEnrollmentTLSReadinessRevocationAndRestart(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(f.dir, "replay.json")); !os.IsNotExist(err) {
 		t.Fatal("failed join wrote state")
 	}
-	f.chat(503)
+	f.chat(429)
 	ready := true
 	var mu sync.Mutex
 	engine := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -214,7 +214,7 @@ func TestEnrollmentTLSReadinessRevocationAndRestart(t *testing.T) {
 	if err = runner.Heartbeat(context.Background(), false); err != nil {
 		t.Fatal(err)
 	}
-	f.chat(503)
+	f.chat(429)
 	mu.Lock()
 	ready = true
 	mu.Unlock()
@@ -238,7 +238,7 @@ func TestEnrollmentTLSReadinessRevocationAndRestart(t *testing.T) {
 	if err = f.store.Revoke(context.Background(), n.ID, "local-os:test"); err != nil {
 		t.Fatal(err)
 	}
-	f.chat(503)
+	f.chat(429)
 	if err = runner.Heartbeat(context.Background(), true); err == nil {
 		t.Fatal("revoked device accepted")
 	}
