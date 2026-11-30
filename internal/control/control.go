@@ -103,7 +103,6 @@ func (s *Service) TLSConfig() *tls.Config {
 	return &tls.Config{MinVersion: tls.VersionTLS12, ClientAuth: tls.VerifyClientCertIfGiven, ClientCAs: s.clientTLS.ClientCAs}
 }
 func (s *Service) add(n config.Node) error {
-	s.rev.invalidate() // the device row exists already; make sure the cache sees it
 	tlsConfig := s.clientTLS.Clone()
 	tlsConfig.VerifyConnection = func(cs tls.ConnectionState) error {
 		if len(cs.PeerCertificates) == 0 || cs.PeerCertificates[0].Subject.CommonName != "node:"+n.ID {
@@ -206,7 +205,6 @@ func (s *Service) heartbeat(w http.ResponseWriter, r *http.Request) {
 	defer s.mu.Unlock()
 	n, _, err := s.authenticate(r)
 	if err != nil {
-		s.rev.invalidate() // a rejected device may have been revoked out of process
 		deny(w, 401)
 		return
 	}

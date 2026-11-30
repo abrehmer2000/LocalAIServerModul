@@ -2,35 +2,42 @@ package control
 
 import (
 	"context"
+	"errors"
 	"testing"
-
-	"localaiserver/internal/audit"
-	"localaiserver/internal/config"
 )
 
 type fakeStore struct {
-	calls int
-	devs  []audit.Device
+	calls  int
+	active map[string]bool
+	err    error
 }
 
-func (f *fakeStore) Devices(context.Context) ([]audit.Device, error) { f.calls++; return f.devs, nil }
+func (f *fakeStore) Active(_ context.Context, id string) (bool, error) {
+	f.calls++
+	return f.active[id], f.err
+}
 
-func TestRevocationCacheAvoidsDB(t *testing.T) {
-	st := &fakeStore{devs: []audit.Device{{Node: config.Node{ID: "n"}}}}
+func TestRevocationsCheckStoreAndStaySticky(t *testing.T) {
+	st := &fakeStore{active: map[string]bool{"n": true}}
 	var r revocations
-	for i := 0; i < 100; i++ {
-		if !r.authorized(st, "n") {
-			t.Fatal("expected authorized")
-		}
+	if !r.authorized(st, "n") {
+		t.Fatal("expected authorized")
 	}
-	if st.calls != 1 {
-		t.Fatalf("store read %d times", st.calls)
+	st.active["n"] = false // revoked out of process: must apply on the next check
+	if r.authorized(st, "n") {
+		t.Fatal("out-of-process revocation not applied immediately")
 	}
-	r.markRevoked("n")
-	if r.authorized(st, "n") || st.calls != 1 {
-		t.Fatalf("revoked node still authorized or DB read (calls=%d)", st.calls)
+	st.active["n"], st.err = true, nil
+	calls := st.calls
+	if r.authorized(st, "n") || st.calls != calls {
+		t.Fatal("revoked device became authorized again or store was re-read")
 	}
-	if r.authorized(st, "missing") {
-		t.Fatal("unknown device authorized")
+	r.markRevoked("m")
+	if r.authorized(st, "m") {
+		t.Fatal("admin revocation not applied")
+	}
+	st.err = errors.New("db down")
+	if r.authorized(st, "x") {
+		t.Fatal("read failure must deny")
 	}
 }

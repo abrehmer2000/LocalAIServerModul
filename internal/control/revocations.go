@@ -3,61 +3,46 @@ package control
 import (
 	"context"
 	"sync"
-	"time"
-
-	"localaiserver/internal/audit"
 )
 
-// revocationTTL bounds how long an out-of-process revocation (CLI) can go unnoticed;
-// revocations made through the admin API take effect immediately via markRevoked.
-const revocationTTL = 2 * time.Second
-
-type deviceLister interface {
-	Devices(ctx context.Context) ([]audit.Device, error)
+type deviceChecker interface {
+	Active(ctx context.Context, id string) (bool, error)
 }
 
-// revocations caches device revocation state so the pool's authorized callback is a map
-// lookup under a mutex instead of a full device-table read per dispatch.
+// revocations answers the pool's authorized callback. Every check is an indexed point
+// lookup in the store (never a full device-table read), so a revocation made by another
+// process such as the CLI takes effect on the next node selection. Revocations seen once
+// are remembered so a revoked device never becomes authorized again, even if a later
+// read fails.
 type revocations struct {
 	mu      sync.Mutex
-	known   map[string]bool // device ID -> revoked
-	loaded  time.Time
-	reloads int // number of store reads (observable in tests)
+	revoked map[string]bool
 }
 
 func (r *revocations) markRevoked(id string) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if r.known == nil {
-		r.known = map[string]bool{}
+	if r.revoked == nil {
+		r.revoked = map[string]bool{}
 	}
-	r.known[id] = true
+	r.revoked[id] = true
 }
 
-// invalidate forces the next lookup to re-read the store.
-func (r *revocations) invalidate() {
+// authorized reports whether device id is enrolled and not revoked. A failed read is
+// treated as unauthorized.
+func (r *revocations) authorized(store deviceChecker, id string) bool {
 	r.mu.Lock()
-	r.loaded = time.Time{}
+	known := r.revoked[id]
 	r.mu.Unlock()
-}
-
-// authorized reports whether device id exists and is not revoked. Unknown state after a
-// failed read is treated as unauthorized.
-func (r *revocations) authorized(store deviceLister, id string) bool {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	if r.known == nil || time.Since(r.loaded) > revocationTTL {
-		devices, err := store.Devices(context.Background())
-		if err != nil {
-			return false
-		}
-		r.reloads++
-		fresh := make(map[string]bool, len(devices))
-		for _, d := range devices {
-			fresh[d.Node.ID] = d.Revoked || r.known[d.Node.ID] // never un-revoke
-		}
-		r.known, r.loaded = fresh, time.Now()
+	if known {
+		return false
 	}
-	revoked, exists := r.known[id]
-	return exists && !revoked
+	active, err := store.Active(context.Background(), id)
+	if err != nil {
+		return false
+	}
+	if !active {
+		r.markRevoked(id)
+	}
+	return active
 }
