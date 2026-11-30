@@ -3,6 +3,19 @@
 Erste Implementierung eines OpenAI-kompatiblen Gateways für getrennte Kundeninstallationen.
 Go, SQLite und vorhandene Inferenz-Engines; keine Usecase-Bewertung, keine Software-Lizenzprüfung, keine Telemetrie.
 
+## Installation ohne Terminal
+
+Der einfachste Weg: **Code → Download ZIP**, entpacken, im Ordner
+[`installer`](installer/README.md) die Startdatei für das eigene System
+doppelklicken. Der Installer baut KI-Basis aus diesem Quellcode, lädt die
+KI-Laufzeit und richtet Zentrale und KI-Server ein, ohne Administratorrechte.
+Ebenso lässt sich der Rechner mit einer bestehenden Zentrale verbinden.
+Aktualisieren und Deinstallieren gehen auf demselben Weg. Die Anleitung mit
+Bildern steht in [installer/README.md](installer/README.md).
+
+Die übrigen Wege unten (Pilotpakete, Befehlszeile, SSH-Assistent) bleiben für
+Administratoren, Server ohne Desktop und Automatisierung bestehen.
+
 ## Geführte Einrichtung
 
 Für die Bedienung ohne eingegebene Terminalbefehle siehe

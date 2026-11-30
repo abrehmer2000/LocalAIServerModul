@@ -1,14 +1,20 @@
 # KI-Basis installieren
 
-Du brauchst kein Terminal und musst nichts eintippen.
+Du brauchst kein Terminal und musst nichts eintippen. Es werden keine
+Administratorrechte benötigt.
+
+## 1. Herunterladen und entpacken
 
 1. Auf GitHub oben rechts **Code → Download ZIP** wählen.
 2. Die ZIP-Datei entpacken.
    - **Windows:** Rechtsklick auf die ZIP-Datei → **Alle extrahieren**.
    - **Mac:** Doppelklick auf die ZIP-Datei.
    - **Linux:** Rechtsklick → **Hier entpacken**.
-3. Im entpackten Ordner diesen Ordner `installer` öffnen und die passende Datei
-   starten:
+
+## 2. Startdatei öffnen
+
+Im entpackten Ordner diesen Ordner `installer` öffnen und die passende Datei
+starten:
 
 | System | Datei | Starten |
 |---|---|---|
@@ -16,11 +22,11 @@ Du brauchst kein Terminal und musst nichts eintippen.
 | macOS | `KI-Basis installieren (Mac).command` | Doppelklick |
 | Linux (Desktop) | `KI-Basis installieren (Linux).sh` | Doppelklick bzw. Rechtsklick → **Als Programm ausführen** |
 
-Danach öffnet sich ein Fenster mit dem Fortschritt und kurz darauf der Browser.
-Das Fortschrittsfenster bitte geöffnet lassen, bis der Browser „abgeschlossen“
-meldet.
+Es öffnet sich ein Fenster mit dem Fortschritt und kurz darauf der Browser.
+**Das Fortschrittsfenster bitte geöffnet lassen**, bis der Browser „installiert“
+meldet. Wer es schließt, bricht die Installation ab.
 
-## Einmalige Sicherheitsabfrage
+### Einmalige Sicherheitsabfrage
 
 Diese Vorabversion ist nicht von Apple oder Microsoft signiert. Dein System
 fragt deshalb **einmal** nach, ob die Startdatei geöffnet werden darf:
@@ -35,39 +41,49 @@ fragt deshalb **einmal** nach, ob die Startdatei geöffnet werden darf:
 
 Alles Weitere läuft ohne Rückfragen.
 
-## Was passiert dabei?
+## 3. Rolle wählen und installieren
 
-1. **Vorbereiten:** Der Installer lädt die Programmiersprache Go in einer fest
-   vorgegebenen Version von go.dev (etwa 70 MB) und prüft sie anhand einer
-   hinterlegten Prüfsumme. Stimmt sie nicht, wird sie gelöscht und die
-   Installation bricht ab. Mit Go baut er KI-Basis aus dem heruntergeladenen
-   Quellcode.
-2. **Rechner prüfen:** Arbeitsspeicher, freier Speicherplatz und Grafikkarte
-   werden gemessen. Du siehst, wie gut dein Rechner für das Standardmodell
-   geeignet ist. Das ist eine Empfehlung, keine Sperre.
-3. **Installieren** (erst nach deinem Klick):
-   - Die KI-Laufzeit [llama.cpp](https://github.com/ggml-org/llama.cpp) wird
-     in einer fest vorgegebenen, per Prüfsumme gesicherten Version geladen.
-     Je nach Grafikkarte sind das 12 bis etwa 780 MB (NVIDIA).
-   - Die Laufzeit wird probeweise gestartet. Klappt die Variante für die
-     Grafikkarte nicht, wird automatisch die Variante für den Prozessor
-     verwendet.
-   - KI-Basis wird eingerichtet und mit Verknüpfungen versehen.
-   - **Alles auf diesem Rechner:**
-     - Die Zentrale wird eingerichtet.
-     - Dieser Rechner wird automatisch als KI-Server bei ihr angemeldet.
-     - Beides startet ab jetzt im Hintergrund, auch nach jeder Anmeldung am
-       Rechner.
-     - Die Installation gilt erst als erfolgreich, wenn die Zentrale den
-       Server als verbunden meldet.
-   - Zum Schluss werden die nicht mehr benötigten Arbeitsdateien gelöscht.
-4. **„KI-Basis öffnen“** zeigt die Zentrale, bereits angemeldet. Dort mit
-   einem Klick das Modell laden. Danach beantwortet KI-Basis Anfragen.
+Zuerst baut der Installer KI-Basis und prüft deinen Rechner. Das dauert beim
+ersten Mal einige Minuten. Danach siehst du, wie gut der Rechner für das
+Standardmodell geeignet ist. Das ist eine Empfehlung, keine Sperre.
 
-Dafür ist eine Internetverbindung nötig. Beim ersten Mal dauert es einige
-Minuten. Es werden **keine Administratorrechte** benötigt.
+<img src="docs/bilder/installer-1-bereit.png" alt="Bereit zur Installation: Prüfergebnis, Rollenwahl und der Knopf „Jetzt installieren“" width="480">
 
-## Wo liegt danach was?
+Wähle, wie dieser Rechner KI-Basis nutzen soll:
+
+- **Alles auf diesem Rechner** (empfohlen zum Ausprobieren):
+  - Zentrale und KI-Server laufen hier.
+  - Der Rechner wird automatisch bei seiner eigenen Zentrale angemeldet.
+  - Die Installation gilt erst als erfolgreich, wenn die Zentrale ihn als
+    verbunden meldet.
+- **Mit einer bestehenden Zentrale verbinden:**
+  - Dieser Rechner wird KI-Server für eine Zentrale an anderer Stelle.
+  - Oder er richtet von hier aus andere Linux-Server über SSH ein.
+  - Nach der Installation öffnet KI-Basis die Seite, auf der du die
+    Verbindungsdatei deiner Zentrale wählst. Diese Datei erzeugst du dort
+    unter „Server hinzufügen“.
+
+Nach **Jetzt installieren**:
+
+1. Die KI-Laufzeit [llama.cpp](https://github.com/ggml-org/llama.cpp) wird
+   geladen, in einer fest vorgegebenen, per Prüfsumme gesicherten Version.
+   - **Größe:** je nach Grafikkarte 12 MB bis etwa 780 MB (NVIDIA).
+   - **Probestart:** Die Laufzeit wird einmal gestartet. Klappt die Variante
+     für die Grafikkarte nicht, wird automatisch die Variante für den
+     Prozessor genommen.
+2. KI-Basis wird eingerichtet und startet ab jetzt bei jeder Anmeldung im
+   Hintergrund.
+3. Zum Schluss werden die nicht mehr benötigten Arbeitsdateien gelöscht.
+
+<img src="docs/bilder/installer-2-installation.png" alt="Installation läuft: Fortschritt mit Download-Anzeige der KI-Laufzeit" width="480">
+
+## 4. KI-Basis öffnen
+
+<img src="docs/bilder/installer-3-fertig.png" alt="KI-Basis ist installiert, mit dem Knopf „KI-Basis öffnen“" width="480">
+
+**KI-Basis öffnen** zeigt die Zentrale im Browser, bereits angemeldet. Dort
+lädst du mit einem Klick das Modell. Danach beantwortet KI-Basis Anfragen.
+Später öffnest du KI-Basis so:
 
 | System | Programm | Öffnen | Deinstallieren |
 |---|---|---|---|
@@ -75,30 +91,60 @@ Minuten. Es werden **keine Administratorrechte** benötigt.
 | macOS | `~/Applications/KI-Basis.app` | Spotlight oder Ordner „Programme“ deines Benutzers | „KI-Basis deinstallieren“ im selben Ordner |
 | Linux | `~/.local/share/KI-Basis` | Anwendungsmenü | Anwendungsmenü → „KI-Basis deinstallieren“ |
 
-„Öffnen“ startet KI-Basis, falls es nicht schon im Hintergrund läuft, und
-zeigt die Zentrale im Browser, bereits angemeldet. Stürzt die Zentrale oder
-der KI-Server ab, startet KI-Basis sie selbst wieder.
+„Öffnen“ startet KI-Basis, falls es nicht schon im Hintergrund läuft. Stürzt
+die Zentrale oder der KI-Server ab, startet KI-Basis sie selbst wieder.
+
+## Aktualisieren
+
+Eine neuere Version installierst du genauso: neue ZIP herunterladen und die
+Startdatei öffnen. Der Installer erkennt die bestehende Installation und
+schlägt die bisherige Rolle vor.
+
+<img src="docs/bilder/installer-4-aktualisieren.png" alt="Bereit zum Aktualisieren" width="480">
+
+Daten, Anmeldung und Einstellungen bleiben erhalten. Dabei passiert
+Folgendes:
+
+1. Vor der Aktualisierung werden deine Daten gesichert. Ausgenommen sind die
+   großen Modelldateien, weil sie sich neu laden lassen.
+2. Schlägt etwas fehl, kommen die bisherige Version und die gesicherten Daten
+   automatisch zurück, und KI-Basis läuft wie vorher.
+3. Die letzten drei Sicherungen bleiben in `backups/` im Datenordner liegen.
+
+## Deinstallieren
+
+<img src="docs/bilder/installer-5-deinstallieren.png" alt="KI-Basis deinstallieren, mit der Wahl, die Daten zu behalten" width="480">
+
+Die Deinstallation beendet KI-Basis und entfernt Programme, Verknüpfungen,
+Autostart und Arbeitsdateien. Deine Daten (Zugangsschlüssel,
+Audit-Protokoll, Modelle) bleiben stehen, außer du wählst ausdrücklich etwas
+anderes. Bei einer erneuten Installation werden sie wieder verwendet.
 
 Auf dem Mac bitte nicht nur die App in den Papierkorb legen: KI-Basis läuft im
 Hintergrund und startet bei der Anmeldung. „KI-Basis deinstallieren“ beendet
 und entfernt alles.
 
-Deine Daten (Zugangsschlüssel, Audit-Protokoll, Modelle) liegen getrennt
-davon im Benutzerordner für Einstellungen. Die Deinstallation lässt sie
-stehen, außer du wählst ausdrücklich etwas anderes. Bei einer erneuten
-Installation werden sie wieder verwendet.
+## Wo liegt was?
 
-## Stand dieser Version
+| | Windows | macOS | Linux |
+|---|---|---|---|
+| Daten | `%APPDATA%\KI-Basis` | `~/Library/Application Support/KI-Basis` | `~/.config/KI-Basis` |
+| Logs für den Support | `…\KI-Basis\logs` | `…/KI-Basis/logs` | `~/.config/KI-Basis/logs` |
+| Arbeitsdateien des Installers | `%LOCALAPPDATA%\KI-Basis\installer` | `~/Library/Caches/KI-Basis/installer` | `~/.cache/KI-Basis/installer` |
 
-Installation, „Alles auf diesem Rechner“, Hintergrundbetrieb mit Autostart
-und Deinstallation sind fertig. Noch nicht enthalten sind:
+## Was passiert technisch?
 
-- weitere Rollen („Mit bestehender Zentrale verbinden“, „Nur Verwaltung“),
-- Aktualisieren mit automatischem Rückweg.
+KI-Basis wird direkt aus dem heruntergeladenen Quellcode gebaut:
 
-Logs für den Support liegen im Datenordner unter `logs/`.
+1. Der Installer lädt die Programmiersprache Go in einer fest vorgegebenen
+   Version von go.dev (etwa 70 MB).
+2. Er prüft sie anhand einer im Quellcode hinterlegten Prüfsumme. Stimmt sie
+   nicht, wird die Datei gelöscht und die Installation bricht ab.
+3. Mit Go baut er die Programme.
 
-Sie folgen in den nächsten Schritten des
-[Implementierungsplans](docs/IMPLEMENTIERUNGSPLAN.md).
+Dafür ist eine Internetverbindung nötig. Go und alle Zwischendateien werden
+nach der Installation gelöscht.
 
-Für Entwickler: [Architektur des Installers](docs/ARCHITEKTUR.md).
+Für Entwickler: [Architektur des Installers](docs/ARCHITEKTUR.md) ·
+[Implementierungsplan](docs/IMPLEMENTIERUNGSPLAN.md) ·
+[Abnahme auf echten Rechnern](docs/ABNAHME.md).

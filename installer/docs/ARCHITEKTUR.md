@@ -47,22 +47,31 @@ Doppelklick auf Startdatei            KI-Basis installieren (….command/.sh/.cm
        1. Vorbereiten (automatisch)
             Kern, Windows-Programmstart und Linux-Agenten bauen → <Cache>/staging
             Rechner prüfen (Speicher, Platte, GPU) → Bewertung anzeigen
-       2. Warten auf „Jetzt installieren“
+       2. Rolle wählen („Alles auf diesem Rechner“ / „Mit Zentrale verbinden“),
+          „Jetzt installieren“ bzw. „Jetzt aktualisieren“
        3. Installieren
-            Laufendes KI-Basis beenden (Neuinstallation)
+            Laufendes KI-Basis beenden (Aktualisierung, Neuinstallation)
+            Daten sichern (nur Aktualisierung; ohne Modelldateien)
             KI-Laufzeit: Kandidaten nach Hardware (Metal → CUDA → Vulkan → CPU),
               laden, prüfen, entpacken, mit --version starten → staging/runtime
-            Programme: staging + Installer → <Root>.new → atomar nach <Root>
+            Programme: staging + Installer → <Root>.new → atomar nach <Root>,
+              die bisherige Version bleibt als <Root>.previous
             Verknüpfungen: Startmenü/Desktop + „Installierte Apps“ (Windows),
               Anwendungsmenü (Linux), App-Bundle + Deinstallations-App (macOS)
             Zentrale: vorübergehend starten (freie Ports, 3000/8443 bevorzugt)
             Agent: POST /admin/enroll → agent-bootstrap → dessen Agent beenden
-            Starten: launcher.json, Autostart, Wächter starten,
-              warten bis die Zentrale den Agenten als verbunden meldet
-            Abschluss: install.json schreiben, Arbeitsdateien löschen
+              (beide entfallen in der Rolle „Mit Zentrale verbinden“)
+            Starten: launcher.json, Autostart, Wächter starten, warten bis die
+              Zentrale den Agenten als verbunden meldet bzw. die Agent-Oberfläche antwortet
+            Abschluss: <Root>.previous verwerfen, alte Sicherungen ausdünnen,
+              install.json schreiben, Arbeitsdateien löschen
+          Fehler nach dem Austausch der Programme bei einer Aktualisierung:
+            Rückweg = KI-Basis beenden, <Root>.previous und Datensicherung
+            zurück, KI-Basis wieder starten, falls es lief
        4. „KI-Basis öffnen“ startet den Launcher
 
-Launcher (Verknüpfungen, App):   Wächter starten falls nötig → Zentrale angemeldet öffnen
+Launcher (Verknüpfungen, App):   Wächter starten falls nötig → Zentrale bzw.
+                                 Agent-Oberfläche angemeldet öffnen
 Launcher --background (Autostart): Zentrale + Agent überwachen, nach Absturz neu starten
 
 Deinstallieren: <Programmordner>/ki-basis-installer -uninstall
@@ -84,7 +93,7 @@ Abhängigkeiten zeigen nur von oben nach unten:
 | Programm | `cmd/installer` | Optionen, Modi (Installieren/Deinstallieren, interaktiv/unbeaufsichtigt), Dialogschleife, Konsolenausgabe |
 | | `cmd/launcher` | Öffnen (Doppelklick), Hintergrundbetrieb (Autostart), Status |
 | Dialog | `internal/wizard` | Zustandsautomaten der beiden Dialoge, alle Texte, beschreibt jeden Zustand als `webui.View` |
-| Ablauf | `internal/setup` | Macht aus den Bausteinen die sichtbaren Schritte, einschließlich „Alles auf diesem Rechner“ (`local.go`) |
+| Ablauf | `internal/setup` | Macht aus den Bausteinen die sichtbaren Schritte: Rollen (`local.go`), Aktualisieren und Rückweg (`update.go`), Deinstallation (`removal.go`) |
 | Betrieb | `internal/launcher` | Wächter, Neustart nach Absturz, Einzelinstanz-Sperre, lokale Steuerschnittstelle, Öffnen |
 | Oberfläche | `internal/webui` | Generische lokale Browseroberfläche, Zugriffsschutz |
 | Bausteine | `internal/bundle` | *Was* gebaut wird (Komponenten, Zielpfade) |
@@ -119,8 +128,12 @@ plattformneutral.
 Die Seite (`webui/assets`) kennt weder Texte noch Abläufe:
 
 1. Sie fragt `GET /api/view` ab und stellt das Ergebnis dar: Titel,
-   Zusammenfassung, Bewertungen, Schritte, Ankreuzfelder und Knöpfe.
-2. Ein Klick schickt `POST /api/action` mit den Ankreuzfeldern.
+   Zusammenfassung, Bewertungen, Auswahlgruppen, Ankreuzfelder, Knöpfe und
+   Schritte.
+2. Ein Klick schickt `POST /api/action` mit Auswahl und Ankreuzfeldern.
+
+Entscheidungen stehen vor der Schrittliste, damit sie ohne Scrollen sichtbar
+sind. Schritte, die für die gewählte Rolle nicht gelten, heißen „entfällt“.
 
 Alle Abläufe und deutschen Texte stehen damit in Go
 (`internal/wizard`), an einer Stelle und testbar. Ein neuer Dialog braucht
@@ -221,6 +234,13 @@ wie `agent-ui`. Das ist ein Fehler des Kerns gewesen, kein Installer-Code.
 | Für Go-Aufrufe zeigen `HOME`, `XDG_CONFIG_HOME` und `APPDATA` in den Cache. Unter Windows gilt das nur für den Go-Aufruf selbst. | Die Go-Toolchain schreibt Telemetrie-Zähler in den Benutzer-Konfigurationsordner. Der Installer selbst muss die echten Ordner sehen. |
 | Autostart: LaunchAgent (macOS), XDG-Autostart (Linux), `HKCU\…\Run` (Windows). | Die jeweils vorgesehenen Wege pro Benutzer, ohne Admin-Rechte. XDG statt systemd, weil es auf allen Desktops gleich funktioniert. |
 | macOS: eigene App „KI-Basis deinstallieren“. | Der Papierkorb allein ließe Hintergrundprozesse und LaunchAgent zurück. |
+| Zwei Rollen statt drei: „Alles auf diesem Rechner“ und „Mit einer bestehenden Zentrale verbinden“. Die zweite deckt auch „andere Server verwalten“ ab. | Der Kern hat für Verbinden und SSH-Einrichtung genau eine Oberfläche (`agent-ui`). Zwei Rollen, die dieselbe Seite öffnen, wären künstlich. |
+| Rollenwechsel, die die Verbindung brechen würden, werden mit Erklärung abgelehnt. | „Alles auf diesem Rechner“ mit einem fremd angemeldeten Agenten würde nie verbunden melden. Die Agent-Rolle mit einem Agenten der eigenen Zentrale verlöre seine Zentrale. |
+| Aktualisieren = dieselbe Startdatei. Bestehende Installation und Rolle werden erkannt. | Ein Weg für alles; keine zweite Update-Mechanik. |
+| Die Datensicherung entsteht bei gestoppten Diensten und ohne Modelldateien. Der konfigurierte Modellordner kommt aus `settings.json` des Agenten. | Konsistente SQLite-Dateien. Modelle sind mehrere GB groß und lassen sich neu laden. Ein verlegter Modellordner bleibt unberührt. |
+| Die bisherige Programmversion bleibt bis zum Abschluss als `.previous`. Der Rückweg stellt Programme **und** Daten wieder her. | Die neue Version kann Daten schon verändert haben. Nur beides zusammen ergibt einen sicheren Rückweg ohne ungetestetes Daten-Downgrade. |
+| Das Rückweg-Ergebnis erreicht den Dialog über eine Verhaltensschnittstelle (`UserHint()`), nicht über einen Fehlertyp aus `setup`. | `wizard` bleibt unabhängig von `setup`. Die Abhängigkeiten zeigen weiter nur nach unten. |
+| Go-Telemetrie wird in der umgeleiteten Konfiguration abgeschaltet (`go telemetry off`). | Sonst startet die Toolchain einen Hintergrundprozess, der nach dem Aufräumen wieder Dateien anlegt. |
 | Mac-Startdatei ist `.command`, keine `.app`. | Eine nicht signierte `.app` startet durch *App Translocation* aus einem Zufallspfad und fände den Quellcode nicht. |
 | Windows-Bootstrap: sichtbare Konsole, `curl.exe` und `tar.exe`, UTF-8 mit BOM. | Robuster als ein eigener PowerShell-Fortschrittsdialog. Beide Werkzeuge sind seit Windows 10 1803 enthalten. PowerShell 5.1 braucht das BOM für Umlaute. |
 | `.gitattributes` setzt Zeilenenden pro Dateityp. | „Download ZIP“ entsteht per `git archive`, das diese Attribute anwendet. |
@@ -247,8 +267,15 @@ wie `agent-ui`. Das ist ein Fehler des Kerns gewesen, kein Installer-Code.
        Agent-Anmeldung.
     3. Prüfung: Programme, Laufzeit, Verknüpfungen, Autostart, Registry bzw.
        App-Bundle, Wächter mit zwei laufenden Diensten.
-    4. Deinstallation, danach Prüfung, dass kein Prozess mehr läuft und
+    4. Aktualisierung über die laufende Installation, danach Prüfung von
+       Datensicherung und Diensten.
+    5. Deinstallation, danach Prüfung, dass kein Prozess mehr läuft und
        nichts zurückbleibt.
+  - **Rolle „Mit Zentrale verbinden“** (Linux): nur der Agent läuft; nach
+    der Deinstallation samt Daten bleibt nichts zurück.
+- **Manuell:** die Checkliste in [ABNAHME.md](ABNAHME.md) für alles, was
+  CI-Maschinen nicht können (Sicherheitsabfragen, GPU, Neustart, echtes
+  Modell).
 - **CI `Installer engine pin`:** Das llama.cpp-Manifest muss weiterhin
   den GitHub-Releases entsprechen (bei Änderungen und wöchentlich).
 

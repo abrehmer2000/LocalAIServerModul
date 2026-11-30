@@ -1,6 +1,7 @@
 # Implementierungsplan: Installation ohne Terminal
 
-Stand: 30.11.2026 · Status: Pakete 1–6 umgesetzt, Pakete 7–8 offen
+Stand: 30.11.2026 · Status: Pakete 1–8 umgesetzt; offen ist die manuelle Abnahme ([ABNAHME.md](ABNAHME.md)).
+Der Ist-Stand und seine Begründungen stehen in [ARCHITEKTUR.md](ARCHITEKTUR.md); die Abschnitte 1–9 zeigen die ursprüngliche Planung, Abweichungen fasst Abschnitt 10 zusammen.
 
 ## 1. Ziel
 
@@ -258,8 +259,8 @@ Jedes Paket ist für sich lieferbar und testbar.
 | **4** ✅ | Installation & Plattformintegration | Atomares Platzieren mit Erhalt der vorherigen Installation bei Fehlern, Verknüpfungen (Startmenü/Desktop, Anwendungsmenü, App-Bundle), Eintrag unter „Installierte Apps“, `install.json`, Aufräumen der Arbeitsdateien, Deinstallation mit Wahl „Daten behalten“. CI prüft den ganzen Lebenszyklus auf allen drei Systemen. **Offen:** manuelle Abnahme auf echten Desktops. **Verschoben:** Autostart nach Paket 5, weil sein Ziel der Launcher ist. |
 | **5** ✅ | Launcher + Autostart | Wächter mit Neustart nach Absturz, Einzelinstanz-Sperre, lokale Steuerschnittstelle, Windows-Job-Objekt; Doppelklick öffnet die Zentrale angemeldet; Autostart (LaunchAgent, XDG, `HKCU\…\Run`); Verknüpfungen zeigen auf den Launcher; native Fehlermeldungen. |
 | **6** ✅ | „Alles auf diesem Rechner“ | Zentrale vorübergehend starten → `POST /admin/enroll` → `agent-bootstrap` → Übergabe an den Wächter → Erfolg erst, wenn die Zentrale den Agenten als verbunden meldet. Wiederholbar (Ports, Zentrale, Anmeldung bleiben erhalten). Kleine Kernkorrektur: `agent-bootstrap` findet `llama-server.exe` unter Windows. **Offen:** Abnahme mit Modell und GPU auf echter Hardware. |
-| **7** | Weitere Rollen + Aktualisieren | Rollen „Mit Zentrale verbinden“ und „Nur Verwaltung“; Update mit `previous/` und automatischem Rückweg. |
-| **8** | Anleitung & Aufräumen | `installer/LIESMICH.md` mit Bildern je System; README-Einstieg verweist zuerst auf den Installer. Die alten Startskripte unter `packaging/` bleiben für Administratoren und CI-Pakete erhalten. |
+| **7** ✅ | Rollen + Aktualisieren | Zwei Rollen (siehe Abschnitt 10): „Alles auf diesem Rechner“ und „Mit einer bestehenden Zentrale verbinden“, mit Konfliktprüfung bei Rollenwechseln. Aktualisieren über dieselbe Startdatei: Datensicherung ohne Modelle, bisherige Version als `.previous`, automatischer Rückweg für Programme und Daten. CI prüft Aktualisierung und beide Rollen; der Rückweg ist per Unit-Test und lokal mit erzwungenem Fehler geprüft. |
+| **8** ✅ | Anleitung & Aufräumen | `installer/README.md` als Anleitung mit Bildern des echten Installers, Einstieg im Haupt-README, Abnahme-Checkliste `docs/ABNAHME.md`, Architektur und Plan auf dem Endstand. Die Startskripte unter `packaging/` bleiben für Administratoren und die CI-Pakete erhalten. |
 
 Reihenfolge: 1 → 2 → 3 → 4 → 5 → 6 ergibt die erste vollständig nutzbare
 Version. 7 und 8 folgen direkt danach.
@@ -335,3 +336,22 @@ Installer aber robuster:
 Code-Signatur und Notarisierung, automatische Update-Prüfung, Download-Webseite,
 `.dmg`/`.msi`/`.deb`-Pakete, Symbol in Menüleiste bzw. Infobereich (bräuchte cgo
 bzw. Xcode auf dem Zielrechner), Offline-Installationspaket.
+
+## 10. Abweichungen vom ursprünglichen Plan
+
+Jede Abweichung ist bewusst entschieden; die Begründungen im Einzelnen stehen
+in [ARCHITEKTUR.md](ARCHITEKTUR.md) unter „Bewusste Entscheidungen“.
+
+| Plan | Umsetzung | Warum |
+|---|---|---|
+| Installationsdatei je System, Signatur später | Startdatei im Quellcode-ZIP; Programme werden lokal aus dem Quellcode gebaut | Ohne Signatur blockieren Gatekeeper/SmartScreen lokal gebaute Programme nicht; installiert wird genau der heruntergeladene Stand |
+| `.desktop`-Startdatei unter Linux | ausführbares `.sh`, das sich selbst im Terminal öffnet | Aktuelle Dateimanager starten `.desktop` außerhalb fester Ordner nicht |
+| Fortschrittsdialog unter Windows (WinForms) | sichtbare Konsole wie auf Mac/Linux | robuster, kein Threading in PowerShell |
+| vorhandenes Go nutzen | immer die gepinnte Go-Version | reproduzierbar |
+| `toolchain.json`, `runtime-manifest.json` | zeilenbasiertes `toolchain.txt`; eingebettetes `internal/engine/manifest.json` | Skripte lesen es ohne Zusatzwerkzeuge; Installer nutzt genau das Manifest seines Quellbaums |
+| Autostart in Paket 4 | Paket 5 | sein Ziel ist der Launcher |
+| Symbol in Menüleiste/Infobereich | nicht umgesetzt (Abschnitt 9) | bräuchte cgo bzw. Xcode auf dem Zielrechner |
+| Drei Rollen | zwei Rollen | „Verbinden“ und „Verwalten“ sind im Kern dieselbe Oberfläche |
+| `LIESMICH.md` | `installer/README.md` | GitHub zeigt die README beim Öffnen des Ordners an |
+| keine Kernänderung | eine Korrektur: `agent-bootstrap` findet `llama-server.exe` unter Windows | Fehler des Kerns, kein Installer-Code |
+
