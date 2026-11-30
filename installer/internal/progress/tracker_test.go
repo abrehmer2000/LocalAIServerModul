@@ -71,3 +71,17 @@ func TestConcurrentUse(t *testing.T) {
 	}
 	wg.Wait()
 }
+
+func TestNoteSurvivesSuccessAndIsClearedOnRestart(t *testing.T) {
+	tr := twoSteps()
+	tr.Start("a")
+	tr.Note("a", "12 von 24 MB")
+	tr.Succeed("a")
+	if got := tr.Snapshot().Steps[0].Note; got != "12 von 24 MB" {
+		t.Fatalf("note after success %q", got)
+	}
+	tr.Start("a")
+	if got := tr.Snapshot().Steps[0].Note; got != "" {
+		t.Fatalf("note after restart %q", got)
+	}
+}

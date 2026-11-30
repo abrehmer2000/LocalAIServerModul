@@ -97,3 +97,16 @@ func TestFileReportsHTTPErrors(t *testing.T) {
 		t.Fatalf("error %v, want 404", err)
 	}
 }
+
+func TestVerify(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "file")
+	if err := os.WriteFile(path, []byte(payload), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := Verify(path, expected(payload)); err != nil {
+		t.Fatalf("matching file: %v", err)
+	}
+	if err := Verify(path, expected(payload+"x")); !errors.Is(err, ErrChecksumMismatch) {
+		t.Fatalf("changed file: %v", err)
+	}
+}

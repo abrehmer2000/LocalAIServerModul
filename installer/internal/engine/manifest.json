@@ -1,0 +1,136 @@
+{
+  "release": "b12858",
+  "license": "MIT",
+  "variants": [
+    {
+      "id": "macos-arm64-metal",
+      "platform": "darwin-arm64",
+      "accelerator": "metal",
+      "archives": [
+        {
+          "url": "https://github.com/ggml-org/llama.cpp/releases/download/b12858/llama-b12858-bin-macos-arm64.tar.gz",
+          "sha256": "dcbce69c616b9638b6bd0b2eb256567cce633d926497f96a790d6505e515f99c",
+          "size": 16968191
+        }
+      ]
+    },
+    {
+      "id": "macos-x64-cpu",
+      "platform": "darwin-amd64",
+      "accelerator": "cpu",
+      "archives": [
+        {
+          "url": "https://github.com/ggml-org/llama.cpp/releases/download/b12858/llama-b12858-bin-macos-x64.tar.gz",
+          "sha256": "06adcb26fd8addd4de9f1e107019edd00b1f75c3801a0ed4fc5418e1aa81e88e",
+          "size": 12700231
+        }
+      ]
+    },
+    {
+      "id": "linux-x64-cpu",
+      "platform": "linux-amd64",
+      "accelerator": "cpu",
+      "archives": [
+        {
+          "url": "https://github.com/ggml-org/llama.cpp/releases/download/b12858/llama-b12858-bin-ubuntu-x64.tar.gz",
+          "sha256": "ad3157ecc1cc5be078d3b3928b425bd57dfea1b180e5788cc11bf3571aa9ece6",
+          "size": 23598475
+        }
+      ]
+    },
+    {
+      "id": "linux-x64-cuda",
+      "platform": "linux-amd64",
+      "accelerator": "cuda",
+      "archives": [
+        {
+          "url": "https://github.com/ggml-org/llama.cpp/releases/download/b12858/llama-b12858-bin-ubuntu-cuda-12.8-x64.tar.gz",
+          "sha256": "1fcf3e855342092dbecc4146a7f018a8825a521abb74182694dba1b2b983a844",
+          "size": 227424194
+        },
+        {
+          "url": "https://github.com/ggml-org/llama.cpp/releases/download/b12858/cudart-llama-b12858-bin-ubuntu-cuda-12.8-x64.tar.gz",
+          "sha256": "8b5f8a33ff1987573b5aff6645aa4fab05e407322e9cc8cd8acf671c600e9a88",
+          "size": 594379598
+        }
+      ]
+    },
+    {
+      "id": "linux-x64-vulkan",
+      "platform": "linux-amd64",
+      "accelerator": "vulkan",
+      "archives": [
+        {
+          "url": "https://github.com/ggml-org/llama.cpp/releases/download/b12858/llama-b12858-bin-ubuntu-vulkan-x64.tar.gz",
+          "sha256": "b7ff62e5e1a005d7cd1fdd6dd3046d1f17a7dad7df65b6bb70b0a5b256cf0539",
+          "size": 37436641
+        }
+      ]
+    },
+    {
+      "id": "linux-arm64-cpu",
+      "platform": "linux-arm64",
+      "accelerator": "cpu",
+      "archives": [
+        {
+          "url": "https://github.com/ggml-org/llama.cpp/releases/download/b12858/llama-b12858-bin-ubuntu-arm64.tar.gz",
+          "sha256": "634b54622a0e30adea1e1b602b8fadb5ef68f77b1a6e29c0d50f4f9db6d55e5c",
+          "size": 19138650
+        }
+      ]
+    },
+    {
+      "id": "linux-arm64-vulkan",
+      "platform": "linux-arm64",
+      "accelerator": "vulkan",
+      "archives": [
+        {
+          "url": "https://github.com/ggml-org/llama.cpp/releases/download/b12858/llama-b12858-bin-ubuntu-vulkan-arm64.tar.gz",
+          "sha256": "d751fbd4c7d254156f9308960ace79777e4e10644c08658668483474fed9b89f",
+          "size": 30302298
+        }
+      ]
+    },
+    {
+      "id": "windows-x64-cpu",
+      "platform": "windows-amd64",
+      "accelerator": "cpu",
+      "archives": [
+        {
+          "url": "https://github.com/ggml-org/llama.cpp/releases/download/b12858/llama-b12858-bin-win-cpu-x64.zip",
+          "sha256": "6be1a0b1e55219299935126468fe50f5b9b74656bbb940492627574dc1c77f31",
+          "size": 25421298
+        }
+      ]
+    },
+    {
+      "id": "windows-x64-cuda",
+      "platform": "windows-amd64",
+      "accelerator": "cuda",
+      "archives": [
+        {
+          "url": "https://github.com/ggml-org/llama.cpp/releases/download/b12858/llama-b12858-bin-win-cuda-12.4-x64.zip",
+          "sha256": "d203daf9d392c47989ab2247aefdcba630d8154051cc85d7476d43b639191e52",
+          "size": 371662165
+        },
+        {
+          "url": "https://github.com/ggml-org/llama.cpp/releases/download/b12858/cudart-llama-bin-win-cuda-12.4-x64.zip",
+          "sha256": "8c79a9b226de4b3cacfd1f83d24f962d0773be79f1e7b75c6af4ded7e32ae1d6",
+          "size": 391443627
+        }
+      ]
+    },
+    {
+      "id": "windows-arm64-cpu",
+      "platform": "windows-arm64",
+      "accelerator": "cpu",
+      "archives": [
+        {
+          "url": "https://github.com/ggml-org/llama.cpp/releases/download/b12858/llama-b12858-bin-win-cpu-arm64.zip",
+          "sha256": "74d570544ccc3c5320a82ed47ad4aae34473913d30e1d9be7e4bdeb0dfcba1f2",
+          "size": 13445359
+        }
+      ]
+    }
+  ]
+}

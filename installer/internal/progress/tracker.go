@@ -32,6 +32,7 @@ type Step struct {
 	ID     string `json:"id"`
 	Title  string `json:"title"`
 	Status Status `json:"status"`
+	Note   string `json:"note,omitempty"`   // short live information, e.g. download progress
 	Detail string `json:"detail,omitempty"` // diagnostic text after a failure
 }
 
@@ -61,14 +62,26 @@ func New(steps []Step) *Tracker {
 	return t
 }
 
-// Start marks a step as running.
-func (t *Tracker) Start(id string) { t.set(id, Running, "") }
+// Start marks a step as running and clears an earlier note.
+func (t *Tracker) Start(id string) {
+	t.update(id, func(s *Step) { s.Status, s.Note, s.Detail = Running, "", "" })
+}
+
+// Note sets short live information for a step, such as download progress.
+// It stays visible after the step succeeded (e.g. the installed version).
+func (t *Tracker) Note(id, note string) {
+	t.update(id, func(s *Step) { s.Note = note })
+}
 
 // Succeed marks a step as finished.
-func (t *Tracker) Succeed(id string) { t.set(id, Succeeded, "") }
+func (t *Tracker) Succeed(id string) {
+	t.update(id, func(s *Step) { s.Status = Succeeded })
+}
 
 // Fail marks a step as failed and keeps detail for diagnosis.
-func (t *Tracker) Fail(id, detail string) { t.set(id, Failed, detail) }
+func (t *Tracker) Fail(id, detail string) {
+	t.update(id, func(s *Step) { s.Status, s.Detail = Failed, detail })
+}
 
 // Snapshot returns a copy that later updates do not change.
 func (t *Tracker) Snapshot() Snapshot {
@@ -78,12 +91,12 @@ func (t *Tracker) Snapshot() Snapshot {
 	return Snapshot{Phase: phaseOf(steps), Steps: steps}
 }
 
-func (t *Tracker) set(id string, status Status, detail string) {
+func (t *Tracker) update(id string, change func(*Step)) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	for i := range t.steps {
 		if t.steps[i].ID == id {
-			t.steps[i].Status, t.steps[i].Detail = status, detail
+			change(&t.steps[i])
 			return
 		}
 	}

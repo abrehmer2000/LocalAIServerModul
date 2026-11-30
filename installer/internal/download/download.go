@@ -102,6 +102,25 @@ func fetch(ctx context.Context, client *http.Client, rawURL, partial string, wan
 	return nil
 }
 
+// Verify reports whether the file at path matches want. A file kept by File
+// matches unless something changed it afterwards.
+func Verify(path string, want Expected) error {
+	f, err := os.Open(path)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	hash := sha256.New()
+	n, err := io.Copy(hash, io.LimitReader(f, want.Size+1))
+	if err != nil {
+		return err
+	}
+	if n != want.Size || hex.EncodeToString(hash.Sum(nil)) != want.SHA256 {
+		return fmt.Errorf("%w: %s", ErrChecksumMismatch, path)
+	}
+	return nil
+}
+
 // displayURL shortens a URL for messages to its host and path.
 func displayURL(rawURL string) string {
 	parsed, err := url.Parse(rawURL)
