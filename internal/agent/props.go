@@ -1,0 +1,95 @@
+package agent
+
+import (
+	"context"
+	"encoding/json"
+	"io"
+	"net"
+	"net/http"
+	"strings"
+	"time"
+
+	"localaiserver/internal/engine"
+)
+
+type engineProps struct {
+	DefaultGenerationSettings struct {
+		NCtx int `json:"n_ctx"`
+	} `json:"default_generation_settings"`
+	TotalSlots int    `json:"total_slots"`
+	BuildInfo  string `json:"build_info"`
+}
+
+// sanitizeVersion keeps only [A-Za-z0-9._-] and at most 32 characters.
+func sanitizeVersion(s string) string {
+	var b strings.Builder
+	for _, r := range s {
+		if b.Len() >= 32 {
+			break
+		}
+		if r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || r == '.' || r == '_' || r == '-' {
+			b.WriteRune(r)
+		}
+	}
+	return b.String()
+}
+
+// fetchProps queries GET /props once. Engine text never reaches the report
+// except through numeric fields and the sanitized version token.
+func fetchProps(ctx context.Context, client *http.Client, base string) (slots, ctxPerSlot int, version string, err error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, strings.TrimRight(base, "/")+"/props", nil)
+	if err != nil {
+		return 0, 0, "", err
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		return 0, 0, "", err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return 0, 0, "", io.ErrUnexpectedEOF
+	}
+	var pr engineProps
+	if err = json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&pr); err != nil {
+		return 0, 0, "", err
+	}
+	if pr.TotalSlots < 1 || pr.TotalSlots > 64 || pr.DefaultGenerationSettings.NCtx < 1 {
+		return 0, 0, "", io.ErrUnexpectedEOF
+	}
+	return pr.TotalSlots, pr.DefaultGenerationSettings.NCtx, sanitizeVersion(pr.BuildInfo), nil
+}
+
+// backendFor reports the backend: cpu when offload is disabled or no GPU was detected, else cuda (only NVIDIA is detected today).
+func backendFor(planGPU, detectedGPU string) string {
+	if planGPU == "cpu" || detectedGPU == "" {
+		return engine.BackendCPU
+	}
+	return engine.BackendCUDA
+}
+
+// collectProps polls /props until the engine answers, then fills the capacity fields of the report.
+func (m *ModelManager) collectProps(ctx context.Context, gen, planGPU string) {
+	client := &http.Client{Timeout: 5 * time.Second, Transport: &http.Transport{Proxy: nil, DialContext: (&net.Dialer{Timeout: 2 * time.Second}).DialContext}}
+	defer client.CloseIdleConnections()
+	deadline := time.NewTimer(15 * time.Minute)
+	defer deadline.Stop()
+	for {
+		slots, per, ver, err := fetchProps(ctx, client, m.engine)
+		if err == nil {
+			m.mu.Lock()
+			if m.report.Generation == gen {
+				m.report.Slots, m.report.CtxPerSlot, m.report.EngineVersion = slots, per, ver
+				m.report.Backend = backendFor(planGPU, m.report.GPU)
+			}
+			m.mu.Unlock()
+			return
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-deadline.C:
+			return
+		case <-time.After(2 * time.Second):
+		}
+	}
+}

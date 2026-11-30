@@ -28,4 +28,13 @@ type Report struct {
 	Total      int64  `json:"total,omitempty"`
 	SHA256     string `json:"sha256,omitempty"`
 	Error      string `json:"error,omitempty"` // fixed error codes; never raw engine/download output
+
+	// Effective engine profile, measured by the agent after the engine is ready.
+	// Zero values mean "unknown"; the gateway then keeps its configured capacity.
+	Slots         int     `json:"slots,omitempty"`          // parallel request slots of the running engine
+	CtxPerSlot    int     `json:"ctx_per_slot,omitempty"`   // context tokens available to one slot
+	Backend       string  `json:"backend,omitempty"`        // one of engine.Backend* values
+	DecodeTPS     float64 `json:"decode_tps,omitempty"`     // measured generation tokens/s (single stream)
+	PromptTPS     float64 `json:"prompt_tps,omitempty"`     // measured prompt processing tokens/s
+	EngineVersion string  `json:"engine_version,omitempty"` // short version token, e.g. "b7000" or "1.0.0"
 }

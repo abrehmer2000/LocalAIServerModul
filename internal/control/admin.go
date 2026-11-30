@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"math"
 
 	"localaiserver/internal/catalog"
 	"localaiserver/internal/config"
@@ -232,5 +233,19 @@ func (s *Service) recentAudit(w http.ResponseWriter, r *http.Request) {
 func validReport(r management.Report) bool {
 	states := map[string]bool{"": true, "idle": true, "external": true, "downloading": true, "verifying": true, "downloaded": true, "starting": true, "running": true, "stopped": true, "error": true}
 	errors := map[string]bool{"": true, "download_failed": true, "disk_full": true, "hash_mismatch": true, "engine_missing": true, "engine_failed": true, "external_engine_running": true, "invalid_model": true, "model_not_downloaded": true}
-	return states[r.State] && errors[r.Error] && len(r.GPU) <= 512 && r.VRAMBytes <= 1<<50 && r.FreeBytes <= 1<<60 && len(r.OS) < 32 && len(r.Arch) < 32 && r.CPUs >= 0 && r.CPUs <= 65536 && len(r.Generation) < 128 && r.Downloaded >= 0 && r.Total >= 0 && (r.SHA256 == "" || len(r.SHA256) == 64)
+	return states[r.State] && errors[r.Error] && len(r.GPU) <= 512 && r.VRAMBytes <= 1<<50 && r.FreeBytes <= 1<<60 && len(r.OS) < 32 && len(r.Arch) < 32 && r.CPUs >= 0 && r.CPUs <= 65536 && len(r.Generation) < 128 && r.Downloaded >= 0 && r.Total >= 0 && (r.SHA256 == "" || len(r.SHA256) == 64) && validProfile(r)
+}
+
+func validProfile(r management.Report) bool {
+	backends := map[string]bool{"": true, "cpu": true, "cuda": true, "rocm": true, "vulkan": true, "metal": true}
+	okTPS := func(v float64) bool { return !math.IsNaN(v) && !math.IsInf(v, 0) && v >= 0 && v <= 1e6 }
+	if r.Slots < 0 || r.Slots > 64 || !(r.CtxPerSlot == 0 || (r.CtxPerSlot >= 512 && r.CtxPerSlot <= 1048576)) || !backends[r.Backend] || !okTPS(r.DecodeTPS) || !okTPS(r.PromptTPS) || len(r.EngineVersion) > 32 {
+		return false
+	}
+	for _, c := range r.EngineVersion {
+		if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '.' || c == '_' || c == '-') {
+			return false
+		}
+	}
+	return true
 }

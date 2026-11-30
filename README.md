@@ -55,7 +55,7 @@ go build -o bin/ki-basis.exe ./cmd/ki-basis
 
 ## Erster echter Modellaufruf
 
-1. Eine aktuelle llama.cpp-Version mit `llama-server` und ein dazu passendes GGUF-Modell bereitstellen.
+1. Eine llama.cpp-Version ab Build b8000 (oder Version 1.0.0+; ältere Laufzeiten lehnt der Import mit `runtime_too_old` ab, nicht erkennbare Versionen werden mit Warnung zugelassen) mit `llama-server` und ein dazu passendes GGUF-Modell bereitstellen.
    Modellquelle und Modelllizenz prüfen. Engine-Version und SHA-256 der Gewichte dokumentieren.
 2. Engine starten (unter Windows `llama-server.exe`):
 

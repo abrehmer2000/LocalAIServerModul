@@ -57,6 +57,8 @@ Replikate desselben öffentlichen Modells müssen dieselbe deklarierte Revision 
 
 ## 3. Modellserver registrieren
 
+**Mindestversion:** llama.cpp ab Build b8000 (oder Version 1.0.0+), wegen `--fit`, `-fa on`, `--kv-unified`, `--jinja`, `--metrics`, `--n-cpu-moe` und `/v1/messages`. Der Runtime-Import lehnt ältere Archive mit `runtime_too_old` ab; nicht erkennbare Versionen (eigene Builds) werden mit Warnung zugelassen.
+
 Auf dem Modellserver sind die ausführbare KI-Basis-Datei, `llama-server`, das gewünschte GGUF-Modell
 und die öffentliche CA-Datei erforderlich. Für neue ausgehende Agenten sind Browser-Einrichtung, Starter und Katalogdownload verfügbar; siehe DASHBOARD-SETUP.md.
 
