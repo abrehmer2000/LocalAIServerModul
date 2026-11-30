@@ -46,6 +46,7 @@ jobs:
           RELEASE: ${{ inputs.release }}
         run: |
           go run ./tools/pinengine -release "$RELEASE" -output "$RUNNER_TEMP/manifest.json"
+          cat "$RUNNER_TEMP/manifest.json" # also in the log, readable without artifact access
           {
             echo '### Generated engine manifest'
             echo '```json'
