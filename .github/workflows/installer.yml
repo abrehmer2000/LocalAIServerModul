@@ -156,7 +156,7 @@ jobs:
           Write-Output $version
           if ($code -ne 0) { throw ('llama-server.exe exited with 0x{0:X8}' -f $code) }
           $expected = @(
-            "$programs\KI-Basis.exe", "$programs\ki-basis-installer.exe", "$programs\install.json",
+            "$programs\KI-Basis-Manager.exe", "$programs\ki-basis-installer.exe", "$programs\install.json",
             "$programs\agents\linux-amd64\ki-basis", "$programs\agents\linux-arm64\ki-basis",
             (Join-Path ([Environment]::GetFolderPath('Programs')) 'KI-Basis.lnk'),
             (Join-Path ([Environment]::GetFolderPath('Desktop')) 'KI-Basis.lnk'),

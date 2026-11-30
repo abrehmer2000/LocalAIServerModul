@@ -150,7 +150,7 @@ standardmäßig zugeklappt.
 | | Programm | Daten (unverändert, wie heute im Kern) | Verknüpfung | Autostart |
 |---|---|---|---|---|
 | **macOS** | `~/Applications/KI-Basis.app`. Ein Bundle aus Textdateien plus den gebauten Binärdateien, nicht in Quarantäne. | `~/Library/Application Support/KI-Basis/…` | Launchpad/Spotlight über `~/Applications` | LaunchAgent `~/Library/LaunchAgents/de.ki-basis.launcher.plist` (`RunAtLoad`, `KeepAlive`) |
-| **Windows** | `%LOCALAPPDATA%\Programs\KI-Basis\` | `%APPDATA%\KI-Basis\…` | Startmenü + Desktop (`.lnk`) | `HKCU\…\Run` → `KI-Basis.exe --background` |
+| **Windows** | `%LOCALAPPDATA%\Programs\KI-Basis\` | `%APPDATA%\KI-Basis\…` | Startmenü + Desktop (`.lnk`) | `HKCU\…\Run` → Launcher `--background` (Name ohne reine Groß-/Kleinschreibungs-Abweichung zu `ki-basis.exe`) |
 | **Linux** | `~/.local/share/KI-Basis/` | `~/.config/KI-Basis/…` | `~/.local/share/applications/ki-basis.desktop` | systemd-Benutzerdienst `ki-basis.service` |
 
 Die Programmdateien:

@@ -40,7 +40,7 @@ func TestComponentsMatchTheCoreProgramLayout(t *testing.T) {
 	}
 	want := map[string]string{
 		"core":              filepath.Join(staging, "ki-basis.exe"),
-		"core-gui":          filepath.Join(staging, "KI-Basis.exe"),
+		"core-gui":          filepath.Join(staging, "KI-Basis-Manager.exe"),
 		"agent-linux-amd64": filepath.Join(staging, "agents", "linux-amd64", "ki-basis"),
 		"agent-linux-arm64": filepath.Join(staging, "agents", "linux-arm64", "ki-basis"),
 	}
@@ -115,6 +115,21 @@ func TestOnlyWindowsGetsAConsoleFreeProgram(t *testing.T) {
 		}
 		if want := map[bool]int{true: 1, false: 0}[p.OS == "windows"]; gui != want {
 			t.Errorf("%s: %d console-free programs, want %d", p, gui, want)
+		}
+	}
+}
+
+// Windows and macOS file systems ignore case: two programs whose names differ
+// only in case would overwrite each other in the program directory.
+func TestProgramNamesDifferBeyondCase(t *testing.T) {
+	for _, p := range platform.Supported() {
+		seen := map[string]string{}
+		for _, c := range Components(source.Layout{Root: "/src"}, p, "/stage") {
+			folded := strings.ToLower(c.Target.Output)
+			if other, clash := seen[folded]; clash {
+				t.Errorf("%s: %s and %s differ only in case", p, other, c.Target.Output)
+			}
+			seen[folded] = c.Target.Output
 		}
 	}
 }

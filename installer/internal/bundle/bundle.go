@@ -5,7 +5,7 @@
 // core finds its companions relative to its own executable:
 //
 //	ki-basis[.exe]                 the core program for this computer
-//	KI-Basis.exe                   Windows only: the same without console window,
+//	KI-Basis-Manager.exe           Windows only: the same without console window,
 //	                               started by the shortcuts
 //	agents/linux-amd64/ki-basis    agents the SSH assistant copies to servers
 //	agents/linux-arm64/ki-basis    (see remote_setup.go in the core)
@@ -26,9 +26,12 @@ import (
 
 // File names in the program directory.
 const (
-	coreProgram = "ki-basis"     // the core, without extension
-	GUIProgram  = "KI-Basis.exe" // Windows: the core without console window
-	EngineDir   = "runtime"      // where the core looks for llama-server
+	coreProgram = "ki-basis" // the core, without extension
+	// GUIProgram is the core without console window on Windows. Its name must
+	// not differ from another program's only in case: Windows file names are
+	// case-insensitive, and "KI-Basis.exe" would overwrite "ki-basis.exe".
+	GUIProgram = "KI-Basis-Manager.exe"
+	EngineDir  = "runtime" // where the core looks for llama-server
 )
 
 // Component is one program of the installation.
