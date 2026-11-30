@@ -7,6 +7,9 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -52,12 +55,41 @@ func (g *Gateway) chatDialect() dialect {
 // only use capacity that no interactive request is waiting for. The fairness key is
 // key+user: several users commonly share one tool key and must round-robin among
 // themselves instead of one heavy user starving the others.
-func (g *Gateway) acquire(r *http.Request, model string, e event.Event) (*pool.Node, func(bool), error) {
+func (g *Gateway) acquire(r *http.Request, model string, e event.Event, body []byte) (*pool.Node, func(bool), error) {
 	class := pool.Interactive
 	if strings.EqualFold(strings.TrimSpace(r.Header.Get("X-Priority")), "background") {
 		class = pool.Background
 	}
-	return g.pool.AcquireWait(r.Context(), model, pool.Request{Key: e.KeyID + "\x00" + e.UserID, Class: class})
+	return g.pool.AcquireWait(r.Context(), model, pool.Request{
+		Key: e.KeyID + "\x00" + e.UserID, Class: class,
+		Affinity:     affinityHash(model, e.KeyID+"\x00"+e.UserID, body),
+		PromptTokens: len(body) / 4, // rough estimate: ~4 bytes of JSON per token
+	})
+}
+
+// affinityHash identifies a conversation: hex(sha256(model, key/user, system, tools,
+// first message)) over the raw JSON, same for both dialects. Excluding only the last
+// message would change the hash every turn and never hit the remembered node, so the
+// stable head of the conversation is used instead. "" when there is nothing to hash.
+func affinityHash(model, who string, body []byte) string {
+	var top struct {
+		System   json.RawMessage   `json:"system"`
+		Tools    json.RawMessage   `json:"tools"`
+		Messages []json.RawMessage `json:"messages"`
+	}
+	if json.Unmarshal(body, &top) != nil || (len(top.System) == 0 && len(top.Tools) == 0 && len(top.Messages) == 0) {
+		return ""
+	}
+	h := sha256.New()
+	h.Write([]byte(model + "\x00" + who + "\x00"))
+	h.Write(top.System)
+	h.Write([]byte{0})
+	h.Write(top.Tools)
+	h.Write([]byte{0})
+	if len(top.Messages) > 0 {
+		h.Write(top.Messages[0])
+	}
+	return hex.EncodeToString(h.Sum(nil))
 }
 
 // acquireFailure maps a failed AcquireWait to the audited client answer. It is the single
@@ -67,6 +99,8 @@ func acquireFailure(err error) (status int, code, msg, retryAfter string) {
 	switch {
 	case errors.Is(err, pool.ErrQueueFull), errors.Is(err, pool.ErrWaitTimeout):
 		return 429, "model_busy", "No model capacity available; retry later", "5"
+	case errors.Is(err, pool.ErrContextTooLarge):
+		return 400, "context_too_large", "Prompt exceeds the context size of every available server", ""
 	case errors.Is(err, pool.ErrUnavailable):
 		return 503, "model_unavailable", "Model currently unavailable; retry later", "30"
 	}
@@ -74,7 +108,7 @@ func acquireFailure(err error) (status int, code, msg, retryAfter string) {
 }
 
 func (g *Gateway) forward(w http.ResponseWriter, r *http.Request, e event.Event, start time.Time, model string, stream bool, build func(upstreamModel string) []byte, d dialect) {
-	n, release, err := g.acquire(r, model, e)
+	n, release, err := g.acquire(r, model, e, build(model))
 	if err != nil {
 		status, code, msg, retry := acquireFailure(err)
 		if retry != "" {
@@ -95,7 +129,12 @@ func (g *Gateway) forward(w http.ResponseWriter, r *http.Request, e event.Event,
 	e.Type = "inference.failed"
 	e.Status = 502
 	e.Outcome = "upstream_failure"
+	sent := time.Now()
 	defer func() {
+		if e.Type == "inference.completed" && e.CompletionTokens != nil {
+			// elapsed includes prompt processing; a rough but monotone speed signal.
+			g.pool.Observe(n.Config.ID, int(*e.CompletionTokens), time.Since(sent))
+		}
 		e.DurationMS = time.Since(start).Milliseconds()
 		if err := g.append(e); err != nil {
 			slog.Error("completion audit write failed; accepted event remains", "request_id", e.RequestID)

@@ -2,6 +2,7 @@
 package pool
 
 import (
+	"container/list"
 	"crypto/tls"
 	"crypto/x509"
 	"errors"
@@ -9,6 +10,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -23,8 +25,9 @@ type Node struct {
 	ready       bool
 	leaseUntil  time.Time
 	authorized  func() bool
-	ctxPerSlot  int // 0 = unknown
-	grant       int // administrator-granted capacity of a dynamic node; 0 = no clamp
+	ctxPerSlot  int     // 0 = unknown
+	grant       int     // administrator-granted capacity of a dynamic node; 0 = no clamp
+	tps         float64 // EWMA of generation tokens/s; 0 = unknown
 }
 type Pool struct {
 	mu       sync.Mutex
@@ -33,6 +36,7 @@ type Pool struct {
 	queues   map[string]*modelQueue
 	maxQueue int
 	maxWait  time.Duration
+	aff      *affinityLRU
 }
 
 // Fallback queue limits used only when SetQueueLimits is given zero values; the real
@@ -43,7 +47,7 @@ const (
 )
 
 func New(configs []config.Node) (*Pool, error) {
-	p := &Pool{queues: map[string]*modelQueue{}, maxQueue: fallbackMaxQueue, maxWait: fallbackMaxWait}
+	p := &Pool{queues: map[string]*modelQueue{}, maxQueue: fallbackMaxQueue, maxWait: fallbackMaxWait, aff: newAffinityLRU(affinityCapacity)}
 	for _, c := range configs {
 		tlsConfig := &tls.Config{MinVersion: tls.VersionTLS12}
 		if c.CAFile != "" {
@@ -101,7 +105,7 @@ func (p *Pool) acquire(model, id string) (*Node, func(bool)) {
 	allowed := p.authorizedSnapshot()
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	return p.pickLocked(model, id, allowed)
+	return p.pickLocked(model, id, allowed, Request{})
 }
 
 // authorizedSnapshot evaluates dynamic-node authorization without holding the pool lock.
@@ -118,24 +122,53 @@ func (p *Pool) authorizedSnapshot() map[*Node]bool {
 	return allowed
 }
 
-// pickLocked reserves a slot; p.mu must be held.
-func (p *Pool) pickLocked(model, id string, allowed map[*Node]bool) (*Node, func(bool)) {
-	best := -1
+// pickLocked reserves a slot; p.mu must be held. Among nodes of the model with a free slot
+// that can hold req.PromptTokens it prefers the remembered affinity node, then the node
+// with the highest expected throughput share (tps * free fraction).
+func (p *Pool) pickLocked(model, id string, allowed map[*Node]bool, req Request) (*Node, func(bool)) {
+	now := time.Now()
+	var cands []int // indexes in cursor order
 	for i := 0; i < len(p.nodes); i++ {
 		j := (p.cursor + i) % len(p.nodes)
 		n := p.nodes[j]
-		if (id == "" && n.Config.Model != model) || (id != "" && n.Config.ID != id) || (n.dynamic && (!n.ready || !time.Now().Before(n.leaseUntil) || !allowed[n])) || n.active >= n.Config.Capacity || time.Now().Before(n.failedUntil) {
+		if (id == "" && n.Config.Model != model) || (id != "" && n.Config.ID != id) || (n.dynamic && (!n.ready || !now.Before(n.leaseUntil) || !allowed[n])) || n.active >= n.Config.Capacity || now.Before(n.failedUntil) || !n.fits(req.PromptTokens) {
 			continue
 		}
-		if best < 0 || n.active*p.nodes[best].Config.Capacity < p.nodes[best].active*n.Config.Capacity {
-			best = j
+		cands = append(cands, j)
+	}
+	if len(cands) == 0 {
+		return nil, nil
+	}
+	best := -1
+	if id == "" && req.Affinity != "" {
+		if want, ok := p.aff.get(req.Affinity); ok {
+			for _, j := range cands {
+				if p.nodes[j].Config.ID == want {
+					best = j
+					break
+				}
+			}
 		}
 	}
 	if best < 0 {
-		return nil, nil
+		def := p.defaultTPSLocked(model)
+		bestScore := -1.0
+		for _, j := range cands {
+			n := p.nodes[j]
+			t := n.tps
+			if t <= 0 {
+				t = def
+			}
+			if sc := t * float64(n.Config.Capacity-n.active) / float64(n.Config.Capacity); sc > bestScore {
+				best, bestScore = j, sc
+			}
+		}
 	}
 	n := p.nodes[best]
 	n.active++
+	if id == "" && req.Affinity != "" {
+		p.aff.put(req.Affinity, n.Config.ID)
+	}
 	p.cursor = (best + 1) % len(p.nodes)
 	var once sync.Once
 	return n, func(failed bool) {
@@ -159,9 +192,89 @@ func (n *Node) EndpointPath(path string) string {
 	return strings.TrimRight(n.Config.URL, "/") + path
 }
 
-// Observe records a completed request on node id for speed-aware routing.
-// Implemented in wave 2 (routing); until then it is a no-op.
-func (p *Pool) Observe(id string, completionTokens int, elapsed time.Duration) {}
+// fits reports whether a prompt of the given estimated size can fit one slot; unknown
+// sizes (0) always fit.
+func (n *Node) fits(promptTokens int) bool {
+	return promptTokens <= 0 || n.ctxPerSlot <= 0 || promptTokens <= n.ctxPerSlot
+}
+
+// defaultTPSLocked is the median measured speed of the model's nodes, or 1 if none is known.
+func (p *Pool) defaultTPSLocked(model string) float64 {
+	var known []float64
+	for _, n := range p.nodes {
+		if n.Config.Model == model && n.tps > 0 {
+			known = append(known, n.tps)
+		}
+	}
+	if len(known) == 0 {
+		return 1
+	}
+	sort.Float64s(known)
+	if len(known)%2 == 1 {
+		return known[len(known)/2]
+	}
+	return (known[len(known)/2-1] + known[len(known)/2]) / 2
+}
+
+const (
+	tpsAlpha         = 0.2
+	minObserveToks   = 8
+	affinityCapacity = 4096
+)
+
+// Observe records a completed request on node id and updates its tokens/s moving average
+// (alpha 0.2). Samples under 8 tokens or without positive elapsed time are ignored.
+func (p *Pool) Observe(id string, completionTokens int, elapsed time.Duration) {
+	if completionTokens < minObserveToks || elapsed <= 0 {
+		return
+	}
+	sample := float64(completionTokens) / elapsed.Seconds()
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	for _, n := range p.nodes {
+		if n.Config.ID == id {
+			if n.tps <= 0 {
+				n.tps = sample
+			} else {
+				n.tps = tpsAlpha*sample + (1-tpsAlpha)*n.tps
+			}
+			return
+		}
+	}
+}
+
+// affinityLRU maps a conversation-prefix hash to the node that last served it. Not
+// goroutine-safe; guarded by Pool.mu.
+type affinityLRU struct {
+	max int
+	ll  *list.List
+	m   map[string]*list.Element
+}
+type affEntry struct{ key, node string }
+
+func newAffinityLRU(max int) *affinityLRU {
+	return &affinityLRU{max: max, ll: list.New(), m: map[string]*list.Element{}}
+}
+func (a *affinityLRU) get(k string) (string, bool) {
+	if e, ok := a.m[k]; ok {
+		a.ll.MoveToFront(e)
+		return e.Value.(*affEntry).node, true
+	}
+	return "", false
+}
+func (a *affinityLRU) put(k, node string) {
+	if e, ok := a.m[k]; ok {
+		e.Value.(*affEntry).node = node
+		a.ll.MoveToFront(e)
+		return
+	}
+	a.m[k] = a.ll.PushFront(&affEntry{k, node})
+	for a.ll.Len() > a.max {
+		last := a.ll.Back()
+		a.ll.Remove(last)
+		delete(a.m, last.Value.(*affEntry).key)
+	}
+}
 
 // SetCapacity applies the slot count and per-slot context reported by a dynamic node.
 // Non-positive slots are ignored so an unknown report never disables a node.
@@ -282,7 +395,7 @@ func (p *Pool) Snapshot() []Status {
 				state = "ready"
 			}
 		}
-		out = append(out, Status{ID: n.Config.ID, Model: n.Config.Model, Capacity: n.Config.Capacity, Active: n.active, State: state, CtxPerSlot: n.ctxPerSlot, Queued: p.queuedLocked(n.Config.Model)})
+		out = append(out, Status{ID: n.Config.ID, Model: n.Config.Model, Capacity: n.Config.Capacity, Active: n.active, State: state, CtxPerSlot: n.ctxPerSlot, Queued: p.queuedLocked(n.Config.Model), TokensPerSecond: n.tps})
 	}
 	p.mu.Unlock()
 	for i, n := range nodes {

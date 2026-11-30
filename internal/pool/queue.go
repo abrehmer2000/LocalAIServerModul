@@ -31,6 +31,8 @@ var (
 	// ErrUnavailable means no replica of the model is ready, authorized and leased, so
 	// waiting cannot help; callers answer 503 immediately instead of queueing.
 	ErrUnavailable = errors.New("model has no available replica")
+	// ErrContextTooLarge means the prompt exceeds the per-slot context of every replica.
+	ErrContextTooLarge = errors.New("prompt exceeds the context size of every replica")
 )
 
 type waiter struct {
@@ -38,6 +40,7 @@ type waiter struct {
 	node    *Node
 	release func(bool)
 	granted bool
+	req     Request
 }
 
 // classQueue holds waiters of one class, round-robin across keys.
@@ -89,6 +92,21 @@ func (p *Pool) eligibleLocked(model string, allowed map[*Node]bool) bool {
 		}
 	}
 	return false
+}
+
+// anyFitsLocked reports whether some replica of model could ever hold promptTokens
+// (unknown context counts as fitting).
+func (p *Pool) anyFitsLocked(model string, promptTokens int) bool {
+	seen := false
+	for _, n := range p.nodes {
+		if n.Config.Model == model {
+			seen = true
+			if n.fits(promptTokens) {
+				return true
+			}
+		}
+	}
+	return !seen
 }
 
 func (c *classQueue) push(key string, w *waiter) {
@@ -188,7 +206,7 @@ func (p *Pool) dispatch(model string) {
 			cls = &q.class[Background]
 			k, w = cls.peek()
 		}
-		node, release := p.pickLocked(model, "", allowed)
+		node, release := p.pickLocked(model, "", allowed, w.req)
 		if node == nil {
 			return
 		}
@@ -221,10 +239,14 @@ func (p *Pool) AcquireWait(ctx context.Context, model string, req Request) (*Nod
 		blocked = q.n > 0
 	}
 	if !blocked {
-		if n, rel := p.pickLocked(model, "", allowed); n != nil {
+		if n, rel := p.pickLocked(model, "", allowed, req); n != nil {
 			p.mu.Unlock()
 			return n, rel, nil
 		}
+	}
+	if !p.anyFitsLocked(model, req.PromptTokens) {
+		p.mu.Unlock()
+		return nil, nil, ErrContextTooLarge
 	}
 	if !p.eligibleLocked(model, allowed) {
 		// Waiters already queued when every replica disappears keep waiting until MaxWait.
@@ -235,7 +257,7 @@ func (p *Pool) AcquireWait(ctx context.Context, model string, req Request) (*Nod
 		p.mu.Unlock()
 		return nil, nil, ErrQueueFull
 	}
-	w := &waiter{ready: make(chan struct{})}
+	w := &waiter{ready: make(chan struct{}), req: req}
 	q.class[cl].push(req.Key, w)
 	q.n++
 	p.armLocked(model, q)
