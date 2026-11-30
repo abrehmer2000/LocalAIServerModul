@@ -44,6 +44,10 @@ func (c consoleReporter) Succeed(id string) {
 	fmt.Fprintf(c.out, "[fertig] %s\n", c.titles[id])
 }
 
+func (c consoleReporter) Skip(id, note string) {
+	fmt.Fprintf(c.out, "[entfällt] %s (%s)\n", c.titles[id], note)
+}
+
 func (c consoleReporter) Fail(id, detail string) {
 	fmt.Fprintf(c.out, "[Fehler] %s\n", c.titles[id])
 	for _, line := range strings.Split(strings.TrimRight(detail, "\n"), "\n") {
@@ -69,6 +73,12 @@ func (rs reporters) Note(id, note string) {
 func (rs reporters) Succeed(id string) {
 	for _, r := range rs {
 		r.Succeed(id)
+	}
+}
+
+func (rs reporters) Skip(id, note string) {
+	for _, r := range rs {
+		r.Skip(id, note)
 	}
 }
 

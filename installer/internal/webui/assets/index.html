@@ -16,7 +16,11 @@
       </header>
 
       <ul id="findings" class="findings" aria-label="Prüfergebnis" hidden></ul>
-      <ol id="steps" class="steps" aria-label="Fortschritt"></ol>
+
+      <!-- Decisions come before the steps, so that they need no scrolling. -->
+      <div id="choices"></div>
+      <fieldset id="options" class="options" hidden></fieldset>
+      <div id="actions" class="actions"></div>
 
       <p id="keep-open" class="hint" hidden>
         Bitte das Fenster mit dem Fortschrittstext geöffnet lassen, bis dieser
@@ -28,8 +32,7 @@
         <pre id="problem-detail"></pre>
       </details>
 
-      <fieldset id="options" class="options" hidden></fieldset>
-      <div id="actions" class="actions"></div>
+      <ol id="steps" class="steps" aria-label="Fortschritt"></ol>
     </main>
 
     <template id="step-template">
@@ -41,6 +44,12 @@
     </template>
     <template id="finding-template">
       <li class="finding"><span class="marker" aria-hidden="true"></span><strong class="topic"></strong><span class="text"></span></li>
+    </template>
+    <template id="choice-template">
+      <fieldset class="choice"><legend></legend></fieldset>
+    </template>
+    <template id="alternative-template">
+      <label class="alternative"><input type="radio" /><span><strong></strong><small></small></span></label>
     </template>
     <template id="option-template">
       <label class="option"><input type="checkbox" /><span></span></label>

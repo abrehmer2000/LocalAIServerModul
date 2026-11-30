@@ -10,6 +10,7 @@ const STATUS_LABELS = {
   running: "läuft …",
   succeeded: "fertig",
   failed: "fehlgeschlagen",
+  skipped: "entfällt",
 };
 
 const token = new URLSearchParams(window.location.hash.slice(1)).get("token");
@@ -22,12 +23,14 @@ const elements = {
   keepOpen: byId("keep-open"),
   problem: byId("problem"),
   problemDetail: byId("problem-detail"),
+  choices: byId("choices"),
   options: byId("options"),
   actions: byId("actions"),
 };
 
-// The options keep the user's choices across re-renders while polling.
+// Checkbox and radio states survive re-renders while polling.
 const optionState = new Map();
+const choiceState = new Map();
 
 function fromTemplate(id) {
   return byId(id).content.firstElementChild.cloneNode(true);
@@ -74,6 +77,30 @@ function renderFindings(findings) {
       item.querySelector(".topic").textContent = finding.topic;
       item.querySelector(".text").textContent = finding.text;
       return item;
+    }),
+  );
+}
+
+function renderChoices(choices) {
+  elements.choices.replaceChildren(
+    ...choices.map((choice) => {
+      if (!choiceState.has(choice.id)) {
+        choiceState.set(choice.id, choice.selected);
+      }
+      const fieldset = fromTemplate("choice-template");
+      fieldset.querySelector("legend").textContent = choice.label;
+      for (const alternative of choice.alternatives) {
+        const label = fromTemplate("alternative-template");
+        const input = label.querySelector("input");
+        input.name = choice.id;
+        input.value = alternative.value;
+        input.checked = choiceState.get(choice.id) === alternative.value;
+        input.addEventListener("change", () => choiceState.set(choice.id, alternative.value));
+        label.querySelector("strong").textContent = alternative.label;
+        label.querySelector("small").textContent = alternative.description ?? "";
+        fieldset.append(label);
+      }
+      return fieldset;
     }),
   );
 }
@@ -126,6 +153,7 @@ function render(view) {
   elements.keepOpen.hidden = !view.busy;
   renderIfChanged("findings", view.findings ?? [], renderFindings);
   renderIfChanged("steps", view.steps ?? [], renderSteps);
+  renderIfChanged("choices", view.choices ?? [], renderChoices);
   renderIfChanged("options", view.options ?? [], renderOptions);
   renderIfChanged("actions", view.actions ?? [], renderActions);
 }
@@ -136,6 +164,7 @@ function showDisconnected() {
   for (const element of [elements.keepOpen, elements.options, elements.findings]) {
     element.hidden = true;
   }
+  elements.choices.replaceChildren();
   elements.actions.replaceChildren();
 }
 
@@ -145,7 +174,11 @@ async function act(action) {
   }
   rendered.delete("actions"); // re-enable the buttons on the next poll
   try {
-    await api("POST", "/api/action", { action, options: Object.fromEntries(optionState) });
+    await api("POST", "/api/action", {
+      action,
+      options: Object.fromEntries(optionState),
+      choices: Object.fromEntries(choiceState),
+    });
   } catch {
     // The next poll shows the current state, or that the program has ended.
   }

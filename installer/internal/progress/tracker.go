@@ -16,6 +16,7 @@ const (
 	Running   Status = "running"
 	Succeeded Status = "succeeded"
 	Failed    Status = "failed"
+	Skipped   Status = "skipped" // does not apply, e.g. to the chosen role
 )
 
 // Phase summarises all steps.
@@ -76,6 +77,11 @@ func (t *Tracker) Note(id, note string) {
 // Succeed marks a step as finished.
 func (t *Tracker) Succeed(id string) {
 	t.update(id, func(s *Step) { s.Status = Succeeded })
+}
+
+// Skip marks a step that does not apply; note says why.
+func (t *Tracker) Skip(id, note string) {
+	t.update(id, func(s *Step) { s.Status, s.Note = Skipped, note })
 }
 
 // Fail marks a step as failed and keeps detail for diagnosis.

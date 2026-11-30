@@ -85,3 +85,13 @@ func TestNoteSurvivesSuccessAndIsClearedOnRestart(t *testing.T) {
 		t.Fatalf("note after restart %q", got)
 	}
 }
+
+func TestSkippedStepsCountAsDone(t *testing.T) {
+	tr := twoSteps()
+	tr.Succeed("a")
+	tr.Skip("b", "nur für „Alles auf diesem Rechner“")
+	s := tr.Snapshot()
+	if s.Phase != Completed || s.Steps[1].Status != Skipped || s.Steps[1].Note == "" {
+		t.Fatalf("snapshot %+v", s)
+	}
+}

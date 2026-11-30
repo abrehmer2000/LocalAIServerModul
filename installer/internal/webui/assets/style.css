@@ -129,6 +129,19 @@ h1 {
   border-color: var(--danger);
 }
 
+.step[data-status="skipped"] .title,
+.step[data-status="skipped"] .state {
+  color: var(--muted);
+}
+
+/* A short line, clearly different from the running step's spinner. */
+.step[data-status="skipped"] .marker {
+  height: 2px;
+  border: 0;
+  border-radius: 0;
+  background: var(--border);
+}
+
 .step[data-status="failed"] .state {
   color: var(--danger);
 }
@@ -189,6 +202,47 @@ h1 {
   border-color: var(--danger);
 }
 
+.choice {
+  margin: 1.5rem 0 0.5rem;
+  padding: 0;
+  border: 0;
+  display: grid;
+  gap: 0.5rem;
+}
+
+.choice legend {
+  font-weight: 600;
+  margin-bottom: 0.5rem;
+}
+
+.alternative {
+  display: flex;
+  gap: 0.75rem;
+  align-items: flex-start;
+  padding: 0.75rem 1rem;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  cursor: pointer;
+}
+
+.alternative:has(input:checked) {
+  border-color: var(--accent);
+}
+
+.alternative input {
+  margin-top: 0.3rem;
+}
+
+.alternative span {
+  display: flex;
+  flex-direction: column;
+}
+
+.alternative small {
+  color: var(--muted);
+  font-size: 0.875rem;
+}
+
 .options {
   margin: 1rem 0;
   padding: 0;
@@ -205,7 +259,11 @@ h1 {
   display: flex;
   flex-wrap: wrap;
   gap: 0.75rem;
-  margin-top: 1.5rem;
+  margin: 1.5rem 0;
+}
+
+.actions:empty {
+  display: none;
 }
 
 details {

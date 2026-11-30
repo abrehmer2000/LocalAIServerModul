@@ -95,8 +95,8 @@ func (s *Server) serveView(w http.ResponseWriter, _ *http.Request) {
 
 // actionRequest is the body of POST /api/action.
 type actionRequest struct {
-	Action  string          `json:"action"`
-	Options map[string]bool `json:"options"`
+	Action string `json:"action"`
+	Input
 }
 
 func (s *Server) serveAction(w http.ResponseWriter, r *http.Request) {
@@ -107,7 +107,7 @@ func (s *Server) serveAction(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "bad request", http.StatusBadRequest)
 		return
 	}
-	switch err := s.session.Act(req.Action, req.Options); {
+	switch err := s.session.Act(req.Action, req.Input); {
 	case errors.Is(err, ErrUnavailable):
 		http.Error(w, "action not available", http.StatusConflict)
 	case err != nil:

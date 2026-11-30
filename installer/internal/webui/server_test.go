@@ -15,8 +15,8 @@ import (
 
 // fakeSession offers one action, "go", and records what it received.
 type fakeSession struct {
-	acted   []string
-	options map[string]bool
+	acted []string
+	input Input
 }
 
 func (f *fakeSession) View() View {
@@ -24,11 +24,11 @@ func (f *fakeSession) View() View {
 		Actions: []Action{{ID: "go", Label: "Los", Primary: true}}}
 }
 
-func (f *fakeSession) Act(action string, options map[string]bool) error {
+func (f *fakeSession) Act(action string, input Input) error {
 	if action != "go" {
 		return ErrUnavailable
 	}
-	f.acted, f.options = append(f.acted, action), options
+	f.acted, f.input = append(f.acted, action), input
 	return nil
 }
 
@@ -123,8 +123,8 @@ func TestActionsAreForwardedWithOptions(t *testing.T) {
 	s := newTestServer(t)
 	session := s.session.(*fakeSession)
 	host := s.listener.Addr().String()
-	w := requestWithBody(s, "POST", "/api/action", host, s.token, `{"action":"go","options":{"remove_data":true}}`)
-	if w.Code != http.StatusNoContent || len(session.acted) != 1 || !session.options["remove_data"] {
+	w := requestWithBody(s, "POST", "/api/action", host, s.token, `{"action":"go","options":{"remove_data":true},"choices":{"role":"agent"}}`)
+	if w.Code != http.StatusNoContent || len(session.acted) != 1 || !session.input.Options["remove_data"] || session.input.Choices["role"] != "agent" {
 		t.Fatalf("status %d, session %+v", w.Code, session)
 	}
 }
