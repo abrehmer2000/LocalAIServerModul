@@ -188,6 +188,7 @@ func (p *Pool) pickExclLocked(model, id string, allowed map[*Node]bool, req Requ
 		})
 	}
 }
+
 // Agent reports whether the node is an enrolled KI-Basis agent (as opposed to a statically
 // configured or external engine). Agent-only headers must not be sent to other nodes.
 func (n *Node) Agent() bool { return n.dynamic }

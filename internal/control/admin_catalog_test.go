@@ -41,7 +41,7 @@ func TestAdminActionUsesCatalogLookup(t *testing.T) {
 	var ov struct {
 		Catalog []catalog.Profile `json:"catalog"`
 	}
-	if status != 200 || json.Unmarshal(data, &ov) != nil || len(ov.Catalog) != 2 {
+	if status != 200 || json.Unmarshal(data, &ov) != nil || len(ov.Catalog) != len(catalog.List()) || ov.Catalog[len(ov.Catalog)-1].Alias != "beispiel-modell" {
 		t.Fatalf("overview catalog: %d %s", status, data)
 	}
 }
