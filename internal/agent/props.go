@@ -56,7 +56,13 @@ func fetchProps(ctx context.Context, client *http.Client, base string) (slots, c
 	if pr.TotalSlots < 1 || pr.TotalSlots > 64 || pr.DefaultGenerationSettings.NCtx < 1 {
 		return 0, 0, "", io.ErrUnexpectedEOF
 	}
-	return pr.TotalSlots, pr.DefaultGenerationSettings.NCtx, sanitizeVersion(pr.BuildInfo), nil
+	// With --kv-unified llama-server reports the whole shared KV pool as n_ctx
+	// (llama_n_ctx_seq == n_ctx), so the guaranteed per-slot context is n_ctx / total_slots.
+	per := pr.DefaultGenerationSettings.NCtx / pr.TotalSlots
+	if per < 1 {
+		return 0, 0, "", io.ErrUnexpectedEOF
+	}
+	return pr.TotalSlots, per, sanitizeVersion(pr.BuildInfo), nil
 }
 
 // backendFor reports the backend: cpu when offload is disabled or no GPU was detected, else cuda (only NVIDIA is detected today).
@@ -77,7 +83,7 @@ func (m *ModelManager) collectProps(ctx context.Context, gen, planGPU string) {
 		slots, per, ver, err := fetchProps(ctx, client, m.engine)
 		if err == nil {
 			m.mu.Lock()
-			if m.report.Generation == gen {
+			if m.report.Generation == gen && m.report.State == "running" {
 				m.report.Slots, m.report.CtxPerSlot, m.report.EngineVersion = slots, per, ver
 				m.report.Backend = backendFor(planGPU, m.report.GPU)
 			}

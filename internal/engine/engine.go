@@ -50,13 +50,8 @@ func PhysicalCores() int {
 }
 
 // Defaults returns p with defaults applied and values clamped.
-// A completely zero Profile (the caller expressed no preference) additionally
-// enables FlashAttn; a non-zero Profile keeps its FlashAttn value as given,
-// because a bool cannot distinguish "unset" from "disabled".
+// FlashAttn is taken as given (false means disabled); callers set it explicitly.
 func Defaults(p Profile) Profile {
-	if p == (Profile{}) {
-		p.FlashAttn = true
-	}
 	p.Slots = clamp(p.Slots, 1, 1, maxSlots)
 	p.CtxPerSlot = clamp(p.CtxPerSlot, 8192, minCtxPerSlot, maxCtxPerSlot)
 	if p.Threads <= 0 {

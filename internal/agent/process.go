@@ -36,7 +36,7 @@ func (r *Runner) RunEngine(ctx context.Context, binary, model string, contextSiz
 	}
 	u, _ := url.Parse(r.upstream.String())
 	port := u.Port()
-	if port == "" || contextSize < 128 || contextSize > 131072 {
+	if port == "" || contextSize < 512 || contextSize > 131072 {
 		return errors.New("engine port and valid context size required")
 	}
 	for attempt := 0; attempt < 5; attempt++ {

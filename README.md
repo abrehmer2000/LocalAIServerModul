@@ -155,7 +155,7 @@ export ANTHROPIC_AUTH_TOKEN=<key>
 export ANTHROPIC_CUSTOM_HEADERS="X-User-ID: <id>"
 ```
 
-Hinweise: `ANTHROPIC_MODEL` muss einem öffentlichen Modellnamen des Gateways entsprechen. Claude Code sendet große Prompts, daher werden pro Slot mindestens 32k Kontext benötigt. `/v1/messages/count_tokens` ist nicht implementiert (404), `metadata` wird verworfen, Bildinhalte werden abgelehnt.
+Hinweise: `ANTHROPIC_MODEL` muss einem öffentlichen Modellnamen des Gateways entsprechen. Claude Code sendet große Prompts, daher werden pro Slot mindestens 32768 Kontext benötigt (`--context-size 32768` bzw. Kontext pro Slot im Dashboard; siehe AGENT-SETUP.md). `/v1/messages/count_tokens` ist nicht implementiert (404), `metadata` wird verworfen, Bild- und Dokumentblöcke werden abgelehnt (auch verschachtelt).
 
 ## Zweiten Server anbinden
 
@@ -178,6 +178,18 @@ Für einen anderen Rechner muss `url` eine HTTPS-Adresse sein. `ca_file` kann di
 Gateway-API-Key und Benutzer-ID werden niemals an die Engine weitergereicht.
 Eine Engine nur im privaten Netz bereitstellen und auf Gateway-Zugriff begrenzen; der Prototyp hat noch für statische Backends keine automatische mTLS-Geräteregistrierung. Für Agenten `AGENT-SETUP.md` verwenden.
 
+## Last und Warteschlange
+
+Anfragen, für die gerade kein Slot frei ist, warten im Gateway statt sofort abgewiesen zu werden.
+
+- `queue_max` (Standard 256): maximale Zahl wartender Anfragen.
+- `queue_wait_seconds` (Standard `min(120, timeout_seconds)`): maximale Wartezeit je Anfrage.
+- Batch-Werkzeuge (z. B. der Prozesslog) senden den Header `X-Priority: background`; interaktive Anfragen werden bevorzugt.
+- 429 mit `Retry-After`: Warteschlange voll oder Wartezeit überschritten. Der Client soll später erneut versuchen.
+- 503 `model_unavailable`: kein bereiter Server für das Modell vorhanden; die Antwort kommt sofort, ohne Warten.
+- Fairness: Die Reihenfolge wird je Schlüssel und Benutzer ausgeglichen, ein einzelner Client kann die Warteschlange nicht monopolisieren.
+- Die Kapazität folgt den von den Agents gemeldeten Slots, begrenzt auf die in der Freigabe (Admin-Grant) festgelegte Obergrenze.
+
 ## API-Vertrag
 
 Unterstützte Felder: `model`, `messages` (Text; Rollen system/developer/user/assistant; optional name),
@@ -191,7 +203,7 @@ Die tatsächliche Parameterunterstützung hängt außerdem von der verwendeten E
 - Die Kundenanwendung muss die ID aus ihrer Anmeldung ableiten. Sie ist keine vom Gateway geprüfte Personenidentität.
 - Jede Anfrage erhält `X-Request-ID` zur Audit-Zuordnung.
 - Fehlende/falsche Keys: 401. Fehlende Benutzer-ID/ungültige Anfrage: 400. Unbekanntes Modell: 404.
-- Belegte/temporär ausgefallene Knoten: 503 + `Retry-After: 1`. Noch keine Warteschlange.
+- Siehe Abschnitt "Last und Warteschlange" für 429 (Warteschlange voll/Wartezeit überschritten) und 503 `model_unavailable`.
 - Engine-Fehler: 502; Zeitüberschreitung vor Streambeginn: 504.
 - Bei Streamfehlern nach Antwortbeginn: Fehlerereignis ohne `[DONE]`. Keine automatische Wiederholung.
 - Kein stiller Modellwechsel. Ein öffentlicher Modellalias muss auf allen Replikaten dieselbe deklarierte Revision haben.

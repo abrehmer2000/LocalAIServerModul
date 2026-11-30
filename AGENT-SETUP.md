@@ -96,8 +96,24 @@ den Knoten widerrufen und mit neuer ID sowie neuem Token registrieren.
   --engine http://127.0.0.1:8081 \
   --engine-binary /pfad/llama-server \
   --model-file /pfad/modell.gguf \
-  --context-size 4096
+  --context-size 32768
 ```
+
+`--context-size` gilt **pro Slot** (Minimum 512). Der Gesamt-Kontext der Engine ist Slots x Wert
+(Slots = Kapazität aus der Freigabe), z. B. 2 Slots x 32768 = 65536. Mehr Kontext braucht
+entsprechend mehr RAM/VRAM für den KV-Cache. Claude Code benötigt mindestens 32768 pro Slot.
+
+Die Engine wird mit festen Parametern gestartet: `--fit on` (GPU-Aufteilung automatisch; im CPU-Modus
+`--n-gpu-layers 0 --fit off`), `-fa on` (Flash Attention), KV-Cache `q8_0` (`--cache-type-k/v`),
+`--kv-unified` (gemeinsamer KV-Pool), `--parallel <Slots>`, `--threads`/`--threads-batch` (physische Kerne)
+und `--ctx-size` = Slots x Kontext pro Slot. Mit `--kv-unified` meldet llama-server in `/props` den gesamten
+Pool als `n_ctx`; der Agent teilt ihn durch die Slot-Zahl und meldet den garantierten Kontext pro Slot.
+Ein einzelner Slot darf bei freiem Pool mehr als diesen Wert nutzen.
+
+Im Dashboard-Modus (verwalteter Pfad) gilt ohne Angabe 8192 pro Slot. Das reicht nicht für Claude Code;
+dort muss der Kontext pro Slot auf mindestens 32768 erhöht werden. Der Wert wird nicht automatisch an den
+verfügbaren Speicher angepasst: Slots x Kontext pro Slot muss samt KV-Cache zu RAM/VRAM passen.
+
 
 Unter Windows entsprechend `ki-basis.exe` und einen Pfad zu `llama-server.exe` verwenden.
 Der Agent prüft die Modell-Prüfsumme und startet die Engine mit festen Argumenten ohne Shell.

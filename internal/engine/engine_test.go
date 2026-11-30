@@ -22,7 +22,7 @@ func TestArgs(t *testing.T) {
 		p    Profile
 		want []string
 	}{
-		{"zero", Profile{}, base("8192", "1", true, "q8_0", "--fit", "on")},
+		{"zero", Profile{}, base("8192", "1", false, "q8_0", "--fit", "on")},
 		{"slots", Profile{Slots: 4, CtxPerSlot: 4096, FlashAttn: true}, base("16384", "4", true, "q8_0", "--fit", "on")},
 		{"clamp low", Profile{Slots: -3, CtxPerSlot: 10}, base("512", "1", false, "q8_0", "--fit", "on")},
 		{"clamp high", Profile{Slots: 100, CtxPerSlot: 999999}, base("1048576", "64", false, "q8_0", "--fit", "on")},

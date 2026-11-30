@@ -219,7 +219,15 @@ Gegen ein laufendes Gateway (Schlüssel in der Umgebungsvariable):
 
 Wichtige Optionen: `--mix` (Anteil langer Prompts), `--stream`/`--no-stream`
 (sonst Mischung über `--stream-share`), `--mock-backend PORT` (nur den Mock
-starten). Ohne Warteschlange liefert das Gateway bei ausgelasteten Slots sofort
-503 `model_busy`; nach Einführung der Warteschlange sollten diese Fehler
-verschwinden und stattdessen die Latenz steigen. Das Skript endet immer mit
+starten). Ohne Warteschlange lieferte das Gateway bei ausgelasteten Slots sofort
+503 `model_busy`; mit Warteschlange verschwinden diese Fehler und stattdessen steigt die Latenz.
+
+Vorher/nachher (Mock-Backend mit 2 Slots, 20 ms/Token; keine Messung mit echtem Modell):
+
+| Stand | Parallelität | Erfolgreich | Latenz gesamt |
+|---|---|---|---|
+| Vorher (ohne Warteschlange) | 32 | 2/40 | n/a (Rest 503) |
+| Nachher (mit Warteschlange) | 100 | 100/100 | Median 17 s, p95 32 s |
+
+Diese Zahlen gelten nur für das Mock-Backend und belegen das Warteschlangenverhalten, nicht die Leistung echter Hardware. Das Skript endet immer mit
 Exit-Code 0, außer es scheitert selbst.

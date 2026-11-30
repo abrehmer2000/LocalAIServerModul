@@ -117,7 +117,7 @@ func agentCommand(args []string) error {
 	engine := flags.String("engine", "http://127.0.0.1:8081", "local engine origin")
 	binary := flags.String("engine-binary", "", "optional llama-server executable to supervise")
 	model := flags.String("model-file", "", "local GGUF model path")
-	contextSize := flags.Int("context-size", 4096, "engine context size")
+	contextSize := flags.Int("context-size", 4096, "engine context size pro Slot (Gesamt-Kontext = Slots x Wert; mindestens 512, Claude Code braucht >= 32768)")
 	tokenStdin := flags.Bool("token-stdin", false, "read one-time join token from stdin")
 	if err := flags.Parse(args[1:]); err != nil {
 		return err

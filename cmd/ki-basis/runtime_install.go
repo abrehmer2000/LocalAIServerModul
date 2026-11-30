@@ -7,7 +7,7 @@ import (
 	"context"
 	"errors"
 	"io"
-	"log"
+	"log/slog"
 	"net/http"
 	"os"
 	"os/exec"
@@ -228,7 +228,7 @@ func (a *localAgent) importRuntime(w http.ResponseWriter, r *http.Request) {
 	case !ok:
 		// Custom or patched builds may print no parsable version. Do not block
 		// operators; the launch probe still catches unsupported flags.
-		log.Printf("warning: llama-server version not recognised; minimum %s not enforced", minLlamaDisplay)
+		slog.Warn("llama-server version not recognised; minimum not enforced", "event", "llama_version_unparsed", "minimum", minLlamaDisplay)
 	case !meetsMinimum(build, semver):
 		writeLocalJSON(w, 400, map[string]string{
 			"error":   "runtime_too_old",
@@ -244,13 +244,8 @@ func (a *localAgent) importRuntime(w http.ResponseWriter, r *http.Request) {
 // `--kv-unified`, `--cache-type-k/v q8_0`, `--jinja`, `--metrics`,
 // `--n-cpu-moe` and the Anthropic-compatible /v1/messages endpoint.
 //
-// VERIFIED (tools/server/README.md on master): all flags and /v1/messages exist.
-// VERIFIED: Anthropic /v1/messages thinking blocks and llama-fit-params fixes
-// were merged by Jan 2026, so the features predate that.
-// ASSUMED (GitHub releases API was not reachable, PR-to-build mapping not
-// checked): build b8000 is safely newer than all of them. Lower it only after
-// testing an older build. Releases with semantic versions (v1.0.0, Nov 2026)
-// postdate every b-number and therefore always satisfy the minimum.
+// Minimum chosen conservatively; lower only after testing an older build.
+// Releases with semantic versions (>= 1.0.0) are newer than every b-number build.
 const (
 	minLlamaBuild   = 8000
 	minLlamaDisplay = "llama.cpp b8000 (bzw. Version 1.0.0 oder neuer)"

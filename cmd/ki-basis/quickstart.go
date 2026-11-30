@@ -151,7 +151,8 @@ func quickstartCommand(args []string) error {
 	if err != nil {
 		return err
 	}
-	frontend := &http.Server{Handler: preview, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 15 * time.Second, WriteTimeout: 185 * time.Second, IdleTimeout: 30 * time.Second}
+	// WriteTimeout must outlast queue wait + request timeout, else queued requests are cut off.
+	frontend := &http.Server{Handler: preview, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 15 * time.Second, WriteTimeout: time.Duration(c.QueueWaitSeconds+c.TimeoutSeconds+15) * time.Second, IdleTimeout: 30 * time.Second}
 	backendListener, err := net.Listen("tcp", c.Listen)
 	if err != nil {
 		return err
