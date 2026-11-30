@@ -17,7 +17,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -31,9 +30,27 @@ type ModelManager struct {
 	cancel                     context.CancelFunc
 	done                       chan struct{}
 	dir, binary, engine, alias string
-	capacity                   int
+	capacity                   int // upper bound for automatically chosen slots when > 0
 	client                     *http.Client
+	hw                         Hardware
+	detect                     func() Hardware
+	run                        *engineRun
+	stopWatch                  context.CancelFunc
+	watchDone                  chan struct{}
 }
+
+// engineRun describes the engine process currently owned by execute.
+type engineRun struct {
+	profile    engine.Profile
+	overrides  engine.Overrides
+	modelBytes int64
+	auto       bool // plan GPU mode is "auto": hardware changes may trigger a restart
+	restart    bool // restart already requested for this process (at most once)
+	cancel     context.CancelFunc
+}
+
+// redetectInterval is how often hardware is re-detected.
+var redetectInterval = 60 * time.Second
 
 func NewModelManager(dir, binary, engine, alias string, capacity int) *ModelManager {
 	client := &http.Client{Transport: &http.Transport{Proxy: http.ProxyFromEnvironment, DialContext: (&net.Dialer{Timeout: 10 * time.Second}).DialContext, TLSHandshakeTimeout: 10 * time.Second, ResponseHeaderTimeout: 30 * time.Second}, CheckRedirect: func(req *http.Request, via []*http.Request) error {
@@ -43,8 +60,50 @@ func NewModelManager(dir, binary, engine, alias string, capacity int) *ModelMana
 		}
 		return nil
 	}}
-	gpu, vram := detectGPU()
-	return &ModelManager{dir: dir, binary: binary, engine: engine, alias: alias, capacity: capacity, client: client, report: management.Report{OS: runtime.GOOS, Arch: runtime.GOARCH, CPUs: runtime.NumCPU(), GPU: gpu, VRAMBytes: vram, State: "idle"}}
+	hw := detectHardware()
+	m := &ModelManager{dir: dir, binary: binary, engine: engine, alias: alias, capacity: capacity, client: client, hw: hw, detect: detectHardware,
+		report: management.Report{OS: runtime.GOOS, Arch: runtime.GOARCH, CPUs: runtime.NumCPU(), GPU: hw.GPU, VRAMBytes: hw.VRAMBytes, RAMBytes: hw.RAMBytes, Backend: hw.Backend, State: "idle"}}
+	watch, stop := context.WithCancel(context.Background())
+	m.stopWatch, m.watchDone = stop, make(chan struct{})
+	go func() {
+		defer close(m.watchDone)
+		t := time.NewTicker(redetectInterval)
+		defer t.Stop()
+		for {
+			select {
+			case <-watch.Done():
+				return
+			case <-t.C:
+				m.redetect()
+			}
+		}
+	}()
+	return m
+}
+
+// redetect re-reads the hardware. A changed GPU/VRAM/RAM updates the report; if an
+// engine started with GPU mode "auto" is running and the new automatic profile
+// differs in backend or slots, the engine is restarted once with that profile.
+// Hardware identical to the last observation does nothing, so there is no restart loop.
+func (m *ModelManager) redetect() {
+	h := m.detect()
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if h == m.hw {
+		return
+	}
+	m.hw = h
+	m.report.GPU, m.report.VRAMBytes, m.report.RAMBytes = h.GPU, h.VRAMBytes, h.RAMBytes
+	if m.report.State != "running" {
+		m.report.Backend = h.Backend
+	}
+	if r := m.run; r != nil && r.auto && !r.restart {
+		np := engine.Auto(h.Info(), r.modelBytes, r.overrides)
+		if np.Backend != r.profile.Backend || np.Slots != r.profile.Slots {
+			r.restart = true
+			r.cancel()
+		}
+	}
 }
 func (m *ModelManager) Report() management.Report { m.mu.Lock(); defer m.mu.Unlock(); return m.report }
 func (m *ModelManager) Close() {
@@ -56,6 +115,10 @@ func (m *ModelManager) Close() {
 	}
 	if done != nil {
 		<-done
+	}
+	if m.stopWatch != nil {
+		m.stopWatch()
+		<-m.watchDone
 	}
 	m.client.CloseIdleConnections()
 }
@@ -174,11 +237,18 @@ func (m *ModelManager) execute(ctx context.Context, p management.Plan) {
 		m.update(p.Generation, "error", "external_engine_running", 0, 0, "")
 		return
 	}
-	args := engine.Args(engine.Profile{Slots: m.capacity, GPU: p.GPU, FlashAttn: true}, path, m.alias, u.Hostname(), u.Port())
+	overrides := engine.Overrides{Slots: p.Slots, CtxPerSlot: p.CtxPerSlot, MaxSlots: m.capacity, ForceCPU: p.GPU == "cpu"}
 	m.update(p.Generation, "starting", "", p.Model.Size, p.Model.Size, p.Model.SHA256)
 	// The binary is a local operator setting, never supplied by the gateway or a model repository.
 	for attempt := 0; attempt < 5 && ctx.Err() == nil; attempt++ {
-		cmd := exec.CommandContext(ctx, m.binary, args...)
+		// The profile is chosen from the current hardware on every (re)start.
+		runCtx, stopRun := context.WithCancel(ctx)
+		m.mu.Lock()
+		prof := engine.Auto(m.hw.Info(), p.Model.Size, overrides)
+		m.run = &engineRun{profile: prof, overrides: overrides, modelBytes: p.Model.Size, auto: p.GPU != "cpu", cancel: stopRun}
+		m.mu.Unlock()
+		args := engine.Args(prof, path, m.alias, u.Hostname(), u.Port())
+		cmd := exec.CommandContext(runCtx, m.binary, args...)
 		cmd.Env = RuntimeEnvironment(m.binary)
 		configureProcess(cmd)
 		cmd.Cancel = func() error { return killProcessTree(cmd) }
@@ -191,8 +261,18 @@ func (m *ModelManager) execute(ctx context.Context, p management.Plan) {
 			err = cmd.Wait()
 			stopProps()
 		}
+		stopRun()
+		m.mu.Lock()
+		restarted := m.run != nil && m.run.restart
+		m.run = nil
+		m.mu.Unlock()
 		if ctx.Err() != nil {
 			return
+		}
+		if restarted {
+			m.update(p.Generation, "starting", "", p.Model.Size, p.Model.Size, p.Model.SHA256)
+			attempt = -1 // deliberate restart, not a crash: no backoff, reset the budget
+			continue
 		}
 		select {
 		case <-ctx.Done():
@@ -328,29 +408,4 @@ func (m *ModelManager) download(ctx context.Context, p management.Plan, path str
 		return errors.New("hash_mismatch")
 	}
 	return os.Rename(part, path)
-}
-
-func detectGPU() (string, uint64) {
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-	defer cancel()
-	out, err := exec.CommandContext(ctx, "nvidia-smi", "--query-gpu=name,memory.total", "--format=csv,noheader,nounits").Output()
-	if err != nil || len(out) > 4096 {
-		return "", 0
-	}
-	names := []string{}
-	var memory uint64
-	for _, line := range strings.Split(strings.TrimSpace(string(out)), "\n") {
-		fields := strings.Split(line, ",")
-		if len(fields) != 2 {
-			continue
-		}
-		name := strings.TrimSpace(fields[0])
-		size, e := strconv.ParseUint(strings.TrimSpace(fields[1]), 10, 64)
-		if e != nil || len(name) > 128 {
-			continue
-		}
-		names = append(names, name)
-		memory += size * (1 << 20)
-	}
-	return strings.Join(names, ", "), memory
 }

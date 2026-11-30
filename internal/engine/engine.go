@@ -26,6 +26,10 @@ type Profile struct {
 	KVCacheType string // "f16", "q8_0" or "q4_0"; default q8_0
 	FlashAttn   bool   // -fa on
 	CPUMoE      int    // optional --n-cpu-moe override; 0 = let --fit decide
+
+	// Informational, set by Auto; ignored by Args.
+	Backend     string // Backend* constant the profile targets
+	Constrained bool   // RAM too small for comfortable operation
 }
 
 // Limits applied by Defaults.

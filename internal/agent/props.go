@@ -86,6 +86,9 @@ func (m *ModelManager) collectProps(ctx context.Context, gen, planGPU string) {
 			if m.report.Generation == gen && m.report.State == "running" {
 				m.report.Slots, m.report.CtxPerSlot, m.report.EngineVersion = slots, per, ver
 				m.report.Backend = backendFor(planGPU, m.report.GPU)
+				if m.report.Backend == engine.BackendCUDA && m.hw.Backend != "" && m.hw.Backend != engine.BackendCPU {
+					m.report.Backend = m.hw.Backend
+				}
 			}
 			m.mu.Unlock()
 			return
