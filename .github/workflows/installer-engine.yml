@@ -1,0 +1,57 @@
+name: Installer engine pin
+# Keeps installer/internal/engine/manifest.json honest: checks the committed
+# manifest against the llama.cpp release on GitHub, and produces a freshly
+# generated manifest as an artifact for review when moving to a new release.
+on:
+  workflow_dispatch:
+    inputs:
+      release:
+        description: llama.cpp release tag to generate a manifest for (empty = newest)
+        required: false
+        default: ''
+  push:
+    paths:
+      - installer/internal/engine/**
+      - installer/tools/pinengine/**
+      - .github/workflows/installer-engine.yml
+  schedule:
+    - cron: '17 5 * * 1' # weekly: notice upstream changes to pinned files
+permissions:
+  contents: read
+
+jobs:
+  pin:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: installer
+    env:
+      GITHUB_TOKEN: ${{ github.token }} # higher API rate limit; read-only
+    steps:
+      - uses: actions/checkout@v4
+      - name: Read pinned Go version
+        id: go
+        run: echo "version=$(awk '$1 == "version" { sub(/^go/, "", $2); print $2 }' bootstrap/toolchain.txt)" >> "$GITHUB_OUTPUT"
+      - uses: actions/setup-go@v5
+        with:
+          go-version: ${{ steps.go.outputs.version }}
+          cache: false
+      - name: Committed manifest matches GitHub
+        if: hashFiles('installer/internal/engine/manifest.json') != ''
+        run: go run ./tools/pinengine -check
+      - name: Generate manifest for review
+        env:
+          RELEASE: ${{ inputs.release }}
+        run: |
+          go run ./tools/pinengine -release "$RELEASE" -output "$RUNNER_TEMP/manifest.json"
+          {
+            echo '### Generated engine manifest'
+            echo '```json'
+            cat "$RUNNER_TEMP/manifest.json"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: engine-manifest
+          path: ${{ runner.temp }}/manifest.json
+          retention-days: 14

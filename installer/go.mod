@@ -3,4 +3,6 @@
 // its command line and HTTP interfaces. See docs/ARCHITEKTUR.md.
 module localaiserver/installer
 
-go 1.24.0
+go 1.26.0
+
+require golang.org/x/sys v0.50.0
