@@ -60,24 +60,55 @@ func TestCancelWhileQueuedIsAudited(t *testing.T) {
 	t.Fatal("cancelled queued request left no audit event")
 }
 
-func TestAffinityHeaderForwarded(t *testing.T) {
-	got := make(chan string, 2)
+func TestAffinityHeaderNotSentToStaticNode(t *testing.T) {
+	got := make(chan string, 1)
 	url, _ := setup(t, func(w http.ResponseWriter, r *http.Request) {
 		got <- r.Header.Get(AffinityHeader)
 		w.Header().Set("Content-Type", "application/json")
 		io.WriteString(w, `{"choices":[]}`)
 	})
 	body := `{"model":"chat","messages":[{"role":"user","content":"secret prompt text"}]}`
-	for i := 0; i < 2; i++ {
-		resp, err := request(url, testKey, "user-01", body)
-		if err != nil {
-			t.Fatal(err)
-		}
-		resp.Body.Close()
+	resp, err := request(url, testKey, "user-01", body)
+	if err != nil {
+		t.Fatal(err)
 	}
-	a, b := <-got, <-got
-	if len(a) != 64 || a != b || strings.Contains(a, "secret") {
-		t.Fatalf("affinity header = %q / %q", a, b)
+	resp.Body.Close()
+	if h := <-got; h != "" {
+		t.Fatalf("static node received affinity header %q", h)
+	}
+	if h := upstreamHeaders(&pool.Node{}, "abc"); h.Get(AffinityHeader) != "" {
+		t.Fatalf("non-agent node got header")
+	}
+}
+
+func TestAffinityHashDialects(t *testing.T) {
+	h := func(body string) string { x, _ := analyze("m", "k\x00u", []byte(body)); return x }
+	oa := func(first string, extra string) string {
+		return h(`{"messages":[{"role":"system","content":"S"},{"role":"user","content":"` + first + `"}` + extra + `]}`)
+	}
+	if oa("a", "") == oa("b", "") {
+		t.Fatal("openai: different first user message must differ")
+	}
+	if oa("a", "") != oa("a", `,{"role":"assistant","content":"x"},{"role":"user","content":"y"}`) {
+		t.Fatal("openai: growing conversation must keep hash")
+	}
+	an := func(first string, extra string) string {
+		return h(`{"system":"S","messages":[{"role":"user","content":"` + first + `"}` + extra + `]}`)
+	}
+	if an("a", "") == an("b", "") {
+		t.Fatal("anthropic: different first user message must differ")
+	}
+	if an("a", "") != an("a", `,{"role":"assistant","content":"x"},{"role":"user","content":"y"}`) {
+		t.Fatal("anthropic: growing conversation must keep hash")
+	}
+}
+
+func TestEstimateIgnoresToolSchemaSyntax(t *testing.T) {
+	props := strings.Repeat(`"p":{"type":"string"},`, 2000)
+	body := `{"messages":[{"role":"user","content":"hi"}],"tools":[{"type":"function","function":{"name":"f","parameters":{"type":"object","properties":{` + props + `"z":{}}}}}]}`
+	_, tok := analyze("m", "w", []byte(body))
+	if tok > 5000 || tok >= len(body)/4/2 {
+		t.Fatalf("estimate %d too high for body of %d bytes", tok, len(body))
 	}
 }
 
