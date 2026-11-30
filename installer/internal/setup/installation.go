@@ -12,10 +12,13 @@ import (
 	"time"
 
 	"localaiserver/installer/internal/bundle"
+	"localaiserver/installer/internal/core"
 	"localaiserver/installer/internal/engine"
 	"localaiserver/installer/internal/gobuild"
 	"localaiserver/installer/internal/hardware"
 	"localaiserver/installer/internal/install"
+	"localaiserver/installer/internal/launcher"
+	"localaiserver/installer/internal/proc"
 	"localaiserver/installer/internal/progress"
 	"localaiserver/installer/internal/source"
 )
@@ -29,9 +32,13 @@ type Reporter interface {
 // Step IDs after the build steps of package bundle, and of the removal.
 const (
 	stepHardware = "hardware"
+	stepStop     = "stop"
 	stepEngine   = "engine"
 	stepPrograms = "programs"
 	stepEntries  = "entries"
+	stepCentral  = "central"
+	stepAgent    = "agent"
+	stepStart    = "start"
 	stepFinish   = "finish"
 	stepData     = "data"
 	stepCache    = "cache"
@@ -59,6 +66,11 @@ type Installation struct {
 	machine    hardware.Report // measured by Prepare, used by Install
 	manifest   engine.Manifest
 	engine     engine.Installed
+
+	// State of the local setup (local.go) between its steps.
+	local            launcher.Config
+	admin            *core.Admin
+	temporaryCentral *proc.Process
 }
 
 // NewInstallation plans an installation.
@@ -74,9 +86,13 @@ func (s *Installation) staging() string { return filepath.Join(s.Target.CacheDir
 func (s *Installation) Steps() []progress.Step {
 	return append(bundle.Steps(s.components),
 		progress.Step{ID: stepHardware, Title: "Rechner prüfen"},
+		progress.Step{ID: stepStop, Title: "Laufendes KI-Basis beenden"},
 		progress.Step{ID: stepEngine, Title: "KI-Laufzeit laden und prüfen"},
 		progress.Step{ID: stepPrograms, Title: "Programme einrichten"},
 		progress.Step{ID: stepEntries, Title: "Verknüpfungen anlegen"},
+		progress.Step{ID: stepCentral, Title: "Zentrale einrichten"},
+		progress.Step{ID: stepAgent, Title: "Diesen Rechner als KI-Server anmelden"},
+		progress.Step{ID: stepStart, Title: "KI-Basis starten"},
 		progress.Step{ID: stepFinish, Title: "Installation abschließen"},
 	)
 }
@@ -99,15 +115,21 @@ func (s *Installation) Prepare(ctx context.Context) (hardware.Assessment, error)
 	return assessment, err
 }
 
-// Install loads the engine and puts everything in place.
+// Install loads the engine, puts everything in place and sets up Zentrale
+// and agent on this computer.
 func (s *Installation) Install(ctx context.Context) error {
+	defer s.stopTemporaryCentral() // after a failure in the middle
 	steps := []struct {
 		id  string
 		run func() (string, error)
 	}{
+		{stepStop, func() (string, error) { return s.stopRunning(ctx) }},
 		{stepEngine, func() (string, error) { return s.installEngine(ctx) }},
 		{stepPrograms, func() (string, error) { return "", s.placePrograms() }},
 		{stepEntries, func() (string, error) { return "", install.CreateEntries(s.Target) }},
+		{stepCentral, func() (string, error) { return s.setUpCentral(ctx) }},
+		{stepAgent, func() (string, error) { return s.enrollAgent(ctx) }},
+		{stepStart, func() (string, error) { return s.startLocal(ctx) }},
 		{stepFinish, func() (string, error) { return "", s.finish() }},
 	}
 	for _, st := range steps {
@@ -196,7 +218,7 @@ func WhereToFind(l install.Layout) string {
 	case "windows":
 		return "Du findest KI-Basis im Startmenü und auf dem Desktop. Deinstallieren lässt es sich unter Einstellungen → Apps."
 	case "darwin":
-		return "Du findest KI-Basis im Ordner „Programme“ deines Benutzers und über Spotlight. Zum Deinstallieren die App in den Papierkorb legen."
+		return "Du findest KI-Basis im Ordner „Programme“ deines Benutzers und über Spotlight, daneben „KI-Basis deinstallieren“."
 	default:
 		return "Du findest KI-Basis im Anwendungsmenü, ebenso den Eintrag „KI-Basis deinstallieren“."
 	}

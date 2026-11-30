@@ -1,6 +1,6 @@
 # Implementierungsplan: Installation ohne Terminal
 
-Stand: 30.11.2026 · Status: Pakete 1–4 umgesetzt, Pakete 5–8 offen
+Stand: 30.11.2026 · Status: Pakete 1–6 umgesetzt, Pakete 7–8 offen
 
 ## 1. Ziel
 
@@ -256,8 +256,8 @@ Jedes Paket ist für sich lieferbar und testbar.
 | **2** ✅ | Bootstrap + Startdateien | Doppelklick → Go wird geladen und geprüft → Programme werden mit Fortschritt im Browser gebaut. CI prüft das mit `git archive` (= „Download ZIP“) auf allen drei Systemen. **Offen:** manuelle Abnahme per Doppelklick auf echten Desktops (Gatekeeper/SmartScreen-Abfrage, Linux-Dateimanager). |
 | **3** ✅ | Hardware-Prüfung + Laufzeit | Eingebettetes `internal/engine/manifest.json`, erzeugt von `tools/pinengine` aus GitHubs Release-Prüfsummen und von der CI laufend gegengeprüft. Download, Prüfung, sicheres Entpacken, `--version`-Test; Auswahl Metal → CUDA → Vulkan → CPU mit automatischem Rückfall. Die Hardware-Prüfung berät, sie sperrt nicht. |
 | **4** ✅ | Installation & Plattformintegration | Atomares Platzieren mit Erhalt der vorherigen Installation bei Fehlern, Verknüpfungen (Startmenü/Desktop, Anwendungsmenü, App-Bundle), Eintrag unter „Installierte Apps“, `install.json`, Aufräumen der Arbeitsdateien, Deinstallation mit Wahl „Daten behalten“. CI prüft den ganzen Lebenszyklus auf allen drei Systemen. **Offen:** manuelle Abnahme auf echten Desktops. **Verschoben:** Autostart nach Paket 5, weil sein Ziel der Launcher ist. |
-| **5** | Launcher + Autostart | `--background` als Wächter, ein Instanz-Schutz, automatisch angemeldete Zentrale per Doppelklick, Autostart (LaunchAgent, `HKCU\…\Run`, systemd-Benutzerdienst). Verknüpfungen zeigen danach auf den Launcher statt direkt auf den Kern. |
-| **6** | „Alles auf diesem Rechner“ | Automatische Anmeldung des lokalen Agenten (4.6). Abnahme: frischer Rechner → Startdatei → nach Abschluss Zentrale mit verbundenem Server; Modelldownload und Testantwort funktionieren. |
+| **5** ✅ | Launcher + Autostart | Wächter mit Neustart nach Absturz, Einzelinstanz-Sperre, lokale Steuerschnittstelle, Windows-Job-Objekt; Doppelklick öffnet die Zentrale angemeldet; Autostart (LaunchAgent, XDG, `HKCU\…\Run`); Verknüpfungen zeigen auf den Launcher; native Fehlermeldungen. |
+| **6** ✅ | „Alles auf diesem Rechner“ | Zentrale vorübergehend starten → `POST /admin/enroll` → `agent-bootstrap` → Übergabe an den Wächter → Erfolg erst, wenn die Zentrale den Agenten als verbunden meldet. Wiederholbar (Ports, Zentrale, Anmeldung bleiben erhalten). Kleine Kernkorrektur: `agent-bootstrap` findet `llama-server.exe` unter Windows. **Offen:** Abnahme mit Modell und GPU auf echter Hardware. |
 | **7** | Weitere Rollen + Aktualisieren | Rollen „Mit Zentrale verbinden“ und „Nur Verwaltung“; Update mit `previous/` und automatischem Rückweg. |
 | **8** | Anleitung & Aufräumen | `installer/LIESMICH.md` mit Bildern je System; README-Einstieg verweist zuerst auf den Installer. Die alten Startskripte unter `packaging/` bleiben für Administratoren und CI-Pakete erhalten. |
 

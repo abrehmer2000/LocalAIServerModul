@@ -67,7 +67,8 @@ func TestInstallationStepsCoverBuildAndInstall(t *testing.T) {
 		ids = append(ids, s.ID)
 	}
 	got := strings.Join(ids, ",")
-	if !strings.HasPrefix(got, "core,") || !strings.HasSuffix(got, ",hardware,engine,programs,entries,finish") {
+	want := ",hardware,stop,engine,programs,entries,central,agent,start,finish"
+	if !strings.HasPrefix(got, "core,launcher,") || !strings.HasSuffix(got, want) {
 		t.Fatalf("steps %s", got)
 	}
 }

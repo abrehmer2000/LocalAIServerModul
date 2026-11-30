@@ -64,8 +64,9 @@ jobs:
   # archive, including line ending and permission handling), unpacking with
   # the system's own tool into a path with spaces and parentheses, starting
   # the double-click file, installing (real Go toolchain and llama.cpp
-  # downloads), checking the result, uninstalling and checking that nothing
-  # is left behind.
+  # downloads) with Zentrale and agent on this computer, checking that both
+  # run and are connected, uninstalling and checking that nothing runs or is
+  # left behind.
   lifecycle:
     name: Download ZIP, install, uninstall (${{ matrix.os }})
     strategy:
@@ -78,12 +79,16 @@ jobs:
             programs: .local/share/KI-Basis
             library_path: LD_LIBRARY_PATH
             cache: .cache/KI-Basis
+            autostart: .config/autostart/ki-basis.desktop
+            uninstall_entry: .local/share/applications/ki-basis-uninstall.desktop
           - os: macos-latest
             start: KI-Basis installieren (Mac).command
             root: Applications/KI-Basis.app
             programs: Applications/KI-Basis.app/Contents/MacOS
             library_path: DYLD_LIBRARY_PATH
             cache: Library/Caches/KI-Basis
+            autostart: Library/LaunchAgents/de.ki-basis.launcher.plist
+            uninstall_entry: Applications/KI-Basis deinstallieren.app
           - os: windows-latest
             start: KI-Basis installieren (Windows).cmd
     runs-on: ${{ matrix.os }}
@@ -112,7 +117,13 @@ jobs:
           test -s "$programs/agents/linux-amd64/ki-basis"
           test -s "$programs/agents/linux-arm64/ki-basis"
           test -x "$programs/ki-basis-installer"
+          test -s "$HOME/${{ matrix.autostart }}"
+          test -e "$HOME/${{ matrix.uninstall_entry }}"
           cat "$programs/install.json"
+          # Zentrale and agent run under the launcher (the installer already
+          # waited until the Zentrale reported the agent as connected).
+          "$programs/ki-basis-launcher" --status | tee "$RUNNER_TEMP/status.json"
+          test "$(grep -c '"running"' "$RUNNER_TEMP/status.json")" = 2
           if [ "$RUNNER_OS" = Linux ]; then
             grep -q "Exec=\"$programs/ki-basis\"" "$HOME/.local/share/applications/ki-basis.desktop"
           else
@@ -124,9 +135,10 @@ jobs:
         if: runner.os != 'Windows'
         run: |
           "$HOME/${{ matrix.programs }}/ki-basis-installer" -uninstall -unattended
-          for gone in "$HOME/${{ matrix.root }}" "$HOME/${{ matrix.cache }}" "$HOME/.local/share/applications/ki-basis.desktop"; do
+          for gone in "$HOME/${{ matrix.root }}" "$HOME/${{ matrix.cache }}" "$HOME/${{ matrix.autostart }}" "$HOME/${{ matrix.uninstall_entry }}" "$HOME/.local/share/applications/ki-basis.desktop"; do
             if [ -e "$gone" ]; then echo "left behind: $gone"; exit 1; fi
           done
+          if pgrep -fl "ki-basis|llama-server"; then echo "processes left running"; exit 1; fi
 
       # ---------- Windows ----------
       - name: Unpack (Windows)
@@ -156,7 +168,7 @@ jobs:
           Write-Output $version
           if ($code -ne 0) { throw ('llama-server.exe exited with 0x{0:X8}' -f $code) }
           $expected = @(
-            "$programs\KI-Basis-Manager.exe", "$programs\ki-basis-installer.exe", "$programs\install.json",
+            "$programs\ki-basis-launcher.exe", "$programs\ki-basis-installer.exe", "$programs\install.json",
             "$programs\agents\linux-amd64\ki-basis", "$programs\agents\linux-arm64\ki-basis",
             (Join-Path ([Environment]::GetFolderPath('Programs')) 'KI-Basis.lnk'),
             (Join-Path ([Environment]::GetFolderPath('Desktop')) 'KI-Basis.lnk'),
@@ -164,6 +176,14 @@ jobs:
           )
           foreach ($path in $expected) { if (-not (Test-Path $path)) { throw "missing: $path" } }
           Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\KI-Basis' | Format-List DisplayName, UninstallString, EstimatedSize
+          (Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run' -Name 'KI-Basis').'KI-Basis'
+          # The launcher has no console; Start-Process captures its output.
+          $statusFile = Join-Path $env:RUNNER_TEMP 'status.json'
+          $launcher = Start-Process -FilePath "$programs\ki-basis-launcher.exe" -ArgumentList '--status' -Wait -PassThru -NoNewWindow -RedirectStandardOutput $statusFile
+          Get-Content $statusFile
+          if ($launcher.ExitCode -ne 0) { throw "launcher --status exited with $($launcher.ExitCode)" }
+          $running = (Get-Content $statusFile -Raw | ConvertFrom-Json).services | Where-Object state -eq 'running'
+          if (@($running).Count -ne 2) { throw 'Zentrale and agent are not both running' }
       - name: Uninstall and check that nothing is left (Windows)
         if: runner.os == 'Windows'
         shell: pwsh
@@ -183,3 +203,6 @@ jobs:
             'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\KI-Basis'
           )
           foreach ($path in $gone) { if (Test-Path $path) { throw "left behind: $path" } }
+          if (Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run' -Name 'KI-Basis' -ErrorAction SilentlyContinue) { throw 'autostart left behind' }
+          $left = Get-Process -Name 'ki-basis*', 'llama-server' -ErrorAction SilentlyContinue
+          if ($left) { $left | Format-Table Id, Path; throw 'processes left running' }

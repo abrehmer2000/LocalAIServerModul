@@ -123,18 +123,20 @@ func (w *Install) View() webui.View {
 		v.Busy = true
 	case readyToInstall:
 		v.Title = "Bereit zur Installation"
-		v.Summary = suitability(w.assessment.Level) + " Als Nächstes wird die KI-Laufzeit (llama.cpp) geladen " +
-			"und KI-Basis für dich eingerichtet – ohne Administratorrechte."
+		v.Summary = suitability(w.assessment.Level) + " Als Nächstes werden die KI-Laufzeit (llama.cpp) geladen " +
+			"und Zentrale und KI-Server auf diesem Rechner eingerichtet – ohne Administratorrechte."
 		v.Findings = findings(w.assessment)
 		v.Actions = []webui.Action{{ID: "install", Label: "Jetzt installieren", Primary: true}, {ID: "quit", Label: "Abbrechen"}}
 	case installing:
 		v.Title = "KI-Basis wird installiert"
-		v.Summary = "Die KI-Laufzeit wird geladen und geprüft, danach wird KI-Basis eingerichtet."
+		v.Summary = "Die KI-Laufzeit wird geladen und geprüft, danach werden Zentrale und KI-Server eingerichtet " +
+			"und verbunden."
 		v.Findings = findings(w.assessment)
 		v.Busy = true
 	case installed:
 		v.Title = "KI-Basis ist installiert"
-		v.Summary = w.whereToFind
+		v.Summary = "Zentrale und KI-Server laufen und starten ab jetzt automatisch bei der Anmeldung. " +
+			"Als Nächstes in der Zentrale das Modell laden. " + w.whereToFind
 		if w.launchErr != nil {
 			v.Summary += " KI-Basis konnte nicht automatisch geöffnet werden: " + w.launchErr.Error()
 		}

@@ -18,17 +18,27 @@ type Removal struct {
 // RemovalSteps lists the steps of Remove, in order.
 func RemovalSteps() []progress.Step {
 	return []progress.Step{
-		{ID: stepEntries, Title: "Verknüpfungen entfernen"},
+		{ID: stepStop, Title: "KI-Basis beenden"},
+		{ID: stepEntries, Title: "Verknüpfungen und Autostart entfernen"},
 		{ID: stepPrograms, Title: "Programme entfernen"},
 		{ID: stepData, Title: "Daten"},
 		{ID: stepCache, Title: "Arbeitsdateien entfernen"},
 	}
 }
 
-// Remove deletes entries, programs and the installer's cache, and the
-// user's data only if removeData is set. It continues after a failed step,
-// so that as much as possible is removed, and reports all failures.
-func (r Removal) Remove(_ context.Context, removeData bool) error {
+// Remove stops KI-Basis and deletes entries, programs and the installer's
+// cache, and the user's data only if removeData is set. It continues after a
+// failed step, so that as much as possible is removed, and reports all
+// failures.
+func (r Removal) Remove(ctx context.Context, removeData bool) error {
+	stop := func() (string, error) {
+		ctx, cancel := context.WithTimeout(ctx, stopTimeout)
+		defer cancel()
+		return "", stopLocal(ctx, r.Target.DataDir)
+	}
+	entries := func() (string, error) {
+		return "", errors.Join(install.DisableAutostart(r.Target), install.RemoveEntries(r.Target))
+	}
 	data := func() (string, error) {
 		if !removeData {
 			return "beibehalten", nil
@@ -46,7 +56,8 @@ func (r Removal) Remove(_ context.Context, removeData bool) error {
 		id  string
 		run func() (string, error)
 	}{
-		{stepEntries, func() (string, error) { return "", install.RemoveEntries(r.Target) }},
+		{stepStop, stop},
+		{stepEntries, entries},
 		{stepPrograms, programs},
 		{stepData, data},
 		{stepCache, func() (string, error) { return "", install.RemoveCache(r.Target) }},

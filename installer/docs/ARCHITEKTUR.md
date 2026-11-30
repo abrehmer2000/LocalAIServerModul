@@ -9,7 +9,8 @@ Weg dorthin und die noch offenen Pakete beschreibt der
 1. **Getrennt vom Kern.** `installer/` ist ein eigenes Go-Modul
    (`localaiserver/installer`). Es importiert nichts aus dem Kernmodul
    `localaiserver`. CI prüft das mit `go list -deps`. Mit dem Kern spricht der
-   Installer nur über Befehlszeile, Dateilayout und HTTP-Schnittstellen.
+   Installer nur über Befehlszeile, Dateilayout und HTTP-Schnittstellen. Diese
+   Kopplung steht in genau einem Paket (`internal/core`).
 2. **Skripte so dünn wie möglich.** Shell und PowerShell erledigen nur, was Go
    nicht kann, nämlich Go selbst beschaffen. Jede weitere Logik liegt in
    getestetem Go-Code.
@@ -48,17 +49,26 @@ Doppelklick auf Startdatei            KI-Basis installieren (….command/.sh/.cm
             Rechner prüfen (Speicher, Platte, GPU) → Bewertung anzeigen
        2. Warten auf „Jetzt installieren“
        3. Installieren
+            Laufendes KI-Basis beenden (Neuinstallation)
             KI-Laufzeit: Kandidaten nach Hardware (Metal → CUDA → Vulkan → CPU),
               laden, prüfen, entpacken, mit --version starten → staging/runtime
             Programme: staging + Installer → <Root>.new → atomar nach <Root>
             Verknüpfungen: Startmenü/Desktop + „Installierte Apps“ (Windows),
-              Anwendungsmenü (Linux), App-Bundle (macOS)
+              Anwendungsmenü (Linux), App-Bundle + Deinstallations-App (macOS)
+            Zentrale: vorübergehend starten (freie Ports, 3000/8443 bevorzugt)
+            Agent: POST /admin/enroll → agent-bootstrap → dessen Agent beenden
+            Starten: launcher.json, Autostart, Wächter starten,
+              warten bis die Zentrale den Agenten als verbunden meldet
             Abschluss: install.json schreiben, Arbeitsdateien löschen
-       4. „KI-Basis öffnen“ startet das installierte Programm
+       4. „KI-Basis öffnen“ startet den Launcher
+
+Launcher (Verknüpfungen, App):   Wächter starten falls nötig → Zentrale angemeldet öffnen
+Launcher --background (Autostart): Zentrale + Agent überwachen, nach Absturz neu starten
 
 Deinstallieren: <Programmordner>/ki-basis-installer -uninstall
-       Bestätigen (Daten behalten ist Standard) → Verknüpfungen, Programme,
-       optional Daten, Arbeitsdateien entfernen
+       Bestätigen (Daten behalten ist Standard) → KI-Basis beenden →
+       Verknüpfungen und Autostart, Programme, optional Daten,
+       Arbeitsdateien entfernen
 ```
 
 Der Installer läuft im Vordergrund des Fortschrittsfensters. Wird das Fenster
@@ -72,14 +82,18 @@ Abhängigkeiten zeigen nur von oben nach unten:
 | Schicht | Paket | Verantwortung |
 |---|---|---|
 | Programm | `cmd/installer` | Optionen, Modi (Installieren/Deinstallieren, interaktiv/unbeaufsichtigt), Dialogschleife, Konsolenausgabe |
+| | `cmd/launcher` | Öffnen (Doppelklick), Hintergrundbetrieb (Autostart), Status |
 | Dialog | `internal/wizard` | Zustandsautomaten der beiden Dialoge, alle Texte, beschreibt jeden Zustand als `webui.View` |
-| Ablauf | `internal/setup` | Macht aus den Bausteinen die sichtbaren Schritte |
+| Ablauf | `internal/setup` | Macht aus den Bausteinen die sichtbaren Schritte, einschließlich „Alles auf diesem Rechner“ (`local.go`) |
+| Betrieb | `internal/launcher` | Wächter, Neustart nach Absturz, Einzelinstanz-Sperre, lokale Steuerschnittstelle, Öffnen |
 | Oberfläche | `internal/webui` | Generische lokale Browseroberfläche, Zugriffsschutz |
 | Bausteine | `internal/bundle` | *Was* gebaut wird (Komponenten, Zielpfade) |
 | | `internal/gobuild` | *Wie* gebaut wird: Toolchain-Aufruf, hermetische Umgebung |
 | | `internal/engine` | llama.cpp-Manifest, Auswahl nach Hardware, Installation mit Rückfall auf CPU |
 | | `internal/hardware` | Messen (je Betriebssystem) und Bewerten (reine Logik) |
-| | `internal/install` | Installationsorte, atomares Platzieren, Verknüpfungen, Registry, Entfernen, Starten |
+| | `internal/install` | Installationsorte, atomares Platzieren, Verknüpfungen, Autostart, Registry, Entfernen, Starten |
+| | `internal/core` | **Einzige Kopplung an den Kern:** Befehlszeilen, Datendateien, Admin-API, Agent-Sitzung |
+| | `internal/proc` | Prozessgruppen ohne Fenster, geordnetes Beenden, losgelöster Start, Windows-Job-Objekt |
 | | `internal/download` | HTTPS-Download mit Größen- und Prüfsummenprüfung |
 | | `internal/archive` | Sicheres Entpacken von zip und tar.gz |
 | | `internal/source` | Prüfung des heruntergeladenen Quellbaums |
@@ -87,6 +101,8 @@ Abhängigkeiten zeigen nur von oben nach unten:
 | | `internal/platform` | Unterstützte OS/Architektur-Paare |
 | | `internal/toolchainlock` | Format von `bootstrap/toolchain.txt` |
 | | `internal/browser` | Standardbrowser öffnen |
+| | `internal/poll` | Warten auf eine Bedingung mit Zeitlimit |
+| | `internal/notice` | Native Fehlermeldung, wenn keine Konsole da ist |
 | Werkzeuge | `tools/pintoolchain` | Go-Lock-Datei aus der offiziellen go.dev-Liste erzeugen |
 | | `tools/pinengine` | llama.cpp-Manifest aus den GitHub-Release-Prüfsummen erzeugen und prüfen |
 
@@ -142,17 +158,39 @@ gelöscht werden kann.
 
 ## Kopplung an den Kern
 
-Der Installer verlässt sich nur auf diese Verträge des Kerns:
+Alle Verträge mit dem Kern sind in `internal/core` gebündelt. Ändert der Kern
+einen davon, ist nur dieses Paket betroffen:
 
-- `ki-basis` ohne Argumente öffnet die Verwaltungsoberfläche im Browser.
-  Das ist das Ziel der Verknüpfungen.
-- Der Kern findet `agents/linux-<arch>/ki-basis` und
-  `runtime/llama-server[.exe]` neben seiner eigenen Programmdatei
-  (`remote_setup.go`, `agentui.go`).
-- Er setzt den Bibliothekspfad der Laufzeit selbst
-  (`internal/agent/environment.go`).
-- Seine Daten liegen in `os.UserConfigDir()/KI-Basis`. Die Deinstallation
-  lässt sie standardmäßig stehen.
+- **Befehlszeile:**
+  - `quickstart --dir --port --gateway-port`. Der Gateway-Port gilt nur beim
+    Anlegen; danach steht er in `config.json`.
+  - `agent-ui --dir --open-browser=false --quiet-setup`
+  - `agent-bootstrap --dir --bundle`. Prüft vorab, verbraucht den Code und
+    startet danach selbst einen Agenten.
+- **Dateien der Zentrale:**
+  - `config.json` (`keys[].sha256`, `listen`)
+  - `access.json`, `admin-access.json`, `new-api-key.json` (`key`), in der
+    Reihenfolge des Kerns
+  - `pki/ca.crt`
+- **Dateien des Agenten:**
+  - `agent.json`: Nur `identity.node.id` wird gelesen. Die Datei enthält
+    auch den privaten Schlüssel.
+  - `.ui-session.json` (`url`, `token`)
+- **HTTP:**
+  - `POST /admin/enroll` und `GET /admin/overview` (`devices[].report`) mit
+    Admin-Schlüssel und `X-User-ID`
+  - `/setup/status` und `/setup/quit` des Agenten mit `X-Setup-Token`
+  - Browser-Anmeldung per `#access=<base64url({"key","user"})>`
+- **Programmordner:** Der Kern findet `agents/linux-<arch>/ki-basis` und
+  `runtime/llama-server[.exe]` neben seiner eigenen Programmdatei und setzt
+  den Bibliothekspfad der Laufzeit selbst.
+- **Daten:** `os.UserConfigDir()/KI-Basis` mit `Zentrale/` und `agent/` (die
+  Standardordner des Kerns). Die Deinstallation lässt sie standardmäßig
+  stehen.
+
+**Kernkorrektur:** `agent-bootstrap` hat unter Windows
+`runtime/llama-server.exe` nicht gefunden. Es prüft jetzt dieselben Kandidaten
+wie `agent-ui`. Das ist ein Fehler des Kerns gewesen, kein Installer-Code.
 
 ## Bewusste Entscheidungen
 
@@ -170,9 +208,19 @@ Der Installer verlässt sich nur auf diese Verträge des Kerns:
 | Pfade von Verknüpfungen werden aus dem Layout abgeleitet, nicht in `install.json` gespeichert. | Eine abgebrochene Installation lässt sich vollständig entfernen. Eine veränderte Datei kann die Deinstallation nicht auf fremde Dateien lenken. |
 | Windows: Verknüpfungen über WScript.Shell (PowerShell), Pfade als Umgebungsvariablen, PowerShell mit absolutem Pfad. | Standardweg ohne Zusatzbibliothek. Kein Einschleusen über Sonderzeichen in Pfaden, kein Unterschieben eines fremden `powershell.exe`. |
 | Windows: Der Uninstaller entfernt seinen eigenen Ordner über einen kurz verzögerten, versteckten Prozess. | Windows kann eine laufende Programmdatei nicht löschen, und „Installierte Apps“ startet den Uninstaller genau dort. |
-| macOS: Deinstallieren durch Papierkorb. Kein eigener Uninstaller im Menü. | Das ist die Mac-Konvention. Außerhalb des Bundles legt der Installer nichts an. Die Daten bleiben, wie bei Mac-Apps üblich. |
 | Programmnamen unterscheiden sich nie nur in Groß-/Kleinschreibung (`ki-basis.exe` vs. `KI-Basis-Manager.exe`); ein Test erzwingt das. | Windows und macOS ignorieren Groß-/Kleinschreibung. `KI-Basis.exe` hatte `ki-basis.exe` überschrieben, gefunden durch den Windows-Lebenszyklus-Test. |
-| Autostart erst mit dem Launcher (Paket 5). | Sein Ziel ist der Hintergrund-Wächter. Ein Autostart auf etwas anderes müsste später umgebaut werden. |
+| Der Wächter startet nach einem Absturz (Exit ≠ 0) neu, mit wachsender Wartezeit bis 60 s. Nach einem geordneten Ende (Exit 0) startet er nicht neu. | Eindeutig, ohne Zeit-Heuristiken. Ein bewusstes Beenden in der Oberfläche wird respektiert. |
+| Einzelinstanz über eine Datei-Sperre des Betriebssystems (`flock`/`LockFileEx`). | Wird bei jedem Prozessende freigegeben, auch nach einem Absturz. Autostart und Doppelklick können sich nicht doppeln. |
+| Steuerung über einen lokalen Endpunkt mit Zugangscode in einer Datei, die nur der Nutzer lesen kann. | Plattformneutral, ohne PID-Dateien oder Signale an möglicherweise fremde Prozesse. |
+| Windows: Der Wächter steckt sich und damit alle Kindprozesse in ein Job-Objekt mit „kill on close“. | Kein verwaister `llama-server`, egal wie der Wächter endet. Unter Unix leisten das eigene Prozessgruppen. |
+| Windows beendet Zentrale und Agent hart, Unix mit `SIGTERM` und 15 s Frist. | Windows hat für versteckte Konsolenprogramme keinen geordneten Weg. SQLite übersteht das, weil es atomar schreibt. |
+| Die Standardausgabe der Zentrale wird verworfen, nur Fehler kommen ins Log (`<Daten>/logs`, je Datei auf 1 MB begrenzt). | `quickstart` gibt den Admin-Schlüssel auf der Standardausgabe aus. |
+| Die Installation endet erst, wenn die Zentrale den Agenten als verbunden meldet. | „Alles auf diesem Rechner“ ist dann nachweislich eingerichtet, nicht nur gestartet. |
+| Der Agent, den `agent-bootstrap` startet, wird über seine eigene Beenden-Schnittstelle gestoppt. Gewartet wird, bis er wirklich beendet ist. | Sonst sähe der Agent des Wächters ihn noch laufen, endete sofort mit Exit 0 und bliebe unbeaufsichtigt. |
+| Jede Einrichtung ist wiederholbar: Ports, Zentrale und Anmeldung werden wiederverwendet, belegte Namen nummeriert. | Neuinstallation und Wiederholung nach einem Fehler sind sicher. |
+| Für Go-Aufrufe zeigen `HOME`, `XDG_CONFIG_HOME` und `APPDATA` in den Cache. Unter Windows gilt das nur für den Go-Aufruf selbst. | Die Go-Toolchain schreibt Telemetrie-Zähler in den Benutzer-Konfigurationsordner. Der Installer selbst muss die echten Ordner sehen. |
+| Autostart: LaunchAgent (macOS), XDG-Autostart (Linux), `HKCU\…\Run` (Windows). | Die jeweils vorgesehenen Wege pro Benutzer, ohne Admin-Rechte. XDG statt systemd, weil es auf allen Desktops gleich funktioniert. |
+| macOS: eigene App „KI-Basis deinstallieren“. | Der Papierkorb allein ließe Hintergrundprozesse und LaunchAgent zurück. |
 | Mac-Startdatei ist `.command`, keine `.app`. | Eine nicht signierte `.app` startet durch *App Translocation* aus einem Zufallspfad und fände den Quellcode nicht. |
 | Windows-Bootstrap: sichtbare Konsole, `curl.exe` und `tar.exe`, UTF-8 mit BOM. | Robuster als ein eigener PowerShell-Fortschrittsdialog. Beide Werkzeuge sind seit Windows 10 1803 enthalten. PowerShell 5.1 braucht das BOM für Umlaute. |
 | `.gitattributes` setzt Zeilenenden pro Dateityp. | „Download ZIP“ entsteht per `git archive`, das diese Attribute anwendet. |
@@ -192,10 +240,15 @@ Der Installer verlässt sich nur auf diese Verträge des Kerns:
 - **CI `Installer`** (Linux, macOS, Windows):
   - `go vet`, Tests mit Race-Detector, Unabhängigkeit vom Kern
   - ShellCheck und PSScriptAnalyzer
-  - **Lebenszyklus:** `git archive` (= „Download ZIP“) → Entpacken mit
-    Systemwerkzeug → Startdatei → Installation mit echten Downloads →
-    Prüfung von Programmen, Laufzeit, Verknüpfungen, Registry bzw.
-    App-Bundle → Deinstallation → Prüfung, dass nichts zurückbleibt
+  - **Lebenszyklus:**
+    1. `git archive` (= „Download ZIP“), Entpacken mit Systemwerkzeug,
+       Startdatei.
+    2. Installation mit echten Downloads und echter Zentrale samt
+       Agent-Anmeldung.
+    3. Prüfung: Programme, Laufzeit, Verknüpfungen, Autostart, Registry bzw.
+       App-Bundle, Wächter mit zwei laufenden Diensten.
+    4. Deinstallation, danach Prüfung, dass kein Prozess mehr läuft und
+       nichts zurückbleibt.
 - **CI `Installer engine pin`:** Das llama.cpp-Manifest muss weiterhin
   den GitHub-Releases entsprechen (bei Änderungen und wöchentlich).
 

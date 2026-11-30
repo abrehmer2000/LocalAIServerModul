@@ -52,19 +52,36 @@ Alles Weitere läuft ohne Rückfragen.
    - Die Laufzeit wird probeweise gestartet. Klappt die Variante für die
      Grafikkarte nicht, wird automatisch die Variante für den Prozessor
      verwendet.
-   - Danach wird KI-Basis eingerichtet und mit Verknüpfungen versehen.
+   - KI-Basis wird eingerichtet und mit Verknüpfungen versehen.
+   - **Alles auf diesem Rechner:**
+     - Die Zentrale wird eingerichtet.
+     - Dieser Rechner wird automatisch als KI-Server bei ihr angemeldet.
+     - Beides startet ab jetzt im Hintergrund, auch nach jeder Anmeldung am
+       Rechner.
+     - Die Installation gilt erst als erfolgreich, wenn die Zentrale den
+       Server als verbunden meldet.
    - Zum Schluss werden die nicht mehr benötigten Arbeitsdateien gelöscht.
+4. **„KI-Basis öffnen“** zeigt die Zentrale, bereits angemeldet. Dort mit
+   einem Klick das Modell laden. Danach beantwortet KI-Basis Anfragen.
 
 Dafür ist eine Internetverbindung nötig. Beim ersten Mal dauert es einige
 Minuten. Es werden **keine Administratorrechte** benötigt.
 
 ## Wo liegt danach was?
 
-| System | Programm | Starten | Deinstallieren |
+| System | Programm | Öffnen | Deinstallieren |
 |---|---|---|---|
 | Windows | `%LOCALAPPDATA%\Programs\KI-Basis` | Startmenü oder Desktop | Einstellungen → Apps → KI-Basis |
-| macOS | `~/Applications/KI-Basis.app` | Spotlight oder Ordner „Programme“ deines Benutzers | App in den Papierkorb legen |
+| macOS | `~/Applications/KI-Basis.app` | Spotlight oder Ordner „Programme“ deines Benutzers | „KI-Basis deinstallieren“ im selben Ordner |
 | Linux | `~/.local/share/KI-Basis` | Anwendungsmenü | Anwendungsmenü → „KI-Basis deinstallieren“ |
+
+„Öffnen“ startet KI-Basis, falls es nicht schon im Hintergrund läuft, und
+zeigt die Zentrale im Browser, bereits angemeldet. Stürzt die Zentrale oder
+der KI-Server ab, startet KI-Basis sie selbst wieder.
+
+Auf dem Mac bitte nicht nur die App in den Papierkorb legen: KI-Basis läuft im
+Hintergrund und startet bei der Anmeldung. „KI-Basis deinstallieren“ beendet
+und entfernt alles.
 
 Deine Daten (Zugangsschlüssel, Audit-Protokoll, Modelle) liegen getrennt
 davon im Benutzerordner für Einstellungen. Die Deinstallation lässt sie
@@ -73,13 +90,13 @@ Installation werden sie wieder verwendet.
 
 ## Stand dieser Version
 
-Installation, Verknüpfungen und Deinstallation sind fertig. Noch nicht
-enthalten sind:
+Installation, „Alles auf diesem Rechner“, Hintergrundbetrieb mit Autostart
+und Deinstallation sind fertig. Noch nicht enthalten sind:
 
-- der automatische Start im Hintergrund,
-- die Einrichtung „Alles auf diesem Rechner“ mit einem Klick (Zentrale, Agent
-  und Modell),
+- weitere Rollen („Mit bestehender Zentrale verbinden“, „Nur Verwaltung“),
 - Aktualisieren mit automatischem Rückweg.
+
+Logs für den Support liegen im Datenordner unter `logs/`.
 
 Sie folgen in den nächsten Schritten des
 [Implementierungsplans](docs/IMPLEMENTIERUNGSPLAN.md).

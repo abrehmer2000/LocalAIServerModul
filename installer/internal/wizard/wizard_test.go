@@ -3,6 +3,7 @@ package wizard
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -68,7 +69,7 @@ func TestInstallWaitsForConfirmationThenInstalls(t *testing.T) {
 	if err := <-result; err != nil {
 		t.Fatal(err)
 	}
-	if v := w.View(); v.Title != "KI-Basis ist installiert" || v.Summary != "Im Startmenü." {
+	if v := w.View(); v.Title != "KI-Basis ist installiert" || !strings.HasSuffix(v.Summary, "Im Startmenü.") {
 		t.Fatalf("final view %+v", v)
 	}
 	if err := w.Act("open", nil); err != nil || !launched {
