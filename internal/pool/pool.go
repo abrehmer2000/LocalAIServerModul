@@ -25,13 +25,16 @@ type Node struct {
 	authorized  func() bool
 }
 type Pool struct {
-	mu     sync.Mutex
-	nodes  []*Node
-	cursor int
+	mu       sync.Mutex
+	nodes    []*Node
+	cursor   int
+	queues   map[string]*modelQueue
+	maxQueue int
+	maxWait  time.Duration
 }
 
 func New(configs []config.Node) (*Pool, error) {
-	p := &Pool{}
+	p := &Pool{queues: map[string]*modelQueue{}, maxQueue: 256, maxWait: 120 * time.Second}
 	for _, c := range configs {
 		tlsConfig := &tls.Config{MinVersion: tls.VersionTLS12}
 		if c.CAFile != "" {
@@ -48,7 +51,7 @@ func New(configs []config.Node) (*Pool, error) {
 			}
 			tlsConfig.RootCAs = roots
 		}
-		transport := &http.Transport{Proxy: nil, DialContext: (&net.Dialer{Timeout: 5 * time.Second, KeepAlive: 30 * time.Second}).DialContext, TLSClientConfig: tlsConfig, TLSHandshakeTimeout: 5 * time.Second, ResponseHeaderTimeout: 30 * time.Second, MaxIdleConnsPerHost: c.Capacity, MaxConnsPerHost: c.Capacity, IdleConnTimeout: 60 * time.Second, DisableCompression: true}
+		transport := &http.Transport{Proxy: nil, DialContext: (&net.Dialer{Timeout: 5 * time.Second, KeepAlive: 30 * time.Second}).DialContext, TLSClientConfig: tlsConfig, TLSHandshakeTimeout: 5 * time.Second, ResponseHeaderTimeout: 0, MaxIdleConnsPerHost: c.Capacity, MaxConnsPerHost: c.Capacity, IdleConnTimeout: 60 * time.Second, DisableCompression: true}
 		p.nodes = append(p.nodes, &Node{Config: c, Client: &http.Client{Transport: transport, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}})
 	}
 	return p, nil
@@ -86,6 +89,14 @@ func (p *Pool) AcquireID(id string) (*Node, func(bool)) {
 	return p.acquire("", id)
 }
 func (p *Pool) acquire(model, id string) (*Node, func(bool)) {
+	allowed := p.authorizedSnapshot()
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.pickLocked(model, id, allowed)
+}
+
+// authorizedSnapshot evaluates dynamic-node authorization without holding the pool lock.
+func (p *Pool) authorizedSnapshot() map[*Node]bool {
 	p.mu.Lock()
 	snapshot := append([]*Node(nil), p.nodes...)
 	p.mu.Unlock()
@@ -95,8 +106,11 @@ func (p *Pool) acquire(model, id string) (*Node, func(bool)) {
 			allowed[n] = n.authorized()
 		}
 	}
-	p.mu.Lock()
-	defer p.mu.Unlock()
+	return allowed
+}
+
+// pickLocked reserves a slot; p.mu must be held.
+func (p *Pool) pickLocked(model, id string, allowed map[*Node]bool) (*Node, func(bool)) {
 	best := -1
 	for i := 0; i < len(p.nodes); i++ {
 		j := (p.cursor + i) % len(p.nodes)
@@ -118,11 +132,12 @@ func (p *Pool) acquire(model, id string) (*Node, func(bool)) {
 	return n, func(failed bool) {
 		once.Do(func() {
 			p.mu.Lock()
-			defer p.mu.Unlock()
 			n.active--
 			if failed {
 				n.failedUntil = time.Now().Add(5 * time.Second)
 			}
+			p.mu.Unlock()
+			p.dispatch(n.Config.Model)
 		})
 	}
 }
@@ -193,6 +208,7 @@ type Status struct {
 	Capacity int    `json:"capacity"`
 	Active   int    `json:"active"`
 	State    string `json:"state"`
+	Queued   int    `json:"queued"`
 }
 
 // Snapshot intentionally omits private addresses, credentials and certificate material.
@@ -208,7 +224,7 @@ func (p *Pool) Snapshot() []Status {
 				state = "ready"
 			}
 		}
-		out = append(out, Status{ID: n.Config.ID, Model: n.Config.Model, Capacity: n.Config.Capacity, Active: n.active, State: state})
+		out = append(out, Status{ID: n.Config.ID, Model: n.Config.Model, Capacity: n.Config.Capacity, Active: n.active, State: state, Queued: p.queuedLocked(n.Config.Model)})
 	}
 	p.mu.Unlock()
 	for i, n := range nodes {

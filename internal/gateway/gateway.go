@@ -43,6 +43,7 @@ func New(c config.Config, a Auditor) (*Gateway, error) {
 	if err != nil {
 		return nil, err
 	}
+	p.SetQueueLimits(c.QueueLimits())
 	return &Gateway{cfg: c, audit: a, pool: p}, nil
 }
 func (g *Gateway) Pool() *pool.Pool { return g.pool }
@@ -269,10 +270,16 @@ func (g *Gateway) chat(w http.ResponseWriter, r *http.Request) {
 		g.reject(w, e, 404, "model_not_found", "Unknown model")
 		return
 	}
-	n, release := g.pool.Acquire(v.Model)
-	if n == nil {
-		w.Header().Set("Retry-After", "1")
-		g.reject(w, e, 503, "model_busy", "No model capacity available; retry later")
+	class := pool.Interactive
+	if strings.EqualFold(strings.TrimSpace(r.Header.Get("X-Priority")), "background") {
+		class = pool.Background
+	}
+	n, release, err := g.pool.AcquireWait(r.Context(), v.Model, pool.Request{Key: e.KeyID, Class: class})
+	if err != nil {
+		if errors.Is(err, pool.ErrQueueFull) || errors.Is(err, pool.ErrWaitTimeout) {
+			w.Header().Set("Retry-After", "5")
+			g.reject(w, e, 429, "model_busy", "No model capacity available; retry later")
+		}
 		return
 	}
 	failed := false
