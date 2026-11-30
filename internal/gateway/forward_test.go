@@ -1,0 +1,170 @@
+package gateway
+
+import (
+	"context"
+	"io"
+	"localaiserver/internal/pool"
+	"net/http"
+	"strings"
+	"testing"
+	"time"
+)
+
+func TestCancelWhileQueuedIsAudited(t *testing.T) {
+	hold := make(chan struct{})
+	started := make(chan struct{}, 4)
+	url, a := setup(t, func(w http.ResponseWriter, r *http.Request) {
+		started <- struct{}{}
+		select {
+		case <-hold:
+		case <-r.Context().Done():
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		io.WriteString(w, `{"choices":[]}`)
+	})
+	defer close(hold)
+	go func() {
+		if resp, err := request(url, testKey, "user-01", `{"model":"chat","messages":[{"role":"user","content":"x"}]}`); err == nil {
+			resp.Body.Close()
+		}
+	}()
+	<-started
+	ctx, cancel := context.WithCancel(context.Background())
+	req, _ := http.NewRequestWithContext(ctx, "POST", url+"/v1/messages", strings.NewReader(msgReq+`}`))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Authorization", "Bearer "+testKey)
+	req.Header.Set("X-User-ID", "user-02")
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		if resp, err := http.DefaultClient.Do(req); err == nil {
+			resp.Body.Close()
+		}
+	}()
+	time.Sleep(100 * time.Millisecond) // let the request queue up
+	cancel()
+	<-done
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		a.mu.Lock()
+		for _, e := range a.events {
+			if e.Type == "request.rejected" && e.Status == 499 && e.Outcome == "client_cancelled" && e.UserID == "user-02" {
+				a.mu.Unlock()
+				return
+			}
+		}
+		a.mu.Unlock()
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatal("cancelled queued request left no audit event")
+}
+
+func TestAcquireFailureMapping(t *testing.T) {
+	for _, c := range []struct {
+		err    error
+		status int
+		code   string
+	}{
+		{pool.ErrQueueFull, 429, "model_busy"},
+		{pool.ErrWaitTimeout, 429, "model_busy"},
+		{pool.ErrUnavailable, 503, "model_unavailable"},
+		{context.Canceled, 499, "client_cancelled"},
+	} {
+		if s, code, _, _ := acquireFailure(c.err); s != c.status || code != c.code {
+			t.Errorf("%v: %d %s", c.err, s, code)
+		}
+	}
+}
+
+func TestBackgroundYieldsToInteractive(t *testing.T) {
+	hold := make(chan struct{})
+	order := make(chan string, 4)
+	url, _ := setup(t, func(w http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(r.Body)
+		order <- string(b)
+		if strings.Contains(string(b), "HOLD") {
+			<-hold
+		}
+		w.Header().Set("Content-Type", "application/json")
+		io.WriteString(w, `{"choices":[]}`)
+	})
+	send := func(mark, prio string) {
+		req, _ := http.NewRequest("POST", url+"/v1/chat/completions", strings.NewReader(`{"model":"chat","messages":[{"role":"user","content":"`+mark+`"}]}`))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Authorization", "Bearer "+testKey)
+		req.Header.Set("X-User-ID", "user-01")
+		if prio != "" {
+			req.Header.Set("X-Priority", prio)
+		}
+		if resp, err := http.DefaultClient.Do(req); err == nil {
+			resp.Body.Close()
+		}
+	}
+	go send("HOLD", "")
+	if m := <-order; !strings.Contains(m, "HOLD") {
+		t.Fatal(m)
+	}
+	go send("BG", "background")
+	time.Sleep(100 * time.Millisecond)
+	go send("INTERACTIVE", "")
+	time.Sleep(100 * time.Millisecond)
+	close(hold)
+	if m := <-order; !strings.Contains(m, "INTERACTIVE") {
+		t.Fatalf("background served first: %s", m)
+	}
+}
+
+func TestMessagesNestedValidation(t *testing.T) {
+	url, _ := setup(t, func(w http.ResponseWriter, r *http.Request) { t.Error("must not reach upstream") })
+	pre := `{"model":"chat","max_tokens":8,"messages":[{"role":"user","content":[`
+	for name, blk := range map[string]string{
+		"image in tool_result": `{"type":"tool_result","tool_use_id":"t","content":[{"type":"image","source":{}}]}`,
+		"unknown key":          `{"type":"text","text":"x","extra":1}`,
+		"tool_result key":      `{"type":"tool_result","tool_use_id":"t","content":"x","bogus":1}`,
+		"nested tool_result":   `{"type":"tool_result","tool_use_id":"t","content":[{"type":"tool_result","tool_use_id":"u","content":"x"}]}`,
+	} {
+		code, b := post(t, url, "/v1/messages", pre+blk+`]}]}`)
+		if code != 400 || strings.Contains(b, "block") || strings.Contains(b, "field") {
+			t.Errorf("%s: %d %s", name, code, b)
+		}
+	}
+}
+
+func TestMessagesNestedAccepted(t *testing.T) {
+	url, _ := setup(t, func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		io.WriteString(w, `{"type":"message","content":[],"usage":{}}`)
+	})
+	body := `{"model":"chat","max_tokens":8,"messages":[{"role":"user","content":[{"type":"tool_result","tool_use_id":"t","is_error":false,"content":[{"type":"text","text":"x","cache_control":{"type":"ephemeral"}}]}]}]}`
+	if code, b := post(t, url, "/v1/messages", body); code != 200 {
+		t.Fatal(code, b)
+	}
+}
+
+func TestToolRoleAcceptsTextParts(t *testing.T) {
+	url, _ := setup(t, func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		io.WriteString(w, `{"choices":[]}`)
+	})
+	body := `{"model":"chat","messages":[{"role":"user","content":"hi"},{"role":"tool","tool_call_id":"c1","content":[{"type":"text","text":"r"}]}]}`
+	if code, b := post(t, url, "/v1/chat/completions", body); code != 200 {
+		t.Fatal(code, b)
+	}
+}
+
+func TestMessagesStreamAbortIsAuditedFailed(t *testing.T) {
+	url, a := setup(t, func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		io.WriteString(w, "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"id\":\"m\",\"usage\":{}}}\n\n")
+	})
+	code, body := post(t, url, "/v1/messages", msgReq+`,"stream":true}`)
+	if code != 200 || !strings.Contains(body, "Inference stream interrupted") {
+		t.Fatal(code, body)
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if l := a.events[len(a.events)-1]; l.Type != "inference.failed" || l.Outcome != "stream_interrupted" {
+		t.Fatalf("%+v", l)
+	}
+}

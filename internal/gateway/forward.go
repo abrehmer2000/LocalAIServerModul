@@ -1,0 +1,247 @@
+package gateway
+
+// Shared forward path of /v1/chat/completions and /v1/messages: queue, audit
+// accepted -> terminal, upstream request, non-stream read and SSE relay.
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"localaiserver/internal/event"
+	"localaiserver/internal/pool"
+	"log/slog"
+	"net/http"
+	"os"
+	"strings"
+	"time"
+)
+
+const genericInvalid = "Invalid, unsupported or oversized request; see API documentation"
+
+// dialect carries everything that differs between the OpenAI and Anthropic wire formats.
+type dialect struct {
+	path      string // upstream path; empty means the node's configured endpoint
+	writeErr  func(w http.ResponseWriter, status int, code, msg string)
+	reject    func(w http.ResponseWriter, e event.Event, status int, code, msg string)
+	normalize func(data []byte, model string, e *event.Event) ([]byte, error)
+	// event rewrites one SSE event; terminal marks the last event of a complete stream.
+	event     func(name, data, model string, e *event.Event) (outName, out string, terminal bool, err error)
+	streamErr string // content-free terminal frame after a truncated stream
+}
+
+func (g *Gateway) chatDialect() dialect {
+	return dialect{
+		writeErr:  apiError,
+		reject:    g.reject,
+		normalize: normalize,
+		event: func(_, data, model string, e *event.Event) (string, string, bool, error) {
+			if data == "[DONE]" {
+				return "", data, true, nil
+			}
+			out, err := normalize([]byte(data), model, e)
+			return "", string(out), false, err
+		},
+		streamErr: "data: {\"error\":{\"message\":\"Inference stream interrupted\",\"type\":\"gateway_error\",\"code\":\"stream_interrupted\"}}\n\n",
+	}
+}
+
+// acquire waits in the fair model queue. Requests marked "X-Priority: background"
+// only use capacity that no interactive request is waiting for. The fairness key is
+// key+user: several users commonly share one tool key and must round-robin among
+// themselves instead of one heavy user starving the others.
+func (g *Gateway) acquire(r *http.Request, model string, e event.Event) (*pool.Node, func(bool), error) {
+	class := pool.Interactive
+	if strings.EqualFold(strings.TrimSpace(r.Header.Get("X-Priority")), "background") {
+		class = pool.Background
+	}
+	return g.pool.AcquireWait(r.Context(), model, pool.Request{Key: e.KeyID + "\x00" + e.UserID, Class: class})
+}
+
+// acquireFailure maps a failed AcquireWait to the audited client answer. It is the single
+// place for this mapping: busy -> 429, no replica -> 503, anything else (client went away
+// while queued) -> 499. The audit event is always written; the client write may fail.
+func acquireFailure(err error) (status int, code, msg, retryAfter string) {
+	switch {
+	case errors.Is(err, pool.ErrQueueFull), errors.Is(err, pool.ErrWaitTimeout):
+		return 429, "model_busy", "No model capacity available; retry later", "5"
+	case errors.Is(err, pool.ErrUnavailable):
+		return 503, "model_unavailable", "Model currently unavailable; retry later", "30"
+	}
+	return 499, "client_cancelled", "Client cancelled request", ""
+}
+
+func (g *Gateway) forward(w http.ResponseWriter, r *http.Request, e event.Event, start time.Time, model string, stream bool, build func(upstreamModel string) []byte, d dialect) {
+	n, release, err := g.acquire(r, model, e)
+	if err != nil {
+		status, code, msg, retry := acquireFailure(err)
+		if retry != "" {
+			w.Header().Set("Retry-After", retry)
+		}
+		d.reject(w, e, status, code, msg)
+		return
+	}
+	failed := false
+	defer func() { release(failed) }()
+	e.NodeID = n.Config.ID
+	e.Revision = n.Config.Revision
+	e.Type = "inference.accepted"
+	if err = g.append(e); err != nil {
+		d.writeErr(w, 503, "audit_unavailable", "Audit storage unavailable")
+		return
+	}
+	e.Type = "inference.failed"
+	e.Status = 502
+	e.Outcome = "upstream_failure"
+	defer func() {
+		e.DurationMS = time.Since(start).Milliseconds()
+		if err := g.append(e); err != nil {
+			slog.Error("completion audit write failed; accepted event remains", "request_id", e.RequestID)
+		}
+	}()
+	ctx, cancel := context.WithTimeout(r.Context(), g.cfg.Timeout())
+	defer cancel()
+	url := n.Endpoint()
+	if d.path != "" {
+		url = n.EndpointPath(d.path)
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(build(n.Config.UpstreamModel)))
+	if err != nil {
+		d.writeErr(w, 500, "internal_error", "Cannot construct upstream request")
+		return
+	}
+	req.Header.Set("Content-Type", "application/json")
+	if n.Config.KeyEnv != "" {
+		req.Header.Set("Authorization", "Bearer "+os.Getenv(n.Config.KeyEnv))
+	}
+	resp, err := n.Client.Do(req)
+	if err != nil {
+		failed = ctx.Err() == nil
+		e.Outcome = "upstream_unavailable"
+		if ctx.Err() != nil {
+			e.Status = 504
+			e.Outcome = "timeout_or_cancelled"
+		}
+		d.writeErr(w, e.Status, e.Outcome, "Inference unavailable")
+		return
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != 200 {
+		failed = resp.StatusCode >= 500
+		e.Outcome = "upstream_rejected"
+		d.writeErr(w, 502, e.Outcome, "Inference engine rejected request")
+		return
+	}
+	if stream {
+		g.relayStream(w, resp, model, &e, &failed, d)
+		if ctx.Err() != nil {
+			failed = false
+			e.Outcome = "timeout_or_cancelled"
+		}
+		return
+	}
+	data, err := io.ReadAll(io.LimitReader(resp.Body, 16<<20+1))
+	if err != nil || len(data) > 16<<20 {
+		d.writeErr(w, 502, "invalid_upstream", "Invalid inference response")
+		return
+	}
+	data, err = d.normalize(data, model, &e)
+	if err != nil {
+		failed = true
+		d.writeErr(w, 502, "invalid_upstream", "Invalid inference response")
+		return
+	}
+	e.Type = "inference.completed"
+	e.Outcome = "completed"
+	e.Status = 200
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	if _, err = w.Write(data); err != nil {
+		e.Type = "inference.failed"
+		e.Outcome = "client_disconnected"
+	}
+}
+
+func (g *Gateway) relayStream(w http.ResponseWriter, resp *http.Response, model string, e *event.Event, failed *bool, d dialect) {
+	if !strings.HasPrefix(resp.Header.Get("Content-Type"), "text/event-stream") {
+		*failed = true
+		d.writeErr(w, 502, "invalid_upstream", "Expected SSE response")
+		return
+	}
+	w.Header().Set("Content-Type", "text/event-stream")
+	w.Header().Set("X-Accel-Buffering", "no")
+	rc := http.NewResponseController(w)
+	scanner := bufio.NewScanner(resp.Body)
+	scanner.Buffer(make([]byte, 4096), 1<<20)
+	var name, data strings.Builder
+	begun, done := false, false
+	flush := func() error {
+		if data.Len() == 0 {
+			name.Reset()
+			return nil
+		}
+		outName, out, terminal, err := d.event(strings.TrimSuffix(name.String(), "\n"), strings.TrimSuffix(data.String(), "\n"), model, e)
+		name.Reset()
+		data.Reset()
+		if err != nil {
+			return err
+		}
+		done = terminal
+		begun = true
+		if err := rc.SetWriteDeadline(time.Now().Add(15 * time.Second)); err != nil {
+			return err
+		}
+		if outName != "" {
+			if _, err := fmt.Fprintf(w, "event: %s\n", outName); err != nil {
+				return err
+			}
+		}
+		if _, err := fmt.Fprintf(w, "data: %s\n\n", out); err != nil {
+			return err
+		}
+		return rc.Flush()
+	}
+	var streamErr error
+	for scanner.Scan() {
+		line := scanner.Text()
+		switch {
+		case line == "":
+			if streamErr = flush(); streamErr != nil || done {
+				goto finish
+			}
+		case strings.HasPrefix(line, "event:"):
+			name.WriteString(strings.TrimSpace(strings.TrimPrefix(line, "event:")))
+			name.WriteByte('\n')
+		case strings.HasPrefix(line, "data:"):
+			if data.Len()+len(line) > 1<<20 {
+				streamErr = errors.New("event too large")
+				goto finish
+			}
+			data.WriteString(strings.TrimPrefix(strings.TrimPrefix(line, "data:"), " "))
+			data.WriteByte('\n')
+		}
+	}
+	if streamErr == nil {
+		streamErr = scanner.Err()
+	}
+finish:
+	if done && streamErr == nil {
+		e.Type = "inference.completed"
+		e.Status = 200
+		e.Outcome = "completed"
+		return
+	}
+	*failed = true
+	e.Outcome = "stream_interrupted"
+	if !begun {
+		d.writeErr(w, 502, "stream_interrupted", "Inference stream interrupted")
+		return
+	}
+	e.Status = 200
+	// A truncated stream never completes. The terminal error is content-free.
+	_ = rc.SetWriteDeadline(time.Now().Add(2 * time.Second))
+	_, _ = io.WriteString(w, d.streamErr)
+	_ = rc.Flush()
+}
