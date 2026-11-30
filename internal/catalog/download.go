@@ -8,6 +8,7 @@ import (
 	"localaiserver/internal/management"
 	"net/http"
 	"regexp"
+	"strings"
 )
 
 const ModelFile = "gemma-4-26B_q4_0-it.gguf"
@@ -17,8 +18,23 @@ var commitPattern = regexp.MustCompile(`^[a-f0-9]{40}$`)
 
 func ValidModel(m management.Model) bool {
 	p, ok := Lookup(m.ID)
-	return ok && m.Repository == p.Repository && m.Filename == p.Filename && commitPattern.MatchString(m.Commit) && hashPattern.MatchString(m.SHA256) && m.Size > 0 && m.Size < 100<<30
+	return ok && m.Repository == p.Repository && fileAllowed(p, m.Filename) && commitPattern.MatchString(m.Commit) && hashPattern.MatchString(m.SHA256) && m.Size > 0 && m.Size < 100<<30
 }
+
+// fileAllowed accepts exactly the catalog filename, or, for entries whose file is
+// discovered at resolve time, any plain model .gguf name in the allowlisted repository.
+func fileAllowed(p Profile, name string) bool {
+	if p.Filename != "" {
+		return name == p.Filename
+	}
+	return modelFile(name)
+}
+
+// modelFile reports whether name is a plain .gguf model file (no path, not a projector).
+func modelFile(name string) bool {
+	return filePattern.MatchString(name) && !strings.Contains(strings.ToLower(name), "mmproj")
+}
+
 func DownloadURL(m management.Model) string {
 	return "https://huggingface.co/" + m.Repository + "/resolve/" + m.Commit + "/" + m.Filename
 }
@@ -54,6 +70,17 @@ func Resolve(ctx context.Context, client *http.Client, alias string) (management
 		return m, errors.New("catalog_invalid")
 	}
 	m.Commit = meta.SHA
+	if m.Filename == "" {
+		// Discovery: the repository must contain exactly one model file.
+		for _, f := range meta.Siblings {
+			if modelFile(f.Filename) {
+				if m.Filename != "" {
+					return management.Model{}, errors.New("catalog_ambiguous")
+				}
+				m.Filename = f.Filename
+			}
+		}
+	}
 	for _, f := range meta.Siblings {
 		if f.Filename == m.Filename {
 			m.SHA256 = f.LFS.SHA

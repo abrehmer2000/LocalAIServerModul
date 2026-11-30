@@ -39,12 +39,37 @@ type Profile struct {
 	RecommendedCtxPerSlot int    `json:"recommended_ctx_per_slot,omitempty"`
 }
 
-// builtin: MinRAM is deliberately conservative: model file size (about 15 GiB) + 4 GiB headroom.
+// builtin is the Gemma 4 family in Google's official QAT Q4_0 GGUF repositories.
+// MinRAM is deliberately conservative: approximate model file size + about 4 GiB headroom
+// (file sizes from public listings, not measured here). An empty Filename means the file is
+// discovered when the model is first resolved: the repository must then contain exactly one
+// model .gguf (projector files excluded); the result is pinned with commit and SHA-256.
 var builtin = []Profile{{
 	Name: "Gemma 4 26B A4B", Alias: DefaultAlias, Class: ClassStandard,
 	Repository: "google/gemma-4-26B-A4B-it-qat-q4_0-gguf", Filename: "gemma-4-26B_q4_0-it.gguf",
 	Quantization: "QAT Q4_0 · GGUF", Source: "https://huggingface.co/google/gemma-4-26B-A4B-it-qat-q4_0-gguf",
 	License: "Apache-2.0", MinRAMBytes: 19 * gib, RecommendedCtxPerSlot: 32768,
+}, {
+	Name: "Gemma 4 E2B", Alias: "gemma-4-e2b", Class: ClassStandard,
+	Repository:   "google/gemma-4-E2B-it-qat-q4_0-gguf",
+	Quantization: "QAT Q4_0 · GGUF", Source: "https://huggingface.co/google/gemma-4-E2B-it-qat-q4_0-gguf",
+	License: "Apache-2.0", MinRAMBytes: 8 * gib, RecommendedCtxPerSlot: 16384,
+}, {
+	Name: "Gemma 4 E4B", Alias: "gemma-4-e4b", Class: ClassStandard,
+	Repository:   "google/gemma-4-E4B-it-qat-q4_0-gguf",
+	Quantization: "QAT Q4_0 · GGUF", Source: "https://huggingface.co/google/gemma-4-E4B-it-qat-q4_0-gguf",
+	License: "Apache-2.0", MinRAMBytes: 10 * gib, RecommendedCtxPerSlot: 16384,
+}, {
+	Name: "Gemma 4 12B", Alias: "gemma-4-12b", Class: ClassStandard,
+	Repository:   "google/gemma-4-12B-it-qat-q4_0-gguf",
+	Quantization: "QAT Q4_0 · GGUF", Source: "https://huggingface.co/google/gemma-4-12B-it-qat-q4_0-gguf",
+	License: "Apache-2.0", MinRAMBytes: 12 * gib, RecommendedCtxPerSlot: 32768,
+}, {
+	// Dense 31B: every token uses all weights, so it needs a GPU to be practical.
+	Name: "Gemma 4 31B", Alias: "gemma-4-31b", Class: ClassGross,
+	Repository:   "google/gemma-4-31B-it-qat-q4_0-gguf",
+	Quantization: "QAT Q4_0 · GGUF", Source: "https://huggingface.co/google/gemma-4-31B-it-qat-q4_0-gguf",
+	License: "Apache-2.0", MinRAMBytes: 22 * gib, MinVRAMBytes: 20 * gib, RecommendedCtxPerSlot: 32768,
 }}
 
 var (
