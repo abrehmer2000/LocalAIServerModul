@@ -97,7 +97,8 @@ func bootstrapAgent(args []string) error {
 		exe = destination
 	}
 	if !existing {
-		for _, p := range []string{filepath.Join(filepath.Dir(exe), "runtime", "llama-server"), "/workspace/llama-runtime/llama-server", "/workspace/llama.cpp/build/bin/llama-server"} {
+		// Same candidates as agent-ui, including the Windows file name.
+		for _, p := range []string{filepath.Join(filepath.Dir(exe), "runtime", "llama-server"), filepath.Join(filepath.Dir(exe), "runtime", "llama-server.exe"), "/workspace/llama-runtime/llama-server", "/workspace/llama.cpp/build/bin/llama-server"} {
 			if info, e := os.Stat(p); e == nil && info.Mode().IsRegular() {
 				settings.Binary = p
 				break
