@@ -73,11 +73,10 @@ func validateChatMessage(raw json.RawMessage) error {
 		if m.ToolCallID == "" || len(m.ToolCallID) > 256 || len(m.ToolCalls) > 0 {
 			return errors.New("tool message needs tool_call_id")
 		}
-		var s string
-		if json.Unmarshal(m.Content, &s) != nil {
-			return errors.New("tool content must be a string")
+		if isNull(m.Content) {
+			return errors.New("tool content required")
 		}
-		return nil
+		return validateTextContent(m.Content)
 	case "assistant":
 		if m.ToolCallID != "" {
 			return errors.New("invalid assistant message")

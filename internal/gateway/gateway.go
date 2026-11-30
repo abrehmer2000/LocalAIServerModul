@@ -2,8 +2,6 @@
 package gateway
 
 import (
-	"bufio"
-	"bytes"
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
@@ -11,7 +9,6 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
 	"localaiserver/internal/config"
 	"localaiserver/internal/event"
@@ -19,7 +16,6 @@ import (
 	"localaiserver/internal/webui"
 	"log/slog"
 	"net/http"
-	"os"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -246,22 +242,6 @@ func decodeRequest(w http.ResponseWriter, r *http.Request, c config.Config) (cha
 	return v, nil
 }
 
-// acquire waits in the fair model queue. Requests marked "X-Priority: background"
-// only use capacity that no interactive request is waiting for.
-func (g *Gateway) acquire(r *http.Request, model, key string) (*pool.Node, func(bool), error) {
-	class := pool.Interactive
-	if strings.EqualFold(strings.TrimSpace(r.Header.Get("X-Priority")), "background") {
-		class = pool.Background
-	}
-	return g.pool.AcquireWait(r.Context(), model, pool.Request{Key: key, Class: class})
-}
-
-// busy reports whether err means the queue rejected the request (answer 429);
-// any other error is a client cancellation and needs no response.
-func busy(err error) bool {
-	return errors.Is(err, pool.ErrQueueFull) || errors.Is(err, pool.ErrWaitTimeout)
-}
-
 func (g *Gateway) chat(w http.ResponseWriter, r *http.Request) {
 	start := time.Now()
 	e, ok := g.identify(w, r)
@@ -279,7 +259,7 @@ func (g *Gateway) chat(w http.ResponseWriter, r *http.Request) {
 		if errors.As(err, &tooLarge) {
 			status = 413
 		}
-		g.reject(w, e, status, "invalid_request", "Invalid, unsupported or oversized request; see API documentation")
+		g.reject(w, e, status, "invalid_request", genericInvalid)
 		return
 	}
 	e.Model = v.Model
@@ -293,96 +273,17 @@ func (g *Gateway) chat(w http.ResponseWriter, r *http.Request) {
 		g.reject(w, e, 404, "model_not_found", "Unknown model")
 		return
 	}
-	n, release, err := g.acquire(r, v.Model, e.KeyID)
-	if err != nil {
-		if busy(err) {
-			w.Header().Set("Retry-After", "5")
-			g.reject(w, e, 429, "model_busy", "No model capacity available; retry later")
+	model := v.Model
+	g.forward(w, r, e, start, model, v.Stream, func(upstream string) []byte {
+		v.Model = upstream
+		if v.Stream {
+			v.StreamOptions = &struct {
+				IncludeUsage bool `json:"include_usage"`
+			}{IncludeUsage: true}
 		}
-		return
-	}
-	failed := false
-	defer func() { release(failed) }()
-	e.NodeID = n.Config.ID
-	e.Revision = n.Config.Revision
-	e.Type = "inference.accepted"
-	if err = g.append(e); err != nil {
-		apiError(w, 503, "audit_unavailable", "Audit storage unavailable")
-		return
-	}
-	e.Type = "inference.failed"
-	e.Status = 502
-	e.Outcome = "upstream_failure"
-	defer func() {
-		e.DurationMS = time.Since(start).Milliseconds()
-		if err := g.append(e); err != nil {
-			slog.Error("completion audit write failed; accepted event remains", "request_id", e.RequestID)
-		}
-	}()
-	ctx, cancel := context.WithTimeout(r.Context(), g.cfg.Timeout())
-	defer cancel()
-	v.Model = n.Config.UpstreamModel
-	if v.Stream {
-		v.StreamOptions = &struct {
-			IncludeUsage bool `json:"include_usage"`
-		}{IncludeUsage: true}
-	}
-	body, _ := json.Marshal(v)
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, n.Endpoint(), bytes.NewReader(body))
-	if err != nil {
-		apiError(w, 500, "internal_error", "Cannot construct upstream request")
-		return
-	}
-	req.Header.Set("Content-Type", "application/json")
-	if n.Config.KeyEnv != "" {
-		req.Header.Set("Authorization", "Bearer "+os.Getenv(n.Config.KeyEnv))
-	}
-	resp, err := n.Client.Do(req)
-	if err != nil {
-		failed = ctx.Err() == nil
-		e.Outcome = "upstream_unavailable"
-		if ctx.Err() != nil {
-			e.Status = 504
-			e.Outcome = "timeout_or_cancelled"
-		}
-		apiError(w, e.Status, e.Outcome, "Inference unavailable")
-		return
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != 200 {
-		failed = resp.StatusCode >= 500
-		e.Outcome = "upstream_rejected"
-		apiError(w, 502, e.Outcome, "Inference engine rejected request")
-		return
-	}
-	if v.Stream {
-		g.stream(w, resp, e.Model, &e, &failed)
-		if ctx.Err() != nil {
-			failed = false
-			e.Outcome = "timeout_or_cancelled"
-		}
-		return
-	}
-	data, err := io.ReadAll(io.LimitReader(resp.Body, 16<<20+1))
-	if err != nil || len(data) > 16<<20 {
-		apiError(w, 502, "invalid_upstream", "Invalid inference response")
-		return
-	}
-	data, err = normalize(data, e.Model, &e)
-	if err != nil {
-		failed = true
-		apiError(w, 502, "invalid_upstream", "Invalid inference response")
-		return
-	}
-	e.Type = "inference.completed"
-	e.Outcome = "completed"
-	e.Status = 200
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(200)
-	if _, err = w.Write(data); err != nil {
-		e.Type = "inference.failed"
-		e.Outcome = "client_disconnected"
-	}
+		body, _ := json.Marshal(v)
+		return body
+	}, g.chatDialect())
 }
 func normalize(data []byte, model string, e *event.Event) ([]byte, error) {
 	var obj map[string]json.RawMessage
@@ -409,83 +310,6 @@ func normalize(data []byte, model string, e *event.Event) ([]byte, error) {
 	obj["model"], _ = json.Marshal(model)
 	return json.Marshal(obj)
 }
-func (g *Gateway) stream(w http.ResponseWriter, resp *http.Response, model string, e *event.Event, failed *bool) {
-	if !strings.HasPrefix(resp.Header.Get("Content-Type"), "text/event-stream") {
-		*failed = true
-		apiError(w, 502, "invalid_upstream", "Expected SSE response")
-		return
-	}
-	w.Header().Set("Content-Type", "text/event-stream")
-	w.Header().Set("X-Accel-Buffering", "no")
-	rc := http.NewResponseController(w)
-	scanner := bufio.NewScanner(resp.Body)
-	scanner.Buffer(make([]byte, 4096), 1<<20)
-	var event strings.Builder
-	begun := false
-	done := false
-	send := func(data string) error {
-		if data == "[DONE]" {
-			done = true
-		} else {
-			normalized, err := normalize([]byte(data), model, e)
-			if err != nil {
-				return err
-			}
-			data = string(normalized)
-		}
-		begun = true
-		if err := rc.SetWriteDeadline(time.Now().Add(15 * time.Second)); err != nil {
-			return err
-		}
-		if _, err := fmt.Fprintf(w, "data: %s\n\n", data); err != nil {
-			return err
-		}
-		return rc.Flush()
-	}
-	var streamErr error
-	for scanner.Scan() {
-		line := scanner.Text()
-		if line == "" {
-			if event.Len() > 0 {
-				streamErr = send(strings.TrimSuffix(event.String(), "\n"))
-				event.Reset()
-				if streamErr != nil || done {
-					break
-				}
-			}
-			continue
-		}
-		if strings.HasPrefix(line, "data:") {
-			if event.Len()+len(line) > 1<<20 {
-				streamErr = errors.New("event too large")
-				break
-			}
-			event.WriteString(strings.TrimPrefix(strings.TrimPrefix(line, "data:"), " "))
-			event.WriteByte('\n')
-		}
-	}
-	if streamErr == nil {
-		streamErr = scanner.Err()
-	}
-	if done && streamErr == nil {
-		e.Type = "inference.completed"
-		e.Status = 200
-		e.Outcome = "completed"
-		return
-	}
-	*failed = true
-	e.Outcome = "stream_interrupted"
-	if !begun {
-		apiError(w, 502, "stream_interrupted", "Inference stream interrupted")
-		return
-	}
-	e.Status = 200
-	// A truncated stream never receives [DONE]. The terminal error is content-free.
-	_ = rc.SetWriteDeadline(time.Now().Add(2 * time.Second))
-	_, _ = io.WriteString(w, "data: {\"error\":{\"message\":\"Inference stream interrupted\",\"type\":\"gateway_error\",\"code\":\"stream_interrupted\"}}\n\n")
-	_ = rc.Flush()
-}
-
 func (g *Gateway) status(w http.ResponseWriter, r *http.Request) {
 	e, ok := g.identify(w, r)
 	if !ok {

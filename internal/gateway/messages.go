@@ -5,18 +5,14 @@ package gateway
 // implemented and answers 404 in Anthropic error shape.
 
 import (
-	"bufio"
 	"bytes"
-	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
 	"localaiserver/internal/config"
 	"localaiserver/internal/event"
 	"log/slog"
 	"net/http"
-	"os"
 	"slices"
 	"strings"
 	"time"
@@ -95,13 +91,24 @@ func (g *Gateway) countTokens(w http.ResponseWriter, r *http.Request) {
 	g.rejectA(w, e, 404, "not_supported", "count_tokens is not supported by this gateway")
 }
 
-func validAnthropicContent(raw json.RawMessage, allowed map[string]bool) error {
+// Allowed keys per content block type; cache_control is accepted (and ignored by the engine).
+var anthropicBlockKeys = map[string][]string{
+	"text":        {"type", "text", "cache_control"},
+	"tool_use":    {"type", "id", "name", "input", "cache_control"},
+	"tool_result": {"type", "tool_use_id", "content", "is_error", "cache_control"},
+}
+
+const maxContentDepth = 3
+
+// validAnthropicContent validates a string or block array recursively. tool_result.content is
+// limited to text blocks; image/document blocks are rejected at every level.
+func validAnthropicContent(raw json.RawMessage, allowed map[string]bool, depth int) error {
 	t := bytes.TrimSpace(raw)
 	if len(t) > 0 && t[0] == '"' {
 		return nil
 	}
 	var blocks []map[string]json.RawMessage
-	if json.Unmarshal(t, &blocks) != nil || len(blocks) == 0 {
+	if depth > maxContentDepth || json.Unmarshal(t, &blocks) != nil || len(blocks) == 0 {
 		return errors.New("content must be string or non-empty block array")
 	}
 	for _, b := range blocks {
@@ -109,8 +116,47 @@ func validAnthropicContent(raw json.RawMessage, allowed map[string]bool) error {
 		if json.Unmarshal(b["type"], &typ) != nil || !allowed[typ] {
 			return errors.New("unsupported content block type (only text, tool_use, tool_result)")
 		}
+		for k := range b {
+			if !slices.Contains(anthropicBlockKeys[typ], k) {
+				return errors.New("unsupported block field " + k)
+			}
+		}
+		if cc, ok := b["cache_control"]; ok && !isJSONObject(cc) {
+			return errors.New("invalid cache_control")
+		}
+		switch typ {
+		case "text":
+			var s string
+			if json.Unmarshal(b["text"], &s) != nil {
+				return errors.New("text block needs string text")
+			}
+		case "tool_use":
+			var s string
+			if json.Unmarshal(b["id"], &s) != nil || s == "" || !toolNameRE.MatchString(nameOf(b["name"])) || !isJSONObject(b["input"]) {
+				return errors.New("invalid tool_use block")
+			}
+		case "tool_result":
+			var s string
+			if json.Unmarshal(b["tool_use_id"], &s) != nil || s == "" {
+				return errors.New("invalid tool_result block")
+			}
+			if c, ok := b["content"]; ok && !isNull(c) {
+				if tc := bytes.TrimSpace(c); len(tc) > 0 && tc[0] == '[' && string(tc) == "[]" {
+					continue
+				}
+				if err := validAnthropicContent(c, map[string]bool{"text": true}, depth+1); err != nil {
+					return err
+				}
+			}
+		}
 	}
 	return nil
+}
+
+func nameOf(raw json.RawMessage) string {
+	var s string
+	_ = json.Unmarshal(raw, &s)
+	return s
 }
 
 type anthropicReq struct {
@@ -153,12 +199,12 @@ func decodeAnthropic(w http.ResponseWriter, r *http.Request, c config.Config) (a
 		if m.Role != "user" && m.Role != "assistant" {
 			return q, errors.New("role must be user or assistant")
 		}
-		if err := validAnthropicContent(m.Content, map[string]bool{"text": true, "tool_use": true, "tool_result": true}); err != nil {
+		if err := validAnthropicContent(m.Content, map[string]bool{"text": true, "tool_use": true, "tool_result": true}, 0); err != nil {
 			return q, err
 		}
 	}
 	if raw, ok := q.fields["system"]; ok {
-		if err := validAnthropicContent(raw, map[string]bool{"text": true}); err != nil {
+		if err := validAnthropicContent(raw, map[string]bool{"text": true}, 0); err != nil {
 			return q, err
 		}
 	}
@@ -232,7 +278,8 @@ func (g *Gateway) messages(w http.ResponseWriter, r *http.Request) {
 		if errors.As(err, &tooLarge) {
 			status = 413
 		}
-		g.rejectA(w, e, status, "invalid_request", "Invalid, unsupported or oversized request: "+err.Error())
+		// The detailed reason is deliberately not returned (uniform with /v1/chat/completions).
+		g.rejectA(w, e, status, "invalid_request", genericInvalid)
 		return
 	}
 	e.Model = q.model
@@ -240,91 +287,24 @@ func (g *Gateway) messages(w http.ResponseWriter, r *http.Request) {
 		g.rejectA(w, e, 404, "model_not_found", "Unknown model")
 		return
 	}
-	n, release, err := g.acquire(r, q.model, e.KeyID)
-	if err != nil {
-		if busy(err) {
-			w.Header().Set("Retry-After", "5")
-			g.rejectA(w, e, 429, "model_busy", "No model capacity available; retry later")
-		}
-		return
-	}
-	failed := false
-	defer func() { release(failed) }()
-	e.NodeID = n.Config.ID
-	e.Revision = n.Config.Revision
-	e.Type = "inference.accepted"
-	if err = g.append(e); err != nil {
-		anthropicError(w, 503, "Audit storage unavailable")
-		return
-	}
-	e.Type = "inference.failed"
-	e.Status = 502
-	e.Outcome = "upstream_failure"
-	defer func() {
-		e.DurationMS = time.Since(start).Milliseconds()
-		if err := g.append(e); err != nil {
-			slog.Error("completion audit write failed; accepted event remains", "request_id", e.RequestID)
-		}
-	}()
-	ctx, cancel := context.WithTimeout(r.Context(), g.cfg.Timeout())
-	defer cancel()
-	q.fields["model"], _ = json.Marshal(n.Config.UpstreamModel)
-	body, _ := json.Marshal(q.fields)
-	url := n.EndpointPath("/v1/messages")
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(body))
-	if err != nil {
-		anthropicError(w, 500, "Cannot construct upstream request")
-		return
-	}
-	req.Header.Set("Content-Type", "application/json")
-	if n.Config.KeyEnv != "" {
-		req.Header.Set("Authorization", "Bearer "+os.Getenv(n.Config.KeyEnv))
-	}
-	resp, err := n.Client.Do(req)
-	if err != nil {
-		failed = ctx.Err() == nil
-		e.Outcome = "upstream_unavailable"
-		if ctx.Err() != nil {
-			e.Status = 504
-			e.Outcome = "timeout_or_cancelled"
-		}
-		anthropicError(w, e.Status, "Inference unavailable")
-		return
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != 200 {
-		failed = resp.StatusCode >= 500
-		e.Outcome = "upstream_rejected"
-		anthropicError(w, 502, "Inference engine rejected request")
-		return
-	}
-	if q.stream {
-		g.streamMessages(w, resp, q.model, &e, &failed)
-		if ctx.Err() != nil {
-			failed = false
-			e.Outcome = "timeout_or_cancelled"
-		}
-		return
-	}
-	data, err := io.ReadAll(io.LimitReader(resp.Body, 16<<20+1))
-	if err != nil || len(data) > 16<<20 {
-		anthropicError(w, 502, "Invalid inference response")
-		return
-	}
-	data, err = normalizeMessage(data, q.model, &e)
-	if err != nil {
-		failed = true
-		anthropicError(w, 502, "Invalid inference response")
-		return
-	}
-	e.Type = "inference.completed"
-	e.Outcome = "completed"
-	e.Status = 200
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(200)
-	if _, err = w.Write(data); err != nil {
-		e.Type = "inference.failed"
-		e.Outcome = "client_disconnected"
+	g.forward(w, r, e, start, q.model, q.stream, func(upstream string) []byte {
+		q.fields["model"], _ = json.Marshal(upstream)
+		body, _ := json.Marshal(q.fields)
+		return body
+	}, g.anthropicDialect())
+}
+
+func (g *Gateway) anthropicDialect() dialect {
+	return dialect{
+		path:      "/v1/messages",
+		writeErr:  func(w http.ResponseWriter, status int, _, msg string) { anthropicError(w, status, msg) },
+		reject:    g.rejectA,
+		normalize: normalizeMessage,
+		event: func(name, data, model string, e *event.Event) (string, string, bool, error) {
+			out, typ, err := normalizeEvent(data, model, e)
+			return name, out, typ == "message_stop", err
+		},
+		streamErr: "event: error\ndata: {\"type\":\"error\",\"error\":{\"type\":\"api_error\",\"message\":\"Inference stream interrupted\"}}\n\n",
 	}
 }
 
@@ -381,88 +361,4 @@ func normalizeEvent(data string, model string, e *event.Event) (string, string, 
 	}
 	out, err := json.Marshal(obj)
 	return string(out), typ, err
-}
-
-func (g *Gateway) streamMessages(w http.ResponseWriter, resp *http.Response, model string, e *event.Event, failed *bool) {
-	if !strings.HasPrefix(resp.Header.Get("Content-Type"), "text/event-stream") {
-		*failed = true
-		anthropicError(w, 502, "Expected SSE response")
-		return
-	}
-	w.Header().Set("Content-Type", "text/event-stream")
-	w.Header().Set("X-Accel-Buffering", "no")
-	rc := http.NewResponseController(w)
-	scanner := bufio.NewScanner(resp.Body)
-	scanner.Buffer(make([]byte, 4096), 1<<20)
-	var name, data strings.Builder
-	begun, stopped := false, false
-	flush := func() error {
-		if data.Len() == 0 {
-			name.Reset()
-			return nil
-		}
-		out, typ, err := normalizeEvent(strings.TrimSuffix(data.String(), "\n"), model, e)
-		if err != nil {
-			return err
-		}
-		if typ == "message_stop" {
-			stopped = true
-		}
-		evName := strings.TrimSuffix(name.String(), "\n")
-		name.Reset()
-		data.Reset()
-		begun = true
-		if err := rc.SetWriteDeadline(time.Now().Add(15 * time.Second)); err != nil {
-			return err
-		}
-		if evName != "" {
-			if _, err := fmt.Fprintf(w, "event: %s\n", evName); err != nil {
-				return err
-			}
-		}
-		if _, err := fmt.Fprintf(w, "data: %s\n\n", out); err != nil {
-			return err
-		}
-		return rc.Flush()
-	}
-	var streamErr error
-	for scanner.Scan() {
-		line := scanner.Text()
-		switch {
-		case line == "":
-			if streamErr = flush(); streamErr != nil || stopped {
-				goto done
-			}
-		case strings.HasPrefix(line, "event:"):
-			name.WriteString(strings.TrimSpace(strings.TrimPrefix(line, "event:")))
-			name.WriteByte('\n')
-		case strings.HasPrefix(line, "data:"):
-			if data.Len()+len(line) > 1<<20 {
-				streamErr = errors.New("event too large")
-				goto done
-			}
-			data.WriteString(strings.TrimPrefix(strings.TrimPrefix(line, "data:"), " "))
-			data.WriteByte('\n')
-		}
-	}
-	if streamErr == nil {
-		streamErr = scanner.Err()
-	}
-done:
-	if stopped && streamErr == nil {
-		e.Type = "inference.completed"
-		e.Status = 200
-		e.Outcome = "completed"
-		return
-	}
-	*failed = true
-	e.Outcome = "stream_interrupted"
-	if !begun {
-		anthropicError(w, 502, "Inference stream interrupted")
-		return
-	}
-	e.Status = 200
-	_ = rc.SetWriteDeadline(time.Now().Add(2 * time.Second))
-	_, _ = io.WriteString(w, "event: error\ndata: {\"type\":\"error\",\"error\":{\"type\":\"api_error\",\"message\":\"Inference stream interrupted\"}}\n\n")
-	_ = rc.Flush()
 }
