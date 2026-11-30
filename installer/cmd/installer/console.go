@@ -5,31 +5,42 @@ import (
 	"io"
 	"strings"
 
-	"localaiserver/installer/internal/bundle"
+	"localaiserver/installer/internal/progress"
+	"localaiserver/installer/internal/setup"
 )
 
-// consoleReporter mirrors progress in the bootstrap window, so that the
-// window explains itself and a failure stays readable after the browser
-// was closed. It uses plain words instead of symbols because console fonts
-// on Windows lack many glyphs.
+// consoleReporter mirrors progress in the console window, so that the window
+// explains itself and a failure stays readable after the browser was
+// closed. It uses words instead of symbols because console fonts on Windows
+// lack many glyphs. Live notes such as download progress are not printed;
+// the last note appears with the success line. Like all reporters it is
+// called from one goroutine only.
 type consoleReporter struct {
 	out    io.Writer
 	titles map[string]string
+	notes  map[string]string
 }
 
-func newConsoleReporter(out io.Writer, components []bundle.Component) consoleReporter {
-	titles := make(map[string]string, len(components))
-	for _, c := range components {
-		titles[c.ID] = c.Title
+func newConsoleReporter(out io.Writer, steps []progress.Step) consoleReporter {
+	titles := make(map[string]string, len(steps))
+	for _, s := range steps {
+		titles[s.ID] = s.Title
 	}
-	return consoleReporter{out: out, titles: titles}
+	return consoleReporter{out: out, titles: titles, notes: map[string]string{}}
 }
 
 func (c consoleReporter) Start(id string) {
+	delete(c.notes, id)
 	fmt.Fprintf(c.out, "[läuft]  %s …\n", c.titles[id])
 }
 
+func (c consoleReporter) Note(id, note string) { c.notes[id] = note }
+
 func (c consoleReporter) Succeed(id string) {
+	if note := c.notes[id]; note != "" {
+		fmt.Fprintf(c.out, "[fertig] %s (%s)\n", c.titles[id], note)
+		return
+	}
 	fmt.Fprintf(c.out, "[fertig] %s\n", c.titles[id])
 }
 
@@ -41,11 +52,17 @@ func (c consoleReporter) Fail(id, detail string) {
 }
 
 // reporters forwards every event to each reporter in order.
-type reporters []bundle.Reporter
+type reporters []setup.Reporter
 
 func (rs reporters) Start(id string) {
 	for _, r := range rs {
 		r.Start(id)
+	}
+}
+
+func (rs reporters) Note(id, note string) {
+	for _, r := range rs {
+		r.Note(id, note)
 	}
 }
 

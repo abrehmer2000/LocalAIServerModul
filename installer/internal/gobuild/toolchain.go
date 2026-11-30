@@ -31,6 +31,9 @@ type Target struct {
 	Package  string // package path relative to Dir, e.g. "./cmd/ki-basis"
 	Platform platform.Platform
 	Output   string // path of the program to write
+	// GUI builds a Windows program without a console window, for programs
+	// started from a shortcut. It has no effect on other systems.
+	GUI bool
 }
 
 // BuildError reports a failed build together with the end of its output.
@@ -70,7 +73,11 @@ func New(goBinary, cacheDir string) (*Toolchain, error) {
 // Build compiles target. A cancelled context stops the compiler and returns
 // the context's error rather than a BuildError.
 func (t *Toolchain) Build(ctx context.Context, target Target) error {
-	cmd := exec.CommandContext(ctx, t.goBinary, "build", "-o", target.Output, target.Package)
+	args := []string{"build", "-o", target.Output}
+	if target.GUI && target.Platform.OS == "windows" {
+		args = append(args, "-ldflags=-H=windowsgui")
+	}
+	cmd := exec.CommandContext(ctx, t.goBinary, append(args, target.Package)...)
 	cmd.Dir = target.Dir
 	cmd.Env = append(os.Environ(), Settings(t.cacheDir, target.Platform)...)
 	output := newTail(maxOutput)

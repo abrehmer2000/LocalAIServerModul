@@ -75,7 +75,7 @@ func memory(r Report, req Requirement) Finding {
 		f.Level, f.Text = Limited, fmt.Sprintf("%s – knapp für %s (empfohlen: %s). Andere Programme während der Nutzung schließen.",
 			gb(r.MemoryBytes), req.Model, gb(recommended))
 	default:
-		f.Level, f.Text = Insufficient, fmt.Sprintf("%s – zu wenig für %s (empfohlen: %s). Dieser Rechner kann trotzdem andere Server verwalten.",
+		f.Level, f.Text = Insufficient, fmt.Sprintf("%s – zu wenig für %s (empfohlen: %s).",
 			gb(r.MemoryBytes), req.Model, gb(recommended))
 	}
 	return f

@@ -37,29 +37,51 @@ Alles Weitere läuft ohne Rückfragen.
 
 ## Was passiert dabei?
 
-KI-Basis wird direkt aus dem heruntergeladenen Quellcode auf deinem Rechner
-gebaut:
-
-1. Der Installer lädt die Programmiersprache Go in einer fest vorgegebenen
-   Version von go.dev (etwa 70 MB).
-2. Er prüft die Datei anhand einer hinterlegten Prüfsumme. Stimmt sie nicht,
-   wird sie gelöscht und die Installation bricht ab.
-3. Danach baut er KI-Basis.
+1. **Vorbereiten:** Der Installer lädt die Programmiersprache Go in einer fest
+   vorgegebenen Version von go.dev (etwa 70 MB) und prüft sie anhand einer
+   hinterlegten Prüfsumme. Stimmt sie nicht, wird sie gelöscht und die
+   Installation bricht ab. Mit Go baut er KI-Basis aus dem heruntergeladenen
+   Quellcode.
+2. **Rechner prüfen:** Arbeitsspeicher, freier Speicherplatz und Grafikkarte
+   werden gemessen. Du siehst, wie gut dein Rechner für das Standardmodell
+   geeignet ist. Das ist eine Empfehlung, keine Sperre.
+3. **Installieren** (erst nach deinem Klick):
+   - Die KI-Laufzeit [llama.cpp](https://github.com/ggml-org/llama.cpp) wird
+     in einer fest vorgegebenen, per Prüfsumme gesicherten Version geladen.
+     Je nach Grafikkarte sind das 12 bis etwa 780 MB (NVIDIA).
+   - Die Laufzeit wird probeweise gestartet. Klappt die Variante für die
+     Grafikkarte nicht, wird automatisch die Variante für den Prozessor
+     verwendet.
+   - Danach wird KI-Basis eingerichtet und mit Verknüpfungen versehen.
+   - Zum Schluss werden die nicht mehr benötigten Arbeitsdateien gelöscht.
 
 Dafür ist eine Internetverbindung nötig. Beim ersten Mal dauert es einige
-Minuten.
+Minuten. Es werden **keine Administratorrechte** benötigt.
 
-Es werden **keine Administratorrechte** benötigt. Arbeitsdateien liegen hier:
+## Wo liegt danach was?
 
-- **Windows:** `%LOCALAPPDATA%\KI-Basis\installer`
-- **macOS:** `~/Library/Caches/KI-Basis/installer`
-- **Linux:** `~/.cache/KI-Basis/installer`
+| System | Programm | Starten | Deinstallieren |
+|---|---|---|---|
+| Windows | `%LOCALAPPDATA%\Programs\KI-Basis` | Startmenü oder Desktop | Einstellungen → Apps → KI-Basis |
+| macOS | `~/Applications/KI-Basis.app` | Spotlight oder Ordner „Programme“ deines Benutzers | App in den Papierkorb legen |
+| Linux | `~/.local/share/KI-Basis` | Anwendungsmenü | Anwendungsmenü → „KI-Basis deinstallieren“ |
+
+Deine Daten (Zugangsschlüssel, Audit-Protokoll, Modelle) liegen getrennt
+davon im Benutzerordner für Einstellungen. Die Deinstallation lässt sie
+stehen, außer du wählst ausdrücklich etwas anderes. Bei einer erneuten
+Installation werden sie wieder verwendet.
 
 ## Stand dieser Version
 
-Der Installer baut bereits alle Programme. Das Einrichten auf dem Rechner
-(Programmordner, Verknüpfungen, Autostart, KI-Laufzeit und
-„Alles auf diesem Rechner“) folgt in den nächsten Schritten des
+Installation, Verknüpfungen und Deinstallation sind fertig. Noch nicht
+enthalten sind:
+
+- der automatische Start im Hintergrund,
+- die Einrichtung „Alles auf diesem Rechner“ mit einem Klick (Zentrale, Agent
+  und Modell),
+- Aktualisieren mit automatischem Rückweg.
+
+Sie folgen in den nächsten Schritten des
 [Implementierungsplans](docs/IMPLEMENTIERUNGSPLAN.md).
 
 Für Entwickler: [Architektur des Installers](docs/ARCHITEKTUR.md).

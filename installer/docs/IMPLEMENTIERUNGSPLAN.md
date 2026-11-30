@@ -1,6 +1,6 @@
 # Implementierungsplan: Installation ohne Terminal
 
-Stand: 30.11.2026 · Status: Paket 1 und 2 umgesetzt, Pakete 3–8 offen
+Stand: 30.11.2026 · Status: Pakete 1–4 umgesetzt, Pakete 5–8 offen
 
 ## 1. Ziel
 
@@ -78,10 +78,10 @@ installer/
   docs/                            # dieser Plan, Architektur
 ```
 
-Geplant: `cmd/launcher/` (Paket 5) sowie `internal/runtime/`,
-`internal/hardware/` und `runtime-manifest.json` (Paket 3),
-`internal/install/` für Plattformintegration (Paket 4) und `internal/core/`
-als einzige Kopplung an Kern-CLI und Admin-API (Paket 6).
+Seit Paket 3 und 4 kommen hinzu: `internal/{archive,download,hardware,engine,install,setup,wizard}`
+und `tools/pinengine`; die Zuständigkeiten stehen in [ARCHITEKTUR.md](ARCHITEKTUR.md).
+Geplant: `cmd/launcher/` (Paket 5) und `internal/core/` als einzige Kopplung an
+Kern-CLI und Admin-API (Paket 6).
 
 ## 4. Ablauf im Detail
 
@@ -254,9 +254,9 @@ Jedes Paket ist für sich lieferbar und testbar.
 |---|---|---|
 | **1** ✅ | Gerüst | `installer/` mit eigenem `go.mod`, Programm `installer`, CI auf allen drei Systemen. Kein Import aus dem Kern, per CI-Prüfung erzwungen. Den Launcher gibt es erst mit Paket 5 (kein leeres Programm auf Vorrat). |
 | **2** ✅ | Bootstrap + Startdateien | Doppelklick → Go wird geladen und geprüft → Programme werden mit Fortschritt im Browser gebaut. CI prüft das mit `git archive` (= „Download ZIP“) auf allen drei Systemen. **Offen:** manuelle Abnahme per Doppelklick auf echten Desktops (Gatekeeper/SmartScreen-Abfrage, Linux-Dateimanager). |
-| **3** | Hardware-Prüfung + Laufzeit | `runtime-manifest.json` + `update-manifests`; Download, Prüfung, Entpacken und `--version`-Test; GPU-Erkennung mit CPU-Rückfall. |
-| **4** | Installation & Plattformintegration | Kopieren nach Programmordner, Verknüpfungen, Autostart, `install.json`, Deinstallation (inkl. „Apps & Features“). |
-| **5** | Launcher | `--background` als Wächter, ein Instanz-Schutz, automatisch angemeldete Zentrale per Doppelklick. |
+| **3** ✅ | Hardware-Prüfung + Laufzeit | Eingebettetes `internal/engine/manifest.json`, erzeugt von `tools/pinengine` aus GitHubs Release-Prüfsummen und von der CI laufend gegengeprüft. Download, Prüfung, sicheres Entpacken, `--version`-Test; Auswahl Metal → CUDA → Vulkan → CPU mit automatischem Rückfall. Die Hardware-Prüfung berät, sie sperrt nicht. |
+| **4** ✅ | Installation & Plattformintegration | Atomares Platzieren mit Erhalt der vorherigen Installation bei Fehlern, Verknüpfungen (Startmenü/Desktop, Anwendungsmenü, App-Bundle), Eintrag unter „Installierte Apps“, `install.json`, Aufräumen der Arbeitsdateien, Deinstallation mit Wahl „Daten behalten“. CI prüft den ganzen Lebenszyklus auf allen drei Systemen. **Offen:** manuelle Abnahme auf echten Desktops. **Verschoben:** Autostart nach Paket 5, weil sein Ziel der Launcher ist. |
+| **5** | Launcher + Autostart | `--background` als Wächter, ein Instanz-Schutz, automatisch angemeldete Zentrale per Doppelklick, Autostart (LaunchAgent, `HKCU\…\Run`, systemd-Benutzerdienst). Verknüpfungen zeigen danach auf den Launcher statt direkt auf den Kern. |
 | **6** | „Alles auf diesem Rechner“ | Automatische Anmeldung des lokalen Agenten (4.6). Abnahme: frischer Rechner → Startdatei → nach Abschluss Zentrale mit verbundenem Server; Modelldownload und Testantwort funktionieren. |
 | **7** | Weitere Rollen + Aktualisieren | Rollen „Mit Zentrale verbinden“ und „Nur Verwaltung“; Update mit `previous/` und automatischem Rückweg. |
 | **8** | Anleitung & Aufräumen | `installer/LIESMICH.md` mit Bildern je System; README-Einstieg verweist zuerst auf den Installer. Die alten Startskripte unter `packaging/` bleiben für Administratoren und CI-Pakete erhalten. |

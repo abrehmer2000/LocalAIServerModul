@@ -1,0 +1,93 @@
+package main
+
+import (
+	"context"
+	"fmt"
+	"io"
+	"time"
+
+	"localaiserver/installer/internal/browser"
+	"localaiserver/installer/internal/webui"
+)
+
+// closeGrace is how long the browser interface stays up after the user closed
+// the dialogue.
+const closeGrace = time.Second
+
+// dialogue is a wizard: a browser session that ends when the user closes it.
+type dialogue interface {
+	webui.Session
+	Done() <-chan struct{}
+}
+
+// runDialogue runs work and, unless unattended, shows d in the browser until
+// the user closes it. On every exit path it cancels work and waits for it,
+// so that no compiler or download outlives the program.
+func runDialogue(ctx context.Context, out io.Writer, d dialogue, unattended bool, work func(context.Context) error) error {
+	if unattended {
+		return work(ctx)
+	}
+	server, err := webui.Listen(d)
+	if err != nil {
+		return err
+	}
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+
+	served := make(chan error, 1)
+	go func() { served <- server.Serve(ctx) }()
+	fmt.Fprintf(out, "Die Oberfläche öffnet sich im Browser. Falls nicht, diese Adresse öffnen:\n  %s\n\n", server.URL())
+	if err := browser.Open(server.URL()); err != nil {
+		fmt.Fprintln(out, "Der Browser konnte nicht automatisch geöffnet werden.")
+	}
+
+	finished := make(chan error, 1)
+	go func() { finished <- work(ctx) }()
+
+	// running is set to nil once work has returned; a nil channel is never
+	// selected again.
+	running, result := finished, error(nil)
+	for {
+		select {
+		case result = <-running:
+			running = nil
+			announce(out, result)
+		case <-d.Done():
+			// The page fetches the final view right after the closing click;
+			// a short grace period lets it show that instead of an error.
+			select {
+			case <-time.After(closeGrace):
+			case <-ctx.Done():
+			}
+			return stop(cancel, running, served, result)
+		case <-ctx.Done():
+			return stop(cancel, running, served, ctx.Err())
+		case err := <-served:
+			cancel()
+			if running != nil {
+				<-running
+			}
+			return fmt.Errorf("lokale Browseroberfläche: %w", err)
+		}
+	}
+}
+
+// stop ends the dialogue; if work is still running, its result wins.
+func stop(cancel context.CancelFunc, running, served <-chan error, result error) error {
+	cancel()
+	if running != nil {
+		result = <-running
+	}
+	if err := <-served; err != nil {
+		return err
+	}
+	return result
+}
+
+func announce(out io.Writer, err error) {
+	if err != nil {
+		fmt.Fprintln(out, "\nDer Vorgang wurde nicht abgeschlossen. Details stehen im Browser.")
+		return
+	}
+	fmt.Fprintln(out, "\nFertig. Das Fenster im Browser kann geschlossen werden.")
+}

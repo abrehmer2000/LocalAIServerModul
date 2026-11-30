@@ -40,6 +40,7 @@ func TestComponentsMatchTheCoreProgramLayout(t *testing.T) {
 	}
 	want := map[string]string{
 		"core":              filepath.Join(staging, "ki-basis.exe"),
+		"core-gui":          filepath.Join(staging, "KI-Basis.exe"),
 		"agent-linux-amd64": filepath.Join(staging, "agents", "linux-amd64", "ki-basis"),
 		"agent-linux-arm64": filepath.Join(staging, "agents", "linux-arm64", "ki-basis"),
 	}
@@ -101,5 +102,19 @@ func TestResetStagingRemovesOldPrograms(t *testing.T) {
 	entries, err := os.ReadDir(staging)
 	if err != nil || len(entries) != 0 {
 		t.Fatalf("staging not empty: %v %v", entries, err)
+	}
+}
+
+func TestOnlyWindowsGetsAConsoleFreeProgram(t *testing.T) {
+	for _, p := range []platform.Platform{platform.LinuxAMD64, platform.DarwinARM64, platform.WindowsARM64} {
+		gui := 0
+		for _, c := range Components(source.Layout{Root: "/src"}, p, "/stage") {
+			if c.Target.GUI {
+				gui++
+			}
+		}
+		if want := map[bool]int{true: 1, false: 0}[p.OS == "windows"]; gui != want {
+			t.Errorf("%s: %d console-free programs, want %d", p, gui, want)
+		}
 	}
 }

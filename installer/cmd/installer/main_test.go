@@ -7,46 +7,57 @@ import (
 	"strings"
 	"testing"
 
-	"localaiserver/installer/internal/bundle"
-	"localaiserver/installer/internal/gobuild"
 	"localaiserver/installer/internal/progress"
+	"localaiserver/installer/internal/webui"
 )
 
-func TestParseOptionsRequiresAllPaths(t *testing.T) {
-	cases := [][]string{
+func TestParseOptions(t *testing.T) {
+	install := []string{"-source", "s", "-go", "g", "-cache", "c"}
+	valid := [][]string{
+		install,
+		append(install, "-unattended"),
+		{"-uninstall"},
+		{"-uninstall", "-unattended", "-remove-data"},
+	}
+	for _, args := range valid {
+		if _, err := parseOptions(args, io.Discard); err != nil {
+			t.Errorf("parseOptions(%q): %v", args, err)
+		}
+	}
+	invalid := [][]string{
 		{},
 		{"-source", "s", "-go", "g"},
-		{"-source", "s", "-cache", "c"},
-		{"-go", "g", "-cache", "c"},
-		{"-source", "s", "-go", "g", "-cache", "c", "extra"},
+		append(install, "extra"),
+		{"-uninstall", "-remove-data"}, // interactively the dialogue asks
+		append(install, "-unattended", "-remove-data"),
 	}
-	for _, args := range cases {
+	for _, args := range invalid {
 		if _, err := parseOptions(args, io.Discard); err == nil {
 			t.Errorf("parseOptions(%q) succeeded, want error", args)
 		}
 	}
-	o, err := parseOptions([]string{"-source", "s", "-go", "g", "-cache", "c", "-unattended"}, io.Discard)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !o.unattended || o.sourceDir != "s" || o.goBinary != "g" || o.cacheDir != "c" {
-		t.Fatalf("parsed %+v", o)
-	}
 }
 
 func TestReportersForwardToConsoleAndTracker(t *testing.T) {
-	components := []bundle.Component{{ID: "core", Title: "KI-Basis bauen", Target: gobuild.Target{}}}
-	tracker := progress.New(bundle.Steps(components))
+	steps := []progress.Step{{ID: "engine", Title: "KI-Laufzeit laden"}}
+	tracker := progress.New(steps)
 	var console strings.Builder
-	r := reporters{tracker, newConsoleReporter(&console, components)}
+	r := reporters{tracker, newConsoleReporter(&console, steps)}
 
-	r.Start("core")
-	r.Fail("core", "line one\nline two\n")
+	r.Start("engine")
+	r.Note("engine", "12 von 24 MB")
+	r.Note("engine", "llama.cpp b1 · Prozessor")
+	r.Succeed("engine")
+	r.Start("engine")
+	r.Fail("engine", "line one\nline two\n")
 
 	if got := tracker.Snapshot().Steps[0]; got.Status != progress.Failed || got.Detail != "line one\nline two\n" {
 		t.Fatalf("tracker step %+v", got)
 	}
-	want := "[läuft]  KI-Basis bauen …\n[Fehler] KI-Basis bauen\n         line one\n         line two\n"
+	want := "[läuft]  KI-Laufzeit laden …\n" +
+		"[fertig] KI-Laufzeit laden (llama.cpp b1 · Prozessor)\n" +
+		"[läuft]  KI-Laufzeit laden …\n" +
+		"[Fehler] KI-Laufzeit laden\n         line one\n         line two\n"
 	if console.String() != want {
 		t.Fatalf("console output\n%q\nwant\n%q", console.String(), want)
 	}
@@ -59,28 +70,49 @@ func TestRunRejectsIncompleteSourceTree(t *testing.T) {
 	}
 }
 
-// fakeState lets the interactive loop run without real builds.
-type fakeState struct{}
+// idleDialogue never ends on its own.
+type idleDialogue struct{ done chan struct{} }
 
-func (fakeState) Snapshot() progress.Snapshot { return progress.Snapshot{Phase: progress.InProgress} }
+func (idleDialogue) View() webui.View                  { return webui.View{Title: "Test"} }
+func (idleDialogue) Act(string, map[string]bool) error { return webui.ErrUnavailable }
+func (d idleDialogue) Done() <-chan struct{}           { return d.done }
 
-func TestInteractiveStopsPreparationOnCancel(t *testing.T) {
+func TestDialogueStopsWorkOnCancel(t *testing.T) {
 	t.Setenv("PATH", "") // keep browser.Open from launching anything during tests
 	ctx, cancel := context.WithCancel(context.Background())
-	prepareStopped := make(chan struct{})
-	prepare := func(ctx context.Context) error {
-		cancel() // simulate Ctrl+C while preparation runs
+	workStopped := make(chan struct{})
+	work := func(ctx context.Context) error {
+		cancel() // simulate Ctrl+C while work runs
 		<-ctx.Done()
-		close(prepareStopped)
+		close(workStopped)
 		return ctx.Err()
 	}
-	err := runInteractive(ctx, prepare, fakeState{}, io.Discard)
-	if !errors.Is(err, errCancelled) {
-		t.Fatalf("error %v, want errCancelled", err)
+	err := runDialogue(ctx, io.Discard, idleDialogue{done: make(chan struct{})}, false, work)
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("error %v, want context.Canceled", err)
 	}
 	select {
-	case <-prepareStopped:
+	case <-workStopped:
 	default:
-		t.Fatal("runInteractive returned before preparation stopped")
+		t.Fatal("runDialogue returned before work stopped")
+	}
+}
+
+func TestDialogueKeepsResultUntilClosed(t *testing.T) {
+	t.Setenv("PATH", "")
+	d := idleDialogue{done: make(chan struct{})}
+	boom := errors.New("boom")
+	result := make(chan error, 1)
+	go func() {
+		result <- runDialogue(context.Background(), io.Discard, d, false, func(context.Context) error { return boom })
+	}()
+	select {
+	case err := <-result:
+		t.Fatalf("returned %v before the user closed the dialogue", err)
+	default:
+	}
+	close(d.done)
+	if err := <-result; !errors.Is(err, boom) {
+		t.Fatalf("result %v, want the work's error", err)
 	}
 }

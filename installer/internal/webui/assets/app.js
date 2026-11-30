@@ -1,5 +1,6 @@
-// Shows the installer's progress. All text is set with textContent, never as
-// HTML, and the access token stays in memory and in the URL fragment only.
+// Renders the View the installer sends (see webui/view.go) and posts the
+// chosen action back. All wording comes from the server; text is only ever
+// set with textContent. The access token stays in the URL fragment.
 "use strict";
 
 const POLL_INTERVAL_MS = 1000;
@@ -11,43 +12,32 @@ const STATUS_LABELS = {
   failed: "fehlgeschlagen",
 };
 
-const PHASE_TEXT = {
-  in_progress: {
-    headline: "KI-Basis wird vorbereitet",
-    summary:
-      "Die Programme werden aus dem heruntergeladenen Quellcode gebaut. " +
-      "Beim ersten Mal dauert das einige Minuten.",
-  },
-  completed: {
-    headline: "Vorbereitung abgeschlossen",
-    summary:
-      "Alle Programme sind gebaut. Die Installation auf diesem Rechner " +
-      "wird im nächsten Entwicklungsschritt ergänzt.",
-  },
-  aborted: {
-    headline: "Vorbereitung fehlgeschlagen",
-    summary:
-      "Bitte die Internetverbindung prüfen und die Startdatei erneut öffnen. " +
-      "Bleibt der Fehler, die technischen Details an den Support senden.",
-  },
-};
-
 const token = new URLSearchParams(window.location.hash.slice(1)).get("token");
+const byId = (id) => document.getElementById(id);
 const elements = {
-  headline: document.getElementById("headline"),
-  summary: document.getElementById("summary"),
-  steps: document.getElementById("steps"),
-  keepOpen: document.getElementById("keep-open"),
-  problem: document.getElementById("problem"),
-  problemDetail: document.getElementById("problem-detail"),
-  quit: document.getElementById("quit"),
-  stepTemplate: document.getElementById("step-template"),
+  title: byId("title"),
+  summary: byId("summary"),
+  findings: byId("findings"),
+  steps: byId("steps"),
+  keepOpen: byId("keep-open"),
+  problem: byId("problem"),
+  problemDetail: byId("problem-detail"),
+  options: byId("options"),
+  actions: byId("actions"),
 };
 
-async function api(method, path) {
+// The options keep the user's choices across re-renders while polling.
+const optionState = new Map();
+
+function fromTemplate(id) {
+  return byId(id).content.firstElementChild.cloneNode(true);
+}
+
+async function api(method, path, body) {
   const response = await fetch(path, {
     method,
-    headers: { Authorization: `Bearer ${token}` },
+    headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+    body: body === undefined ? undefined : JSON.stringify(body),
     cache: "no-store",
   });
   if (!response.ok) {
@@ -57,65 +47,128 @@ async function api(method, path) {
 }
 
 function renderSteps(steps) {
-  const items = steps.map((step) => {
-    const item = elements.stepTemplate.content.firstElementChild.cloneNode(true);
-    item.dataset.status = step.status;
-    item.querySelector(".title").textContent = step.title;
-    item.querySelector(".state").textContent = STATUS_LABELS[step.status] ?? step.status;
-    if (step.status === "running") {
-      item.setAttribute("aria-current", "step");
-    }
-    return item;
-  });
-  elements.steps.replaceChildren(...items);
+  elements.steps.replaceChildren(
+    ...steps.map((step) => {
+      const item = fromTemplate("step-template");
+      item.dataset.status = step.status;
+      item.querySelector(".title").textContent = step.title;
+      item.querySelector(".note").textContent = step.note ?? "";
+      item.querySelector(".state").textContent = STATUS_LABELS[step.status] ?? step.status;
+      if (step.status === "running") {
+        item.setAttribute("aria-current", "step");
+      }
+      return item;
+    }),
+  );
+  const failed = steps.find((step) => step.status === "failed");
+  elements.problem.hidden = !failed?.detail;
+  elements.problemDetail.textContent = failed?.detail ?? "";
 }
 
-function render(state) {
-  const text = PHASE_TEXT[state.phase] ?? PHASE_TEXT.in_progress;
-  elements.headline.textContent = text.headline;
-  elements.summary.textContent = text.summary;
-  renderSteps(state.steps);
-
-  const failed = state.steps.find((step) => step.status === "failed");
-  elements.problem.hidden = !failed;
-  elements.problemDetail.textContent = failed ? failed.detail : "";
-
-  const finished = state.phase !== "in_progress";
-  elements.keepOpen.hidden = finished;
-  elements.quit.hidden = !finished;
-  return finished;
+function renderFindings(findings) {
+  elements.findings.hidden = findings.length === 0;
+  elements.findings.replaceChildren(
+    ...findings.map((finding) => {
+      const item = fromTemplate("finding-template");
+      item.dataset.level = finding.level;
+      item.querySelector(".topic").textContent = finding.topic;
+      item.querySelector(".text").textContent = finding.text;
+      return item;
+    }),
+  );
 }
 
-function showEnded() {
-  elements.headline.textContent = "Installer beendet";
+function renderOptions(options) {
+  elements.options.hidden = options.length === 0;
+  elements.options.replaceChildren(
+    ...options.map((option) => {
+      if (!optionState.has(option.id)) {
+        optionState.set(option.id, option.checked);
+      }
+      const label = fromTemplate("option-template");
+      const input = label.querySelector("input");
+      input.checked = optionState.get(option.id);
+      input.addEventListener("change", () => optionState.set(option.id, input.checked));
+      label.querySelector("span").textContent = option.label;
+      return label;
+    }),
+  );
+}
+
+function renderActions(actions) {
+  elements.actions.replaceChildren(
+    ...actions.map((action) => {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.textContent = action.label;
+      button.className = action.primary ? "primary" : "secondary";
+      button.addEventListener("click", () => act(action.id));
+      return button;
+    }),
+  );
+}
+
+// Sections are rebuilt only when their data changed, so that polling does
+// not take the keyboard focus away from a button or checkbox.
+const rendered = new Map();
+function renderIfChanged(section, data, renderSection) {
+  const serialized = JSON.stringify(data);
+  if (rendered.get(section) !== serialized) {
+    rendered.set(section, serialized);
+    renderSection(data);
+  }
+}
+
+function render(view) {
+  document.title = view.title;
+  elements.title.textContent = view.title;
+  elements.summary.textContent = view.summary;
+  elements.keepOpen.hidden = !view.busy;
+  renderIfChanged("findings", view.findings ?? [], renderFindings);
+  renderIfChanged("steps", view.steps ?? [], renderSteps);
+  renderIfChanged("options", view.options ?? [], renderOptions);
+  renderIfChanged("actions", view.actions ?? [], renderActions);
+}
+
+function showDisconnected() {
+  elements.title.textContent = "Beendet";
   elements.summary.textContent = "Dieses Browserfenster kann jetzt geschlossen werden.";
-  elements.keepOpen.hidden = true;
-  elements.quit.hidden = true;
+  for (const element of [elements.keepOpen, elements.options, elements.findings]) {
+    element.hidden = true;
+  }
+  elements.actions.replaceChildren();
 }
 
-async function poll() {
+async function act(action) {
+  for (const button of elements.actions.querySelectorAll("button")) {
+    button.disabled = true;
+  }
+  rendered.delete("actions"); // re-enable the buttons on the next poll
   try {
-    const state = await (await api("GET", "/api/state")).json();
-    if (!render(state)) {
-      window.setTimeout(poll, POLL_INTERVAL_MS);
+    await api("POST", "/api/action", { action, options: Object.fromEntries(optionState) });
+  } catch {
+    // The next poll shows the current state, or that the program has ended.
+  }
+  poll();
+}
+
+let pollTimer;
+async function poll() {
+  window.clearTimeout(pollTimer);
+  try {
+    const view = await (await api("GET", "/api/view")).json();
+    render(view);
+    if (!view.ended) {
+      pollTimer = window.setTimeout(poll, POLL_INTERVAL_MS);
     }
   } catch {
-    showEnded();
+    showDisconnected();
   }
 }
-
-elements.quit.addEventListener("click", async () => {
-  elements.quit.disabled = true;
-  try {
-    await api("POST", "/api/quit");
-  } finally {
-    showEnded();
-  }
-});
 
 if (token) {
   poll();
 } else {
-  elements.summary.textContent =
-    "Diese Seite wurde ohne Zugangscode geöffnet. Bitte die Startdatei erneut öffnen.";
+  elements.title.textContent = "Kein Zugangscode";
+  elements.summary.textContent = "Diese Seite wurde ohne Zugangscode geöffnet. Bitte die Startdatei erneut öffnen.";
 }

@@ -3,25 +3,24 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>KI-Basis Installation</title>
+    <title>KI-Basis</title>
     <link rel="stylesheet" href="style.css" />
     <script src="app.js" defer></script>
   </head>
   <body>
     <main>
       <header>
-        <p class="eyebrow">KI-Basis Installation</p>
-        <h1 id="headline">KI-Basis wird vorbereitet</h1>
-        <p id="summary" role="status" aria-live="polite">
-          Verbindung zum Installer wird hergestellt …
-        </p>
+        <p class="eyebrow">KI-Basis</p>
+        <h1 id="title">Verbindung wird hergestellt …</h1>
+        <p id="summary" role="status" aria-live="polite"></p>
       </header>
 
+      <ul id="findings" class="findings" aria-label="Prüfergebnis" hidden></ul>
       <ol id="steps" class="steps" aria-label="Fortschritt"></ol>
 
-      <p id="keep-open" class="hint">
-        Bitte das Fenster mit dem Fortschrittstext geöffnet lassen, bis die
-        Installation abgeschlossen ist.
+      <p id="keep-open" class="hint" hidden>
+        Bitte das Fenster mit dem Fortschrittstext geöffnet lassen, bis dieser
+        Vorgang abgeschlossen ist.
       </p>
 
       <details id="problem" hidden>
@@ -29,10 +28,22 @@
         <pre id="problem-detail"></pre>
       </details>
 
-      <button type="button" id="quit" hidden>Installer beenden</button>
+      <fieldset id="options" class="options" hidden></fieldset>
+      <div id="actions" class="actions"></div>
     </main>
+
     <template id="step-template">
-      <li class="step"><span class="marker" aria-hidden="true"></span><span class="title"></span><span class="state"></span></li>
+      <li class="step">
+        <span class="marker" aria-hidden="true"></span>
+        <span class="text"><span class="title"></span><span class="note"></span></span>
+        <span class="state"></span>
+      </li>
+    </template>
+    <template id="finding-template">
+      <li class="finding"><span class="marker" aria-hidden="true"></span><strong class="topic"></strong><span class="text"></span></li>
+    </template>
+    <template id="option-template">
+      <label class="option"><input type="checkbox" /><span></span></label>
     </template>
   </body>
 </html>

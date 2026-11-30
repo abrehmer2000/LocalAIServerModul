@@ -13,13 +13,28 @@ import (
 	"localaiserver/installer/internal/progress"
 )
 
-type fixedState struct{ snapshot progress.Snapshot }
+// fakeSession offers one action, "go", and records what it received.
+type fakeSession struct {
+	acted   []string
+	options map[string]bool
+}
 
-func (f fixedState) Snapshot() progress.Snapshot { return f.snapshot }
+func (f *fakeSession) View() View {
+	return View{Title: "Bereit", Steps: []progress.Step{{ID: "core", Title: "KI-Basis bauen", Status: progress.Succeeded}},
+		Actions: []Action{{ID: "go", Label: "Los", Primary: true}}}
+}
+
+func (f *fakeSession) Act(action string, options map[string]bool) error {
+	if action != "go" {
+		return ErrUnavailable
+	}
+	f.acted, f.options = append(f.acted, action), options
+	return nil
+}
 
 func newTestServer(t *testing.T) *Server {
 	t.Helper()
-	s, err := Listen(fixedState{progress.Snapshot{Phase: progress.Completed, Steps: []progress.Step{{ID: "core", Title: "KI-Basis bauen", Status: progress.Succeeded}}}})
+	s, err := Listen(&fakeSession{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -29,7 +44,11 @@ func newTestServer(t *testing.T) *Server {
 
 // request sends a request to the handler as if it came through the listener.
 func request(s *Server, method, path, host, token string) *httptest.ResponseRecorder {
-	r := httptest.NewRequest(method, path, nil)
+	return requestWithBody(s, method, path, host, token, "")
+}
+
+func requestWithBody(s *Server, method, path, host, token, body string) *httptest.ResponseRecorder {
+	r := httptest.NewRequest(method, path, strings.NewReader(body))
 	r.Host = host
 	if token != "" {
 		r.Header.Set("Authorization", "Bearer "+token)
@@ -53,24 +72,24 @@ func TestURLPointsToLoopbackWithTokenInFragment(t *testing.T) {
 	}
 }
 
-func TestStateRequiresTheToken(t *testing.T) {
+func TestViewRequiresTheToken(t *testing.T) {
 	s := newTestServer(t)
 	host := s.listener.Addr().String()
 	for name, token := range map[string]string{"missing": "", "wrong": strings.Repeat("0", 64)} {
-		if w := request(s, "GET", "/api/state", host, token); w.Code != http.StatusUnauthorized {
+		if w := request(s, "GET", "/api/view", host, token); w.Code != http.StatusUnauthorized {
 			t.Errorf("%s token: status %d, want 401", name, w.Code)
 		}
 	}
-	w := request(s, "GET", "/api/state", host, s.token)
+	w := request(s, "GET", "/api/view", host, s.token)
 	if w.Code != http.StatusOK {
 		t.Fatalf("status %d", w.Code)
 	}
-	var got progress.Snapshot
+	var got View
 	if err := json.NewDecoder(w.Body).Decode(&got); err != nil {
 		t.Fatal(err)
 	}
-	if got.Phase != progress.Completed || len(got.Steps) != 1 {
-		t.Fatalf("unexpected state %+v", got)
+	if got.Title != "Bereit" || len(got.Steps) != 1 || len(got.Actions) != 1 {
+		t.Fatalf("unexpected view %+v", got)
 	}
 }
 
@@ -100,30 +119,37 @@ func TestPageIsServedWithStrictHeaders(t *testing.T) {
 	}
 }
 
-func TestQuitNeedsPostAndTokenAndCanRepeat(t *testing.T) {
+func TestActionsAreForwardedWithOptions(t *testing.T) {
 	s := newTestServer(t)
+	session := s.session.(*fakeSession)
 	host := s.listener.Addr().String()
-	// A GET falls through to the static files; links or prefetching must never quit.
-	if w := request(s, "GET", "/api/quit", host, s.token); w.Code == http.StatusNoContent {
-		t.Fatal("GET quit was accepted")
+	w := requestWithBody(s, "POST", "/api/action", host, s.token, `{"action":"go","options":{"remove_data":true}}`)
+	if w.Code != http.StatusNoContent || len(session.acted) != 1 || !session.options["remove_data"] {
+		t.Fatalf("status %d, session %+v", w.Code, session)
 	}
-	if w := request(s, "POST", "/api/quit", host, ""); w.Code != http.StatusUnauthorized {
-		t.Fatalf("quit without token: status %d", w.Code)
+}
+
+func TestActionRejections(t *testing.T) {
+	s := newTestServer(t)
+	session := s.session.(*fakeSession)
+	host := s.listener.Addr().String()
+	cases := map[string]struct {
+		method, token, body string
+		want                int
+	}{
+		"without token":     {"POST", "", `{"action":"go"}`, http.StatusUnauthorized},
+		"unknown action":    {"POST", s.token, `{"action":"other"}`, http.StatusConflict},
+		"unknown field":     {"POST", s.token, `{"action":"go","extra":1}`, http.StatusBadRequest},
+		"empty action":      {"POST", s.token, `{}`, http.StatusBadRequest},
+		"GET falls through": {"GET", s.token, "", http.StatusNotFound},
 	}
-	select {
-	case <-s.QuitRequested():
-		t.Fatal("quit signalled by a GET or an unauthenticated POST")
-	default:
-	}
-	for range 2 { // a double click must not panic on a closed channel
-		if w := request(s, "POST", "/api/quit", host, s.token); w.Code != http.StatusNoContent {
-			t.Fatalf("quit: status %d", w.Code)
+	for name, c := range cases {
+		if w := requestWithBody(s, c.method, "/api/action", host, c.token, c.body); w.Code != c.want {
+			t.Errorf("%s: status %d, want %d", name, w.Code, c.want)
 		}
 	}
-	select {
-	case <-s.QuitRequested():
-	default:
-		t.Fatal("quit was not signalled")
+	if len(session.acted) != 0 {
+		t.Fatalf("rejected requests reached the session: %v", session.acted)
 	}
 }
 

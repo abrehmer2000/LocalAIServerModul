@@ -5,8 +5,11 @@
 // core finds its companions relative to its own executable:
 //
 //	ki-basis[.exe]                 the core program for this computer
+//	KI-Basis.exe                   Windows only: the same without console window,
+//	                               started by the shortcuts
 //	agents/linux-amd64/ki-basis    agents the SSH assistant copies to servers
 //	agents/linux-arm64/ki-basis    (see remote_setup.go in the core)
+//	runtime/llama-server[.exe]     the inference engine (added by package engine)
 package bundle
 
 import (
@@ -21,8 +24,12 @@ import (
 	"localaiserver/installer/internal/source"
 )
 
-// coreProgram is the file name of the core executable, without extension.
-const coreProgram = "ki-basis"
+// File names in the program directory.
+const (
+	coreProgram = "ki-basis"     // the core, without extension
+	GUIProgram  = "KI-Basis.exe" // Windows: the core without console window
+	EngineDir   = "runtime"      // where the core looks for llama-server
+)
 
 // Component is one program of the installation.
 type Component struct {
@@ -43,6 +50,11 @@ type Reporter interface {
 	Fail(id, detail string)
 }
 
+// CoreProgram returns the file name of the core program on p.
+func CoreProgram(p platform.Platform) string {
+	return p.Executable(coreProgram)
+}
+
 // Components lists the programs a computer of platform host needs.
 func Components(layout source.Layout, host platform.Platform, stagingDir string) []Component {
 	components := []Component{{
@@ -52,9 +64,22 @@ func Components(layout source.Layout, host platform.Platform, stagingDir string)
 			Dir:      layout.Root,
 			Package:  source.CorePackage,
 			Platform: host,
-			Output:   filepath.Join(stagingDir, host.Executable(coreProgram)),
+			Output:   filepath.Join(stagingDir, CoreProgram(host)),
 		},
 	}}
+	if host.OS == "windows" {
+		components = append(components, Component{
+			ID:    "core-gui",
+			Title: "Programmstart für Windows bauen",
+			Target: gobuild.Target{
+				Dir:      layout.Root,
+				Package:  source.CorePackage,
+				Platform: host,
+				Output:   filepath.Join(stagingDir, GUIProgram),
+				GUI:      true,
+			},
+		})
+	}
 	agents := []struct {
 		platform platform.Platform
 		label    string
@@ -70,7 +95,7 @@ func Components(layout source.Layout, host platform.Platform, stagingDir string)
 				Dir:      layout.Root,
 				Package:  source.CorePackage,
 				Platform: a.platform,
-				Output:   filepath.Join(stagingDir, "agents", a.platform.String(), a.platform.Executable(coreProgram)),
+				Output:   filepath.Join(stagingDir, "agents", a.platform.String(), CoreProgram(a.platform)),
 			},
 		})
 	}

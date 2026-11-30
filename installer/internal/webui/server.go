@@ -1,6 +1,9 @@
 // Package webui serves the installer's browser interface on the loopback
 // interface. Every API call needs a random per-run token that only the
 // installer process and the browser window it opened know.
+//
+// The page is generic: it shows a View and sends back the chosen Action,
+// see view.go.
 package webui
 
 import (
@@ -10,35 +13,26 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"io"
 	"io/fs"
 	"net"
 	"net/http"
-	"sync"
 	"time"
-
-	"localaiserver/installer/internal/progress"
 )
 
 //go:embed assets
 var assets embed.FS
 
-// StateSource provides the progress shown in the browser.
-type StateSource interface {
-	Snapshot() progress.Snapshot
-}
-
 // Server is the installer's local web interface.
 type Server struct {
 	listener net.Listener
 	token    string
-	state    StateSource
+	session  Session
 	http     *http.Server
-	quit     chan struct{}
-	quitOnce sync.Once
 }
 
 // Listen reserves a random loopback port. Nothing is served until Serve.
-func Listen(state StateSource) (*Server, error) {
+func Listen(session Session) (*Server, error) {
 	token, err := newToken()
 	if err != nil {
 		return nil, err
@@ -47,7 +41,7 @@ func Listen(state StateSource) (*Server, error) {
 	if err != nil {
 		return nil, err
 	}
-	s := &Server{listener: listener, token: token, state: state, quit: make(chan struct{})}
+	s := &Server{listener: listener, token: token, session: session}
 	s.http = &http.Server{
 		Handler:           s.handler(),
 		ReadHeaderTimeout: 5 * time.Second,
@@ -63,11 +57,6 @@ func Listen(state StateSource) (*Server, error) {
 // never send to servers, so it cannot end up in logs or Referer headers.
 func (s *Server) URL() string {
 	return "http://" + s.listener.Addr().String() + "/#token=" + s.token
-}
-
-// QuitRequested is closed when the user asks to close the installer.
-func (s *Server) QuitRequested() <-chan struct{} {
-	return s.quit
 }
 
 // Serve handles requests until ctx is cancelled, then shuts down gracefully.
@@ -94,19 +83,38 @@ func (s *Server) handler() http.Handler {
 	}
 	mux := http.NewServeMux()
 	mux.Handle("GET /", http.FileServerFS(static))
-	mux.Handle("GET /api/state", s.requireToken(http.HandlerFunc(s.serveState)))
-	mux.Handle("POST /api/quit", s.requireToken(http.HandlerFunc(s.serveQuit)))
+	mux.Handle("GET /api/view", s.requireToken(http.HandlerFunc(s.serveView)))
+	mux.Handle("POST /api/action", s.requireToken(http.HandlerFunc(s.serveAction)))
 	return s.checkHost(withSecurityHeaders(mux))
 }
 
-func (s *Server) serveState(w http.ResponseWriter, _ *http.Request) {
+func (s *Server) serveView(w http.ResponseWriter, _ *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(s.state.Snapshot())
+	_ = json.NewEncoder(w).Encode(s.session.View())
 }
 
-func (s *Server) serveQuit(w http.ResponseWriter, _ *http.Request) {
-	s.quitOnce.Do(func() { close(s.quit) })
-	w.WriteHeader(http.StatusNoContent)
+// actionRequest is the body of POST /api/action.
+type actionRequest struct {
+	Action  string          `json:"action"`
+	Options map[string]bool `json:"options"`
+}
+
+func (s *Server) serveAction(w http.ResponseWriter, r *http.Request) {
+	var req actionRequest
+	decoder := json.NewDecoder(io.LimitReader(r.Body, 4<<10))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&req); err != nil || req.Action == "" {
+		http.Error(w, "bad request", http.StatusBadRequest)
+		return
+	}
+	switch err := s.session.Act(req.Action, req.Options); {
+	case errors.Is(err, ErrUnavailable):
+		http.Error(w, "action not available", http.StatusConflict)
+	case err != nil:
+		http.Error(w, "action failed", http.StatusInternalServerError)
+	default:
+		w.WriteHeader(http.StatusNoContent)
+	}
 }
 
 func newToken() (string, error) {

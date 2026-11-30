@@ -1,10 +1,13 @@
-// Command installer is the KI-Basis installer. The bootstrap scripts in
-// installer/bootstrap start it after they have provided a checksum-verified
-// Go toolchain; it is not meant to be started by hand.
+// Command installer installs and uninstalls KI-Basis.
 //
-// Interactive mode shows progress in the browser. With -unattended it only
-// prints to the console and exits with a non-zero status on failure, which
-// is what the CI end-to-end test uses.
+// To install, the bootstrap scripts in installer/bootstrap start it after
+// they have provided a checksum-verified Go toolchain; it is not meant to be
+// started by hand. To uninstall, the system's uninstall entry starts the
+// copy that the installation left in the program directory.
+//
+// Both modes show their dialogue in the browser. With -unattended they only
+// print to the console and exit with a non-zero status on failure, which is
+// what the CI end-to-end tests use.
 package main
 
 import (
@@ -15,21 +18,16 @@ import (
 	"io"
 	"os"
 	"os/signal"
-	"path/filepath"
 	"syscall"
-
-	"localaiserver/installer/internal/bundle"
-	"localaiserver/installer/internal/gobuild"
-	"localaiserver/installer/internal/platform"
-	"localaiserver/installer/internal/progress"
-	"localaiserver/installer/internal/source"
 )
 
 type options struct {
+	uninstall  bool
 	sourceDir  string
 	goBinary   string
 	cacheDir   string
 	unattended bool
+	removeData bool
 }
 
 func main() {
@@ -46,17 +44,22 @@ func parseOptions(args []string, output io.Writer) (options, error) {
 	var o options
 	flags := flag.NewFlagSet("installer", flag.ContinueOnError)
 	flags.SetOutput(output)
-	flags.StringVar(&o.sourceDir, "source", "", "KI-Basis source tree (directory of the core go.mod)")
-	flags.StringVar(&o.goBinary, "go", "", "verified go executable provided by the bootstrap script")
-	flags.StringVar(&o.cacheDir, "cache", "", "private directory for build caches and staged programs")
-	flags.BoolVar(&o.unattended, "unattended", false, "build without browser interface (for automated tests)")
+	flags.BoolVar(&o.uninstall, "uninstall", false, "remove KI-Basis for this user")
+	flags.StringVar(&o.sourceDir, "source", "", "install: KI-Basis source tree (directory of the core go.mod)")
+	flags.StringVar(&o.goBinary, "go", "", "install: verified go executable provided by the bootstrap script")
+	flags.StringVar(&o.cacheDir, "cache", "", "install: private directory for build caches and staged programs")
+	flags.BoolVar(&o.unattended, "unattended", false, "run without browser and without questions (for automated tests)")
+	flags.BoolVar(&o.removeData, "remove-data", false, "with -uninstall -unattended: delete the user's data as well")
 	if err := flags.Parse(args); err != nil {
 		return options{}, err
 	}
 	if flags.NArg() > 0 {
 		return options{}, fmt.Errorf("unexpected argument %q", flags.Arg(0))
 	}
-	if o.sourceDir == "" || o.goBinary == "" || o.cacheDir == "" {
+	if o.removeData && !(o.uninstall && o.unattended) {
+		return options{}, errors.New("-remove-data needs -uninstall -unattended; interactively the dialogue asks")
+	}
+	if !o.uninstall && (o.sourceDir == "" || o.goBinary == "" || o.cacheDir == "") {
 		return options{}, errors.New("-source, -go and -cache are required; please use the start file in the installer folder")
 	}
 	return o, nil
@@ -67,36 +70,8 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 	if err != nil {
 		return err
 	}
-	host := platform.Host()
-	if !host.IsSupported() {
-		return fmt.Errorf("dieses System (%s) wird nicht unterstützt", host)
+	if opts.uninstall {
+		return runUninstall(ctx, opts, out)
 	}
-	layout, err := source.Locate(opts.sourceDir)
-	if err != nil {
-		return err
-	}
-	toolchain, err := gobuild.New(opts.goBinary, opts.cacheDir)
-	if err != nil {
-		return err
-	}
-
-	staging := filepath.Join(opts.cacheDir, "staging")
-	components := bundle.Components(layout, host, staging)
-	tracker := progress.New(bundle.Steps(components))
-	reporter := reporters{tracker, newConsoleReporter(out, components)}
-	prepare := func(ctx context.Context) error {
-		if err := bundle.ResetStaging(staging); err != nil {
-			return err
-		}
-		return bundle.Build(ctx, toolchain, components, reporter)
-	}
-
-	if opts.unattended {
-		if err := prepare(ctx); err != nil {
-			return err
-		}
-		fmt.Fprintf(out, "Alle Programme sind gebaut: %s\n", staging)
-		return nil
-	}
-	return runInteractive(ctx, prepare, tracker, out)
+	return runInstall(ctx, opts, out)
 }
