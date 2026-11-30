@@ -57,6 +57,8 @@ func (g *Gateway) Handler() http.Handler {
 		mux.Handle(path, ui)
 	}
 	mux.HandleFunc("POST /v1/chat/completions", g.chat)
+	mux.HandleFunc("POST /v1/messages", g.messages)
+	mux.HandleFunc("POST /v1/messages/count_tokens", g.countTokens)
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) { apiError(w, 404, "not_found", "Endpoint not supported") })
 	return mux
 }
@@ -169,6 +171,10 @@ type chatRequest struct {
 	} `json:"chat_template_kwargs,omitempty"`
 	User string `json:"user,omitempty"`
 	N    *int   `json:"n,omitempty"`
+	// Tool calling: validated in tools.go and forwarded unchanged.
+	Tools             json.RawMessage `json:"tools,omitempty"`
+	ToolChoice        json.RawMessage `json:"tool_choice,omitempty"`
+	ParallelToolCalls *bool           `json:"parallel_tool_calls,omitempty"`
 }
 
 func decodeRequest(w http.ResponseWriter, r *http.Request, c config.Config) (chatRequest, error) {
@@ -185,18 +191,18 @@ func decodeRequest(w http.ResponseWriter, r *http.Request, c config.Config) (cha
 		return v, errors.New("model and 1-1024 messages required")
 	}
 	for _, raw := range v.Messages {
-		var m struct {
-			Role    string `json:"role"`
-			Content string `json:"content"`
-			Name    string `json:"name,omitempty"`
+		if err := validateChatMessage(raw); err != nil {
+			return v, err
 		}
-		md := json.NewDecoder(bytes.NewReader(raw))
-		md.DisallowUnknownFields()
-		if err := md.Decode(&m); err != nil {
-			return v, errors.New("text-only messages required")
+	}
+	if len(v.Tools) > 0 {
+		if err := validateTools(v.Tools); err != nil {
+			return v, err
 		}
-		if m.Role != "system" && m.Role != "user" && m.Role != "assistant" && m.Role != "developer" {
-			return v, errors.New("unsupported message role")
+	}
+	if len(v.ToolChoice) > 0 {
+		if err := validateToolChoice(v.ToolChoice); err != nil {
+			return v, err
 		}
 	}
 	if v.N != nil && *v.N != 1 {
