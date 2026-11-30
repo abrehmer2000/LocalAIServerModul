@@ -165,6 +165,7 @@ type Runner struct {
 	transport *http.Transport
 	insts     sync.Map          // host -> *instState
 	instances func() []*url.URL // test seam; nil uses the manager
+	slotsFn   func() []int      // test seam for per-instance slots
 }
 
 func New(path, engineURL string) (*Runner, error) {

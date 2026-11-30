@@ -10,6 +10,7 @@ import (
 	"localaiserver/internal/catalog"
 	"localaiserver/internal/engine"
 	"localaiserver/internal/management"
+	"log/slog"
 	"net"
 	"net/http"
 	"net/url"
@@ -39,6 +40,9 @@ type ModelManager struct {
 	run                        *engineRun
 	stopWatch                  context.CancelFunc
 	watchDone                  chan struct{}
+	pending                    *Hardware // last differing observation awaiting confirmation
+	pendingN                   int
+	warnedNoGPU                bool
 }
 
 // engineRun describes the engine process currently owned by execute.
@@ -93,17 +97,37 @@ func NewModelManager(dir, binary, engine, alias string, capacity int) *ModelMana
 	return m
 }
 
-// redetect re-reads the hardware. A changed GPU/VRAM/RAM updates the report; if an
-// engine started with GPU mode "auto" is running and the new automatic profile
-// differs in backend or slots, the engine is restarted once with that profile.
-// Hardware identical to the last observation does nothing, so there is no restart loop.
+// redetect re-reads the hardware. A change is acted on only after two consecutive identical observations that
+// differ from the current hardware (a single failed nvidia-smi under load must not read as "CPU"). While a GPU
+// engine runs, "no GPU detected" is never treated as a change. A changed GPU/VRAM/RAM updates the report; if an
+// engine started with GPU mode "auto" is running and the new automatic profile differs in backend or slots, the
+// engine is restarted once with that profile. Identical hardware does nothing, so there is no restart loop.
 func (m *ModelManager) redetect() {
 	h := m.detect()
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if reflect.DeepEqual(h, m.hw) {
+		m.pending, m.pendingN = nil, 0
 		return
 	}
+	if r := m.run; r != nil && r.profile.Backend != engine.BackendCPU && (h.Backend == engine.BackendCPU || len(h.GPUs) == 0) {
+		m.pending, m.pendingN = nil, 0
+		if !m.warnedNoGPU {
+			m.warnedNoGPU = true
+			slog.Warn("GPU detection found no GPU while a GPU engine is running; ignoring")
+		}
+		return
+	}
+	m.warnedNoGPU = false
+	if m.pending != nil && reflect.DeepEqual(*m.pending, h) {
+		m.pendingN++
+	} else {
+		m.pending, m.pendingN = &h, 1
+	}
+	if m.pendingN < 2 {
+		return
+	}
+	m.pending, m.pendingN = nil, 0
 	m.hw = h
 	m.report.GPU, m.report.VRAMBytes, m.report.RAMBytes = h.GPU, h.VRAMBytes, h.RAMBytes
 	if m.report.State != "running" {
@@ -244,16 +268,25 @@ func (m *ModelManager) execute(ctx context.Context, p management.Plan) {
 		return
 	}
 	overrides := engine.Overrides{Slots: p.Slots, CtxPerSlot: p.CtxPerSlot, MaxSlots: m.capacity, ForceCPU: p.GPU == "cpu"}
-	m.mu.Lock()
-	planned := len(engine.PlanInstances(m.hw.Info(), p.Model.Size, overrides))
-	m.mu.Unlock()
-	if portInUse(m.engine, planned) {
-		m.update(p.Generation, "error", "external_engine_running", 0, 0, "")
-		return
-	}
 	m.update(p.Generation, "starting", "", p.Model.Size, p.Model.Size, p.Model.SHA256)
 	for ctx.Err() == nil {
 		// The profiles are chosen from the current hardware on every (re)start.
+		m.mu.Lock()
+		planned := len(engine.PlanInstances(m.hw.Info(), p.Model.Size, overrides))
+		m.mu.Unlock()
+		// Ports of the new plan are checked before every (re)start. Our own previous instances are already
+		// stopped (they are free); a check that races with their socket teardown is retried once.
+		if portInUse(m.engine, planned) {
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(time.Second):
+			}
+			if portInUse(m.engine, planned) {
+				m.update(p.Generation, "error", "external_engine_running", 0, 0, "")
+				return
+			}
+		}
 		runCtx, stopRun := context.WithCancel(ctx)
 		m.mu.Lock()
 		profs := engine.PlanInstances(m.hw.Info(), p.Model.Size, overrides)
@@ -270,7 +303,7 @@ func (m *ModelManager) execute(ctx context.Context, p management.Plan) {
 			wg.Add(1)
 			go func() {
 				defer wg.Done()
-				m.runInstance(ctx, runCtx, p, path, run, i)
+				m.runInstance(runCtx, p, path, run, i)
 			}()
 		}
 		wg.Wait()
@@ -293,7 +326,6 @@ func (m *ModelManager) execute(ctx context.Context, p management.Plan) {
 	}
 }
 
-// instanceURL returns the loopback URL of instance i: the configured engine port plus i.
 // portInUse reports whether any of the n instance ports (engine port + i) already has a
 // listener, i.e. a foreign process would collide with an instance we are about to start.
 func portInUse(engineURL string, n int) bool {
@@ -311,6 +343,7 @@ func portInUse(engineURL string, n int) bool {
 	return false
 }
 
+// instanceURL returns the loopback URL of instance i: the configured engine port plus i.
 func instanceURL(base *url.URL, i int) *url.URL {
 	u := *base
 	if port, err := strconv.Atoi(base.Port()); err == nil {
@@ -320,7 +353,7 @@ func instanceURL(base *url.URL, i int) *url.URL {
 }
 
 // runInstance supervises engine instance i with the existing retry/backoff (5 attempts, 1<<n seconds).
-func (m *ModelManager) runInstance(ctx, runCtx context.Context, p management.Plan, path string, run *engineRun, i int) {
+func (m *ModelManager) runInstance(runCtx context.Context, p management.Plan, path string, run *engineRun, i int) {
 	base, _ := url.Parse(m.engine)
 	u := instanceURL(base, i)
 	prof := run.profiles[i]
@@ -412,6 +445,22 @@ func (m *ModelManager) InstanceURLs() []*url.URL {
 	out := make([]*url.URL, n)
 	for i := range out {
 		out[i] = instanceURL(base, i)
+	}
+	return out
+}
+
+// InstanceSlots lists the reported slot count per instance of the current run (0 = unknown), index-aligned with InstanceURLs.
+func (m *ModelManager) InstanceSlots() []int {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.run == nil {
+		return nil
+	}
+	out := make([]int, len(m.run.props))
+	for i, p := range m.run.props {
+		if p.ok {
+			out[i] = p.slots
+		}
 	}
 	return out
 }

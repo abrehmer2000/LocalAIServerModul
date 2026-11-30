@@ -11,8 +11,6 @@ import (
 	"strings"
 )
 
-const ModelFile = "gemma-4-26B_q4_0-it.gguf"
-
 var hashPattern = regexp.MustCompile(`^[a-f0-9]{64}$`)
 var commitPattern = regexp.MustCompile(`^[a-f0-9]{40}$`)
 

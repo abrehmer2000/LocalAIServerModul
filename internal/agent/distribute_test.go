@@ -177,3 +177,23 @@ func TestInstanceURLs(t *testing.T) {
 		t.Fatal(u)
 	}
 }
+
+func TestAffinityFallsBackWhenSaturated(t *testing.T) {
+	a, b := newFake(t), newFake(t)
+	r := distRunner(t, a, b)
+	r.slotsFn = func() []int { return []int{2, 2} }
+	urls := r.upstreams()
+	hashed := r.pick("k")
+	hi := 0
+	if hashed.Host == urls[1].Host {
+		hi = 1
+	}
+	r.instState(urls[hi]).active.Store(1)
+	if r.pick("k").Host != hashed.Host {
+		t.Fatal("free slot: affinity must hold")
+	}
+	r.instState(urls[hi]).active.Store(2)
+	if got := r.pick("k"); got.Host == hashed.Host {
+		t.Fatal("saturated instance still chosen")
+	}
+}

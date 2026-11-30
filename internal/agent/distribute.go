@@ -41,34 +41,58 @@ func (r *Runner) instState(u *url.URL) *instState {
 	return st.(*instState)
 }
 
-// pick chooses an instance: rendezvous hashing over usable instances when an affinity key exists,
-// otherwise the one with the fewest active requests. Instances that failed their last health check are skipped
+// slotsFor returns the slot count of instance i (0 = unknown).
+func (r *Runner) slotsFor(i int) int {
+	var slots []int
+	if r.slotsFn != nil {
+		slots = r.slotsFn()
+	} else if r.Manager != nil {
+		slots = r.Manager.InstanceSlots()
+	}
+	if i < len(slots) {
+		return slots[i]
+	}
+	return 0
+}
+
+// pick chooses an instance. With an affinity key the rendezvous-hashed instance is used as long as it has a
+// free slot (active < slots, or slots unknown); when it is saturated, or there is no key, the ready instance
+// with the lowest relative load (active/slots) wins. Instances that failed their last health check are skipped
 // (all are used if none is usable, so the request fails visibly instead of hanging).
 func (r *Runner) pick(key string) *url.URL {
 	all := r.upstreams()
-	usable := make([]*url.URL, 0, len(all))
-	for _, u := range all {
+	usable := make([]int, 0, len(all))
+	for i, u := range all {
 		if st := r.instState(u); !st.checked.Load() || st.ready.Load() {
-			usable = append(usable, u)
+			usable = append(usable, i)
 		}
 	}
 	if len(usable) == 0 {
-		usable = all
+		for i := range all {
+			usable = append(usable, i)
+		}
 	}
-	best, bestScore, bestActive := usable[0], []byte(nil), int64(0)
-	for i, u := range usable {
-		if key != "" {
-			sum := sha256.Sum256([]byte(key + "\x00" + u.Host))
-			if i == 0 || bytes.Compare(sum[:], bestScore) > 0 {
-				best, bestScore = u, sum[:]
+	if key != "" {
+		var bestScore []byte
+		hashed := -1
+		for _, i := range usable {
+			sum := sha256.Sum256([]byte(key + "\x00" + all[i].Host))
+			if hashed < 0 || bytes.Compare(sum[:], bestScore) > 0 {
+				hashed, bestScore = i, sum[:]
 			}
-			continue
 		}
-		if a := r.instState(u).active.Load(); i == 0 || a < bestActive {
-			best, bestActive = u, a
+		if slots := r.slotsFor(hashed); slots <= 0 || r.instState(all[hashed]).active.Load() < int64(slots) {
+			return all[hashed]
 		}
 	}
-	return best
+	best, bestLoad := usable[0], 0.0
+	for n, i := range usable {
+		slots := max(r.slotsFor(i), 1)
+		if load := float64(r.instState(all[i]).active.Load()) / float64(slots); n == 0 || load < bestLoad {
+			best, bestLoad = i, load
+		}
+	}
+	return all[best]
 }
 
 func (r *Runner) Handler() http.Handler {
