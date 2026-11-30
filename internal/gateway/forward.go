@@ -55,7 +55,7 @@ func (g *Gateway) chatDialect() dialect {
 // only use capacity that no interactive request is waiting for. The fairness key is
 // key+user: several users commonly share one tool key and must round-robin among
 // themselves instead of one heavy user starving the others.
-func (g *Gateway) acquire(r *http.Request, model string, e event.Event, body []byte, affinity string) (*pool.Node, func(bool), error) {
+func (g *Gateway) acquire(r *http.Request, model string, e event.Event, tokens int, affinity string) (*pool.Node, func(bool), error) {
 	class := pool.Interactive
 	if strings.EqualFold(strings.TrimSpace(r.Header.Get("X-Priority")), "background") {
 		class = pool.Background
@@ -63,33 +63,104 @@ func (g *Gateway) acquire(r *http.Request, model string, e event.Event, body []b
 	return g.pool.AcquireWait(r.Context(), model, pool.Request{
 		Key: e.KeyID + "\x00" + e.UserID, Class: class,
 		Affinity:     affinity,
-		PromptTokens: len(body) / 4, // rough estimate: ~4 bytes of JSON per token
+		PromptTokens: tokens, // conservative text-only estimate, see analyze
 	})
 }
 
-// affinityHash identifies a conversation: hex(sha256(model, key/user, system, tools,
-// first message)) over the raw JSON, same for both dialects. Excluding only the last
-// message would change the hash every turn and never hit the remembered node, so the
-// stable head of the conversation is used instead. "" when there is nothing to hash.
-func affinityHash(model, who string, body []byte) string {
+// analyze derives, from one decode of the request body, the conversation affinity hash and
+// a prompt-token estimate. The hash is hex(sha256(model, key/user, system, tools, first
+// non-system message)): system is the Anthropic `system` field plus, for the OpenAI dialect,
+// all leading system/developer messages. Hashing the first non-system message keeps users that
+// share one system prompt from collapsing onto a single node, while the stable head of a
+// growing conversation keeps the hash constant across turns. hash is "" when there is nothing
+// to hash.
+//
+// tokens is a deliberately conservative under-estimate (text content only, ~4 chars/token,
+// scaled by 4/5): routing rejects only when it exceeds the context of every node, i.e. when
+// the real estimate exceeds 1.25x the context. The engine itself enforces the real limit.
+func analyze(model, who string, body []byte) (hash string, tokens int) {
 	var top struct {
-		System   json.RawMessage   `json:"system"`
-		Tools    json.RawMessage   `json:"tools"`
+		System   json.RawMessage `json:"system"`
+		Tools    json.RawMessage `json:"tools"`
+		Messages []struct {
+			Role string `json:"role"`
+		} `json:"messages"`
+	}
+	var raw struct {
 		Messages []json.RawMessage `json:"messages"`
 	}
-	if json.Unmarshal(body, &top) != nil || (len(top.System) == 0 && len(top.Tools) == 0 && len(top.Messages) == 0) {
-		return ""
+	if json.Unmarshal(body, &top) != nil || json.Unmarshal(body, &raw) != nil || len(raw.Messages) != len(top.Messages) {
+		return "", len(body) / 4 * 4 / 5
+	}
+	chars := textChars(top.System) + textChars(top.Tools)
+	for _, m := range raw.Messages {
+		chars += textChars(m)
+	}
+	tokens = chars / 4 * 4 / 5
+	if len(top.System) == 0 && len(top.Tools) == 0 && len(raw.Messages) == 0 {
+		return "", tokens
 	}
 	h := sha256.New()
 	h.Write([]byte(model + "\x00" + who + "\x00"))
 	h.Write(top.System)
+	i := 0
+	for ; i < len(top.Messages) && (top.Messages[i].Role == "system" || top.Messages[i].Role == "developer"); i++ {
+		h.Write([]byte{1})
+		h.Write(raw.Messages[i])
+	}
 	h.Write([]byte{0})
 	h.Write(top.Tools)
 	h.Write([]byte{0})
-	if len(top.Messages) > 0 {
-		h.Write(top.Messages[0])
+	if i < len(raw.Messages) {
+		h.Write(raw.Messages[i])
 	}
-	return hex.EncodeToString(h.Sum(nil))
+	return hex.EncodeToString(h.Sum(nil)), tokens
+}
+
+// textChars counts the characters of all JSON string values (not keys, not syntax); binary
+// payloads under "data"/"url" (inline images) are skipped.
+func textChars(raw json.RawMessage) int {
+	if len(raw) == 0 {
+		return 0
+	}
+	var v any
+	if json.Unmarshal(raw, &v) != nil {
+		return 0
+	}
+	var walk func(v any) int
+	walk = func(v any) int {
+		switch x := v.(type) {
+		case string:
+			return len(x)
+		case []any:
+			n := 0
+			for _, e := range x {
+				n += walk(e)
+			}
+			return n
+		case map[string]any:
+			n := 0
+			for k, e := range x {
+				if k == "data" || k == "url" {
+					continue
+				}
+				n += walk(e)
+			}
+			return n
+		}
+		return 0
+	}
+	return walk(v)
+}
+
+// upstreamHeaders returns the extra request headers for node n. The affinity hash is a stable
+// pseudonymous id and is only sent to our own node agents, never to static/external engines.
+func upstreamHeaders(n *pool.Node, affinity string) http.Header {
+	h := http.Header{}
+	if affinity != "" && n.Agent() {
+		h.Set(AffinityHeader, affinity) // hash only, never content
+	}
+	return h
 }
 
 // acquireFailure maps a failed AcquireWait to the audited client answer. It is the single
@@ -109,8 +180,8 @@ func acquireFailure(err error) (status int, code, msg, retryAfter string) {
 
 func (g *Gateway) forward(w http.ResponseWriter, r *http.Request, e event.Event, start time.Time, model string, stream bool, build func(upstreamModel string) []byte, d dialect) {
 	body := build(model)
-	affinity := affinityHash(model, e.KeyID+"\x00"+e.UserID, body)
-	n, release, err := g.acquire(r, model, e, body, affinity)
+	affinity, tokens := analyze(model, e.KeyID+"\x00"+e.UserID, body)
+	n, release, err := g.acquire(r, model, e, tokens, affinity)
 	if err != nil {
 		status, code, msg, retry := acquireFailure(err)
 		if retry != "" {
@@ -148,14 +219,18 @@ func (g *Gateway) forward(w http.ResponseWriter, r *http.Request, e event.Event,
 	if d.path != "" {
 		url = n.EndpointPath(d.path)
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(build(n.Config.UpstreamModel)))
+	upBody := body
+	if n.Config.UpstreamModel != model {
+		upBody = build(n.Config.UpstreamModel)
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(upBody))
 	if err != nil {
 		d.writeErr(w, 500, "internal_error", "Cannot construct upstream request")
 		return
 	}
 	req.Header.Set("Content-Type", "application/json")
-	if affinity != "" {
-		req.Header.Set(AffinityHeader, affinity) // hash only, never content
+	for k, v := range upstreamHeaders(n, affinity) {
+		req.Header[k] = v
 	}
 	if n.Config.KeyEnv != "" {
 		req.Header.Set("Authorization", "Bearer "+os.Getenv(n.Config.KeyEnv))
