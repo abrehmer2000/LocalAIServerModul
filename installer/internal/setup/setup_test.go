@@ -72,7 +72,7 @@ func TestInstallationStepsCoverBuildAndInstall(t *testing.T) {
 		ids = append(ids, s.ID)
 	}
 	got := strings.Join(ids, ",")
-	want := ",hardware,stop,backup,engine,programs,entries,central,agent,start,finish"
+	want := ",hardware,check,engine,stop,backup,programs,entries,central,agent,start,finish"
 	if !strings.HasPrefix(got, "core,launcher,") || !strings.HasSuffix(got, want) {
 		t.Fatalf("steps %s", got)
 	}
@@ -187,5 +187,41 @@ func touchWith(t *testing.T, path, content string) {
 	}
 	if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestRoleConflictStopsBeforeAnythingChanges(t *testing.T) {
+	l := testLayout(t)
+	config := launcher.Config{Role: launcher.RoleAgent, Agent: core.Agent{Dir: filepath.Join(l.DataDir, "agent")}}
+	if err := launcher.SaveConfig(l.DataDir, config); err != nil {
+		t.Fatal(err)
+	}
+	enrolledAgent(t, config.Agent.Dir, "https://zentrale.example:8443")
+
+	s := NewInstallation(Config{Source: source.Layout{Root: "/src"}, Target: l})
+	tracker := progress.New(s.Steps())
+	s.Reporter = tracker
+	if err := s.Install(context.Background(), launcher.RoleAllInOne); err == nil {
+		t.Fatal("conflicting role accepted")
+	}
+	for _, step := range tracker.Snapshot().Steps {
+		switch step.ID {
+		case stepCheck:
+			if step.Status != progress.Failed {
+				t.Errorf("check step %s", step.Status)
+			}
+		case stepEngine, stepStop, stepPrograms:
+			if step.Status != progress.Pending {
+				t.Errorf("%s ran (%s) although the choice was refused", step.ID, step.Status)
+			}
+		}
+	}
+}
+
+func TestRecoverLeavesAFreshInstallationFailureAsItIs(t *testing.T) {
+	s := NewInstallation(Config{Target: testLayout(t)})
+	cause := errors.New("download failed")
+	if err := s.recover(context.Background(), cause); err != cause {
+		t.Fatalf("recover changed the error to %v", err)
 	}
 }

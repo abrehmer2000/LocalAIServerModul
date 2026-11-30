@@ -57,7 +57,7 @@ func (w *Install) readyView(v *webui.View, update bool) {
 		v.Title = "Bereit zum Aktualisieren"
 		v.Summary = "KI-Basis ist auf diesem Rechner seit " + w.prepared.Installed.Local().Format("02.01.2006") +
 			" eingerichtet. Die Aktualisierung behält Daten, Anmeldung und Einstellungen. Vorher werden die Daten " +
-			"gesichert; schlägt etwas fehl, kommt die bisherige Version automatisch zurück."
+			"gesichert; schlägt etwas fehl, läuft automatisch wieder die bisherige Version."
 	} else {
 		v.Title = "Bereit zur Installation"
 		v.Summary = suitability(w.prepared.Assessment.Level) + " Installiert wird ohne Administratorrechte."

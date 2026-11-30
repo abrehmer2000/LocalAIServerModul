@@ -22,9 +22,6 @@ import (
 // setUpCentral starts the Zentrale temporarily, so that the agent can be
 // enrolled with it. The launcher takes over in startLocal.
 func (s *Installation) setUpCentral(ctx context.Context) (string, error) {
-	if err := s.planLocal(); err != nil {
-		return "", err
-	}
 	if s.role == launcher.RoleAgent {
 		return "", skip("nur bei „Alles auf diesem Rechner“")
 	}

@@ -52,7 +52,8 @@ func localConfig(dataDir string) (launcher.Config, error) {
 
 // planLocal decides the configuration for the chosen role and refuses role
 // changes that would leave the agent connected to a Zentrale that no
-// longer runs, or to one this installation cannot reach.
+// longer runs, or to one this installation cannot reach. It changes
+// nothing, so it runs first.
 func (s *Installation) planLocal() error {
 	config, err := localConfig(s.Target.DataDir)
 	if err != nil {

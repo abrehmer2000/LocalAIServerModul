@@ -9,7 +9,6 @@ import (
 	"localaiserver/installer/internal/download"
 	"localaiserver/installer/internal/gobuild"
 	"localaiserver/installer/internal/install"
-	"localaiserver/installer/internal/launcher"
 	"localaiserver/installer/internal/platform"
 	"localaiserver/installer/internal/progress"
 	"localaiserver/installer/internal/setup"
@@ -49,9 +48,9 @@ func runInstall(ctx context.Context, opts options, out io.Writer) error {
 
 	prepare := func(ctx context.Context) (wizard.Prepared, error) {
 		assessment, err := installation.Prepare(ctx)
-		prepared := wizard.Prepared{Assessment: assessment, Role: launcher.RoleAllInOne}
+		prepared := wizard.Prepared{Assessment: assessment, Role: installation.PreferredRole()}
 		if existing, ok := installation.Existing(); ok {
-			prepared.Role, prepared.Installed = existing.Role, existing.Since
+			prepared.Installed = existing.Since
 		}
 		return prepared, err
 	}

@@ -33,6 +33,7 @@ type Reporter interface {
 // Step IDs after the build steps of package bundle, and of the removal.
 const (
 	stepHardware = "hardware"
+	stepCheck    = "check"
 	stepStop     = "stop"
 	stepBackup   = "backup"
 	stepEngine   = "engine"
@@ -92,9 +93,10 @@ func (s *Installation) staging() string { return filepath.Join(s.Target.CacheDir
 func (s *Installation) Steps() []progress.Step {
 	return append(bundle.Steps(s.components),
 		progress.Step{ID: stepHardware, Title: "Rechner prüfen"},
+		progress.Step{ID: stepCheck, Title: "Einrichtung prüfen"},
+		progress.Step{ID: stepEngine, Title: "KI-Laufzeit laden und prüfen"},
 		progress.Step{ID: stepStop, Title: "Laufendes KI-Basis beenden"},
 		progress.Step{ID: stepBackup, Title: "Daten sichern"},
-		progress.Step{ID: stepEngine, Title: "KI-Laufzeit laden und prüfen"},
 		progress.Step{ID: stepPrograms, Title: "Programme einrichten"},
 		progress.Step{ID: stepEntries, Title: "Verknüpfungen anlegen"},
 		progress.Step{ID: stepCentral, Title: "Zentrale einrichten"},
@@ -123,8 +125,10 @@ func (s *Installation) Prepare(ctx context.Context) (hardware.Assessment, error)
 }
 
 // Install loads the engine, puts everything in place and sets KI-Basis up
-// for role. If an update fails after its programs were replaced, the
-// previous installation comes back (see update.go).
+// for role. The order keeps a running KI-Basis untouched as long as
+// possible: the choice is checked and the engine is loaded (into the staging
+// area) before anything is stopped. A failure after stopping starts the
+// previous installation again (see update.go).
 func (s *Installation) Install(ctx context.Context, role launcher.Role) error {
 	s.role = role
 	defer s.stopTemporaryCentral() // after a failure in the middle
@@ -132,9 +136,10 @@ func (s *Installation) Install(ctx context.Context, role launcher.Role) error {
 		id  string
 		run func() (string, error)
 	}{
+		{stepCheck, func() (string, error) { return "", s.planLocal() }},
+		{stepEngine, func() (string, error) { return s.installEngine(ctx) }},
 		{stepStop, func() (string, error) { return s.stopRunning(ctx) }},
 		{stepBackup, s.backUpData},
-		{stepEngine, func() (string, error) { return s.installEngine(ctx) }},
 		{stepPrograms, func() (string, error) { return "", s.placePrograms() }},
 		{stepEntries, func() (string, error) { return "", install.CreateEntries(s.Target) }},
 		{stepCentral, func() (string, error) { return s.setUpCentral(ctx) }},
@@ -144,10 +149,7 @@ func (s *Installation) Install(ctx context.Context, role launcher.Role) error {
 	}
 	for _, st := range steps {
 		if err := s.step(st.id, st.run); err != nil {
-			if s.placed && s.backup != "" {
-				return s.rollBack(ctx, err)
-			}
-			return err
+			return s.recover(ctx, err)
 		}
 	}
 	return nil
