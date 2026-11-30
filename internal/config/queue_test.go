@@ -3,6 +3,7 @@ package config
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"os"
 	"testing"
 	"time"
 )
@@ -24,5 +25,23 @@ func TestQueueLimits(t *testing.T) {
 	}
 	if m, w := base().QueueLimits(); m != 256 || w != 60*time.Second {
 		t.Errorf("defaults: %d %v", m, w)
+	}
+}
+
+// A config written before the queue existed (short timeout, no queue fields) must still load.
+func TestLoadQueueDefaultsFitShortTimeout(t *testing.T) {
+	h := sha256.Sum256([]byte("key"))
+	path := t.TempDir() + "/config.json"
+	raw := `{"listen":"127.0.0.1:8080","timeout_seconds":60,"keys":[{"id":"app","sha256":"` + hex.EncodeToString(h[:]) +
+		`"}],"nodes":[{"id":"n","url":"http://127.0.0.1:1","model":"m","upstream_model":"m","revision":"r","capacity":1}]}`
+	if err := os.WriteFile(path, []byte(raw), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	c, err := Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.QueueWaitSeconds != 60 || c.QueueMax != 256 {
+		t.Fatalf("defaults: wait=%d max=%d", c.QueueWaitSeconds, c.QueueMax)
 	}
 }

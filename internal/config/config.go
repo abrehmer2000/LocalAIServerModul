@@ -84,7 +84,8 @@ func Load(path string) (Config, error) {
 		c.QueueMax = 256
 	}
 	if c.QueueWaitSeconds == 0 {
-		c.QueueWaitSeconds = 120
+		// Existing configs predate the queue; the default must never exceed their timeout.
+		c.QueueWaitSeconds = min(120, c.TimeoutSeconds)
 	}
 	return c, c.Validate()
 }
