@@ -73,23 +73,27 @@ func backendFor(planGPU, detectedGPU string) string {
 	return engine.BackendCUDA
 }
 
-// collectProps polls /props until the engine answers, then fills the capacity fields of the report.
+// collectProps polls /props of the configured engine until it answers and fills the capacity fields of the report.
 func (m *ModelManager) collectProps(ctx context.Context, gen, planGPU string) {
+	m.collectInstanceProps(ctx, gen, planGPU, m.engine, nil, 0)
+}
+
+// collectInstanceProps polls one instance's /props, then records it and re-aggregates the report.
+// Without a run (single, unmanaged use) the values are written directly.
+func (m *ModelManager) collectInstanceProps(ctx context.Context, gen, planGPU, base string, run *engineRun, idx int) {
 	client := &http.Client{Timeout: 5 * time.Second, Transport: &http.Transport{Proxy: nil, DialContext: (&net.Dialer{Timeout: 2 * time.Second}).DialContext}}
 	defer client.CloseIdleConnections()
 	deadline := time.NewTimer(15 * time.Minute)
 	defer deadline.Stop()
 	for {
-		slots, per, ver, err := fetchProps(ctx, client, m.engine)
+		slots, per, ver, err := fetchProps(ctx, client, base)
 		if err == nil {
 			m.mu.Lock()
-			if m.report.Generation == gen && m.report.State == "running" {
-				m.report.Slots, m.report.CtxPerSlot, m.report.EngineVersion = slots, per, ver
-				m.report.Backend = backendFor(planGPU, m.report.GPU)
-				if m.report.Backend == engine.BackendCUDA && m.hw.Backend != "" && m.hw.Backend != engine.BackendCPU {
-					m.report.Backend = m.hw.Backend
-				}
+			if run == nil {
+				run = &engineRun{props: make([]instanceProps, 1)}
 			}
+			run.props[idx] = instanceProps{ok: true, slots: slots, per: per, version: ver}
+			m.aggregate(run, gen, planGPU)
 			m.mu.Unlock()
 			return
 		}

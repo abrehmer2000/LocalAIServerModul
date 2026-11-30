@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os/exec"
 	"runtime"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -20,11 +21,23 @@ type Hardware struct {
 	GPU           string // sanitized display name, e.g. "2x RTX 4090"
 	Backend       string // engine.Backend*
 	PhysicalCores int
+	GPUs          []GPU // per-device details in device order (llama.cpp index)
+}
+
+// GPU is one accelerator device.
+type GPU struct {
+	Name      string
+	VRAMBytes uint64
+	Index     int
 }
 
 // Info converts to the engine's input type.
 func (h Hardware) Info() engine.HardwareInfo {
-	return engine.HardwareInfo{RAMBytes: h.RAMBytes, VRAMBytes: h.VRAMBytes, PhysicalCores: h.PhysicalCores, Backend: h.Backend}
+	info := engine.HardwareInfo{RAMBytes: h.RAMBytes, VRAMBytes: h.VRAMBytes, PhysicalCores: h.PhysicalCores, Backend: h.Backend}
+	for _, g := range h.GPUs {
+		info.GPUVRAM = append(info.GPUVRAM, g.VRAMBytes)
+	}
+	return info
 }
 
 // detectHardware is a variable so tests can inject hardware.
@@ -37,12 +50,15 @@ const appleUnifiedShare = 0.70
 func realDetectHardware() Hardware {
 	h := Hardware{PhysicalCores: engine.PhysicalCores(), Backend: engine.BackendCPU}
 	h.RAMBytes = detectRAM()
-	if name, vram := detectNvidia(); vram > 0 {
-		h.GPU, h.VRAMBytes, h.Backend = name, vram, engine.BackendCUDA
-	} else if name, vram := detectAMD(); vram > 0 {
-		h.GPU, h.VRAMBytes, h.Backend = name, vram, engine.BackendROCm
+	if gpus := parseNvidiaGPUs(runTool("nvidia-smi", "--query-gpu=name,memory.total", "--format=csv,noheader,nounits")); len(gpus) > 0 {
+		h.setGPUs(gpus, engine.BackendCUDA)
+	} else if gpus := parseRocmGPUs(runTool("rocm-smi", "--showmeminfo", "vram", "--json"), runTool("rocm-smi", "--showproductname", "--json")); len(gpus) > 0 {
+		h.setGPUs(gpus, engine.BackendROCm)
 	} else if runtime.GOOS == "darwin" && runtime.GOARCH == "arm64" && h.RAMBytes > 0 {
-		h.GPU, h.VRAMBytes, h.Backend = "Apple Silicon", uint64(float64(h.RAMBytes)*appleUnifiedShare), engine.BackendMetal
+		name := parseAppleBrand(runTool("sysctl", "-n", "machdep.cpu.brand_string"))
+		vram := uint64(float64(h.RAMBytes) * appleUnifiedShare)
+		h.GPU, h.VRAMBytes, h.Backend = name, vram, engine.BackendMetal
+		h.GPUs = []GPU{{Name: name, VRAMBytes: vram}}
 	}
 	return h
 }
@@ -58,12 +74,20 @@ func runTool(name string, args ...string) string {
 	return string(out)
 }
 
-func detectNvidia() (string, uint64) {
-	return parseNvidiaSMI(runTool("nvidia-smi", "--query-gpu=name,memory.total", "--format=csv,noheader,nounits"))
+func (h *Hardware) setGPUs(gpus []GPU, backend string) {
+	h.GPUs, h.Backend = gpus, backend
+	for _, g := range gpus {
+		h.VRAMBytes += g.VRAMBytes
+	}
+	h.GPU = gpuLabel(gpus[0].Name, len(gpus))
 }
 
-func detectAMD() (string, uint64) {
-	return parseRocmSMI(runTool("rocm-smi", "--showmeminfo", "vram", "--json"))
+// parseAppleBrand sanitizes `sysctl -n machdep.cpu.brand_string` ("Apple M2 Pro"); generic name on failure.
+func parseAppleBrand(out string) string {
+	if n := sanitizeGPUName(out); strings.HasPrefix(n, "Apple") {
+		return n
+	}
+	return "Apple Silicon"
 }
 
 // sanitizeGPUName keeps printable ASCII, at most 64 characters.
@@ -88,11 +112,9 @@ func gpuLabel(first string, count int) string {
 	return first
 }
 
-// parseNvidiaSMI parses "name, MiB" CSV lines: total VRAM of all GPUs, name of the first, count prefix.
-func parseNvidiaSMI(out string) (string, uint64) {
-	var first string
-	var count int
-	var total uint64
+// parseNvidiaGPUs parses "name, MiB" CSV lines into per-GPU entries.
+func parseNvidiaGPUs(out string) []GPU {
+	var gpus []GPU
 	for _, line := range strings.Split(strings.TrimSpace(out), "\n") {
 		i := strings.LastIndex(line, ",")
 		if i < 0 {
@@ -102,28 +124,53 @@ func parseNvidiaSMI(out string) (string, uint64) {
 		if err != nil || mib == 0 || mib > 1<<24 {
 			continue
 		}
-		if count == 0 {
-			first = line[:i]
-		}
-		count++
-		total += mib << 20
+		gpus = append(gpus, GPU{Name: sanitizeGPUName(line[:i]), VRAMBytes: mib << 20, Index: len(gpus)})
 	}
-	if count == 0 {
-		return "", 0
-	}
-	return gpuLabel(first, count), total
+	return gpus
 }
 
-// parseRocmSMI parses `rocm-smi --showmeminfo vram --json`: {"card0":{"VRAM Total Memory (B)":"..."}}.
-func parseRocmSMI(out string) (string, uint64) {
-	var cards map[string]json.RawMessage
-	if json.Unmarshal([]byte(out), &cards) != nil {
+func sumGPUs(gpus []GPU) (string, uint64) {
+	if len(gpus) == 0 {
 		return "", 0
 	}
-	var count int
 	var total uint64
+	for _, g := range gpus {
+		total += g.VRAMBytes
+	}
+	return gpuLabel(gpus[0].Name, len(gpus)), total
+}
+
+// parseNvidiaSMI returns the label and total VRAM of all GPUs.
+func parseNvidiaSMI(out string) (string, uint64) { return sumGPUs(parseNvidiaGPUs(out)) }
+
+// parseRocmGPUs parses `rocm-smi --showmeminfo vram --json` ({"card0":{"VRAM Total Memory (B)":"..."}}) and
+// optionally `--showproductname --json` ({"card0":{"Card Series":"..."}}) for names.
+func parseRocmGPUs(meminfo, products string) []GPU {
+	var cards map[string]json.RawMessage
+	if json.Unmarshal([]byte(meminfo), &cards) != nil {
+		return nil
+	}
+	names := map[string]string{}
+	var prods map[string]map[string]any
+	if json.Unmarshal([]byte(products), &prods) == nil {
+		for k, f := range prods {
+			for _, field := range []string{"Card Series", "Card series", "Card Model"} {
+				if s, ok := f[field].(string); ok && sanitizeGPUName(s) != "" {
+					names[k] = sanitizeGPUName(s)
+					break
+				}
+			}
+		}
+	}
+	type card struct {
+		idx  int
+		vram uint64
+		key  string
+	}
+	var found []card
 	for key, raw := range cards {
-		if !strings.HasPrefix(key, "card") {
+		idx, err := strconv.Atoi(strings.TrimPrefix(key, "card"))
+		if !strings.HasPrefix(key, "card") || err != nil || idx < 0 {
 			continue
 		}
 		var fields map[string]string
@@ -131,15 +178,23 @@ func parseRocmSMI(out string) (string, uint64) {
 			continue
 		}
 		if v, err := strconv.ParseUint(fields["VRAM Total Memory (B)"], 10, 64); err == nil && v > 0 {
-			count++
-			total += v
+			found = append(found, card{idx, v, key})
 		}
 	}
-	if count == 0 {
-		return "", 0
+	sort.Slice(found, func(i, j int) bool { return found[i].idx < found[j].idx })
+	gpus := make([]GPU, len(found))
+	for i, c := range found {
+		name := names[c.key]
+		if name == "" {
+			name = "AMD GPU"
+		}
+		gpus[i] = GPU{Name: name, VRAMBytes: c.vram, Index: i}
 	}
-	return gpuLabel("AMD GPU", count), total
+	return gpus
 }
+
+// parseRocmSMI returns the label and total VRAM (names unknown).
+func parseRocmSMI(out string) (string, uint64) { return sumGPUs(parseRocmGPUs(out, "")) }
 
 // parseMeminfo extracts MemTotal (kB) from /proc/meminfo content.
 func parseMeminfo(s string) uint64 {
