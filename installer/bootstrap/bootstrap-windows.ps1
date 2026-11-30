@@ -116,7 +116,11 @@ function Install-Toolchain($Lock, [string] $CacheDir) {
 # The environment matches internal/gobuild/settings.go; a Go test checks that
 # every variable set there is set here as well. An empty value removes the
 # variable, which Go treats like an empty setting.
-function Set-HermeticGoEnvironment([string] $CacheDir) {
+function Set-HermeticGoEnvironment {
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '',
+        Justification = 'Changes only variables of this short-lived process; -WhatIf would have no meaning.')]
+    param([string] $CacheDir)
+
     $settings = @(
         'GOOS=', 'GOARCH=', 'CGO_ENABLED=0', 'GOTOOLCHAIN=local', 'GOENV=off', 'GOWORK=off',
         'GOFLAGS=-trimpath -modcacherw', 'GOROOT=',
@@ -133,7 +137,7 @@ function Set-HermeticGoEnvironment([string] $CacheDir) {
 }
 
 # Prepares everything and returns the installer command line.
-function Initialize-Installer {
+function Initialize-Installer([bool] $Unattended) {
     Write-Host 'KI-Basis Installation'
     Write-Host ''
     Assert-Tool 'curl.exe'
@@ -157,7 +161,7 @@ function Initialize-Installer {
 }
 
 try {
-    $installer = Initialize-Installer
+    $installer = Initialize-Installer -Unattended $Unattended.IsPresent
 }
 catch {
     Write-Host ''
