@@ -172,7 +172,10 @@ jobs:
           # Started from the program folder, like "Installed apps" does.
           & "$programs\ki-basis-installer.exe" -uninstall -unattended
           if ($LASTEXITCODE -ne 0) { throw 'uninstall failed' }
-          Start-Sleep -Seconds 15 # the folder holding the uninstaller is removed after it exits
+          # The folder holding the uninstaller is removed shortly after it exits.
+          for ($i = 0; $i -lt 60 -and (Test-Path $programs); $i++) { Start-Sleep -Seconds 1 }
+          $log = Join-Path $env:TEMP 'ki-basis-uninstall.log'
+          if (Test-Path $log) { Get-Content $log }
           $gone = @(
             $programs, (Join-Path $env:LOCALAPPDATA 'KI-Basis'),
             (Join-Path ([Environment]::GetFolderPath('Programs')) 'KI-Basis.lnk'),
