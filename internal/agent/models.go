@@ -70,6 +70,10 @@ func (m *ModelManager) update(gen, state, code string, downloaded, total int64, 
 	m.report.Downloaded = downloaded
 	m.report.Total = total
 	m.report.SHA256 = hash
+	if state != "running" {
+		// The measured engine profile is only valid while that engine process runs.
+		m.report.Slots, m.report.CtxPerSlot, m.report.Backend, m.report.EngineVersion = 0, 0, "", ""
+	}
 }
 func (m *ModelManager) Apply(ctx context.Context, p *management.Plan) {
 	if p == nil {

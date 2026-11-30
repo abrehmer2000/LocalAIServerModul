@@ -245,6 +245,23 @@ func decodeRequest(w http.ResponseWriter, r *http.Request, c config.Config) (cha
 	}
 	return v, nil
 }
+
+// acquire waits in the fair model queue. Requests marked "X-Priority: background"
+// only use capacity that no interactive request is waiting for.
+func (g *Gateway) acquire(r *http.Request, model, key string) (*pool.Node, func(bool), error) {
+	class := pool.Interactive
+	if strings.EqualFold(strings.TrimSpace(r.Header.Get("X-Priority")), "background") {
+		class = pool.Background
+	}
+	return g.pool.AcquireWait(r.Context(), model, pool.Request{Key: key, Class: class})
+}
+
+// busy reports whether err means the queue rejected the request (answer 429);
+// any other error is a client cancellation and needs no response.
+func busy(err error) bool {
+	return errors.Is(err, pool.ErrQueueFull) || errors.Is(err, pool.ErrWaitTimeout)
+}
+
 func (g *Gateway) chat(w http.ResponseWriter, r *http.Request) {
 	start := time.Now()
 	e, ok := g.identify(w, r)
@@ -276,13 +293,9 @@ func (g *Gateway) chat(w http.ResponseWriter, r *http.Request) {
 		g.reject(w, e, 404, "model_not_found", "Unknown model")
 		return
 	}
-	class := pool.Interactive
-	if strings.EqualFold(strings.TrimSpace(r.Header.Get("X-Priority")), "background") {
-		class = pool.Background
-	}
-	n, release, err := g.pool.AcquireWait(r.Context(), v.Model, pool.Request{Key: e.KeyID, Class: class})
+	n, release, err := g.acquire(r, v.Model, e.KeyID)
 	if err != nil {
-		if errors.Is(err, pool.ErrQueueFull) || errors.Is(err, pool.ErrWaitTimeout) {
+		if busy(err) {
 			w.Header().Set("Retry-After", "5")
 			g.reject(w, e, 429, "model_busy", "No model capacity available; retry later")
 		}

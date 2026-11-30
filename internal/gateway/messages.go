@@ -17,12 +17,18 @@ import (
 	"log/slog"
 	"net/http"
 	"os"
+	"slices"
 	"strings"
 	"time"
 )
 
 var anthropicFields = map[string]bool{"model": true, "messages": true, "system": true, "max_tokens": true, "tools": true,
 	"tool_choice": true, "stream": true, "temperature": true, "top_p": true, "stop_sequences": true, "metadata": true}
+
+// anthropicDropped lists fields that clients such as Claude Code send routinely but that a
+// local engine cannot honour (hosted-only features). They are accepted and removed so the
+// request does not fail; everything else unknown is still rejected.
+var anthropicDropped = []string{"metadata", "thinking", "context_management", "service_tier", "top_k"}
 
 func anthropicErrType(status int) string {
 	switch status {
@@ -126,11 +132,13 @@ func decodeAnthropic(w http.ResponseWriter, r *http.Request, c config.Config) (a
 		return q, errors.New("trailing JSON")
 	}
 	for k := range q.fields {
-		if !anthropicFields[k] {
+		if !anthropicFields[k] && !slices.Contains(anthropicDropped, k) {
 			return q, errors.New("unknown field " + k)
 		}
 	}
-	delete(q.fields, "metadata") // never forward user identifiers
+	for _, k := range anthropicDropped { // metadata may carry user identifiers: never forward
+		delete(q.fields, k)
+	}
 	if json.Unmarshal(q.fields["model"], &q.model) != nil || !config.ValidID(q.model) {
 		return q, errors.New("invalid model")
 	}
@@ -232,11 +240,12 @@ func (g *Gateway) messages(w http.ResponseWriter, r *http.Request) {
 		g.rejectA(w, e, 404, "model_not_found", "Unknown model")
 		return
 	}
-	// TODO(WP3): use AcquireWait
-	n, release := g.pool.Acquire(q.model)
-	if n == nil {
-		w.Header().Set("Retry-After", "1")
-		g.rejectA(w, e, 503, "model_busy", "No model capacity available; retry later")
+	n, release, err := g.acquire(r, q.model, e.KeyID)
+	if err != nil {
+		if busy(err) {
+			w.Header().Set("Retry-After", "5")
+			g.rejectA(w, e, 429, "model_busy", "No model capacity available; retry later")
+		}
 		return
 	}
 	failed := false

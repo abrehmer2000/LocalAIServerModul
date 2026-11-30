@@ -123,11 +123,12 @@ func TestMessagesNonStream(t *testing.T) {
 		w.Header().Set("Content-Type", "application/json")
 		io.WriteString(w, `{"id":"m","type":"message","role":"assistant","model":"engine-model","content":[{"type":"text","text":"ok"}],"stop_reason":"end_turn","usage":{"input_tokens":11,"output_tokens":4}}`)
 	})
-	code, body := post(t, url, "/v1/messages", msgReq+`}`)
+	code, body := post(t, url, "/v1/messages", msgReq+`,"thinking":{"type":"enabled","budget_tokens":1024},"top_k":5,"context_management":{}}`)
 	if code != 200 || !strings.Contains(body, `"model":"chat"`) || path != "/v1/messages" {
 		t.Fatal(code, body, path)
 	}
-	if strings.Contains(got, "SECRET_UID") || strings.Contains(got, "metadata") || !strings.Contains(got, `"model":"engine-model"`) {
+	if strings.Contains(got, "SECRET_UID") || strings.Contains(got, "metadata") || strings.Contains(got, "thinking") ||
+		strings.Contains(got, "top_k") || !strings.Contains(got, `"model":"engine-model"`) {
 		t.Fatal("upstream body wrong: ", got)
 	}
 	if l := lastEvent(a); l.Type != "inference.completed" || l.Prompt != 11 || l.Comp != 4 {
@@ -156,7 +157,7 @@ func TestMessagesStream(t *testing.T) {
 func TestMessagesValidation(t *testing.T) {
 	url, _ := setup(t, func(w http.ResponseWriter, r *http.Request) { t.Error("must not reach upstream") })
 	for name, body := range map[string]string{
-		"unknown field": msgReq + `,"top_k":5}`,
+		"unknown field": msgReq + `,"bogus_field":5}`,
 		"image block":   `{"model":"chat","max_tokens":8,"messages":[{"role":"user","content":[{"type":"image","source":{}}]}]}`,
 		"no max_tokens": `{"model":"chat","messages":[{"role":"user","content":"x"}]}`,
 		"bad role":      `{"model":"chat","max_tokens":8,"messages":[{"role":"system","content":"x"}]}`,
