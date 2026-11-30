@@ -172,3 +172,22 @@ func TestControlRejectsWrongToken(t *testing.T) {
 		t.Fatal("request with wrong token accepted")
 	}
 }
+
+func TestStaleControlFileMeansNotRunningButAHeldLockDoesNot(t *testing.T) {
+	_, dataDir := testConfig(t, false)
+	stale := `{"url":"http://127.0.0.1:1","token":"x"}` // nothing listens on port 1
+	if err := os.WriteFile(controlPath(dataDir), []byte(stale), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := GetStatus(context.Background(), dataDir); !errors.Is(err, ErrNotRunning) {
+		t.Fatalf("stale file: %v, want ErrNotRunning", err)
+	}
+	release, err := lock(filepath.Join(dataDir, "launcher.lock"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer release()
+	if _, err := GetStatus(context.Background(), dataDir); err == nil || errors.Is(err, ErrNotRunning) {
+		t.Fatalf("held lock without answer: %v, want a real error", err)
+	}
+}

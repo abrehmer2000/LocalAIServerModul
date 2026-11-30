@@ -122,6 +122,16 @@ func Stop(ctx context.Context, dataDir string) error {
 	}
 }
 
+// supervisorRunning reports whether a supervisor holds the lock.
+func supervisorRunning(dataDir string) bool {
+	release, err := lock(filepath.Join(dataDir, "launcher.lock"))
+	if err != nil {
+		return errors.Is(err, ErrAlreadyRunning)
+	}
+	release()
+	return false
+}
+
 func controlRequest(ctx context.Context, dataDir, method, path string) (*http.Response, error) {
 	raw, err := os.ReadFile(controlPath(dataDir))
 	if os.IsNotExist(err) {
@@ -142,7 +152,11 @@ func controlRequest(ctx context.Context, dataDir, method, path string) (*http.Re
 	client := &http.Client{Transport: &http.Transport{Proxy: nil}, Timeout: 10 * time.Second}
 	resp, err := client.Do(req)
 	if err != nil {
-		// A file left by a supervisor that was killed: nothing is listening.
+		// The lock tells a file left by a supervisor that was killed (lock
+		// free: nothing runs) from a supervisor that hangs (lock held).
+		if supervisorRunning(dataDir) {
+			return nil, fmt.Errorf("KI-Basis läuft, antwortet aber nicht: %w", err)
+		}
 		return nil, ErrNotRunning
 	}
 	if resp.StatusCode >= 300 {
