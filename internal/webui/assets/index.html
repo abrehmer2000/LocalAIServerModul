@@ -240,6 +240,8 @@
                 Die endgültige Eignung wird auf dem Agent-Rechner geprüft. Eine
                 erkannte GPU allein bestätigt keine Beschleunigung.
               </p>
+              <div id="model-catalog" aria-label="Modellkatalog"></div>
+              <p id="model-warning" class="error" role="status" hidden></p>
               <details>
                 <summary>Erweiterte Modelleinstellungen</summary>
                 <label for="server-model">API-Modellname</label
@@ -289,6 +291,7 @@
             </section>
             <section data-server-step="3" hidden>
               <h3 id="setup-node-name">Auf Agent warten</h3>
+              <p id="setup-model-warning" class="error" role="status" hidden></p>
               <p id="setup-progress" role="status" aria-live="polite">
                 Öffne die Verbindungsdatei im Agent-Assistenten. Diese Ansicht
                 aktualisiert sich automatisch.

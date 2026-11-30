@@ -84,8 +84,12 @@ func (s *Service) overview(w http.ResponseWriter, r *http.Request) {
 		deny(w, 503)
 		return
 	}
-	respond(w, 200, map[string]any{"devices": out, "nodes": s.pool.Snapshot(), "catalog": []any{catalog.Default()}})
+	respond(w, 200, map[string]any{"devices": out, "nodes": s.pool.Snapshot(), "catalog": catalog.List()})
 }
+
+// resolveModel is a variable so tests can stub the network lookup.
+var resolveModel = catalog.Resolve
+
 func (s *Service) enroll(w http.ResponseWriter, r *http.Request) {
 	var in struct {
 		ID       string `json:"id"`
@@ -172,7 +176,7 @@ func (s *Service) action(w http.ResponseWriter, r *http.Request) {
 		p.GPU = "auto"
 	}
 	if in.Action != "stop" {
-		if n.Model != catalog.DefaultAlias {
+		if _, ok := catalog.Lookup(n.Model); !ok {
 			respond(w, 409, map[string]string{"error": "model_not_in_catalog"})
 			return
 		}
@@ -180,7 +184,7 @@ func (s *Service) action(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
 			defer cancel()
-			m, err = catalog.Resolve(ctx, &http.Client{Timeout: 20 * time.Second})
+			m, err = resolveModel(ctx, &http.Client{Timeout: 20 * time.Second}, n.Model)
 			if err != nil {
 				respond(w, 502, map[string]string{"error": err.Error()})
 				return

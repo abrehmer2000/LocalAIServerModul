@@ -22,7 +22,7 @@ func TestResolveRequiresImmutableCommitSizeAndHash(t *testing.T) {
 		c := &http.Client{Transport: roundTrip(func(r *http.Request) (*http.Response, error) {
 			return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(string(payload)))}, nil
 		})}
-		m, err := Resolve(context.Background(), c)
+		m, err := Resolve(context.Background(), c, DefaultAlias)
 		if valid && (err != nil || !ValidModel(m)) {
 			t.Fatal("valid metadata rejected", err)
 		}

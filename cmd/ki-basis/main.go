@@ -11,6 +11,7 @@ import (
 	"flag"
 	"fmt"
 	"localaiserver/internal/audit"
+	"localaiserver/internal/catalog"
 	"localaiserver/internal/config"
 	"localaiserver/internal/control"
 	"localaiserver/internal/gateway"
@@ -18,6 +19,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"syscall"
 	"time"
 )
@@ -75,8 +77,17 @@ func run() error {
 	}
 	flags := flag.NewFlagSet(command, flag.ContinueOnError)
 	path := flags.String("config", "config.local.json", "configuration file")
+	catalogPath := flags.String("catalog", "", "optional local model catalog (default: catalog.local.json next to the config; missing file is fine)")
 	if err := flags.Parse(os.Args[2:]); err != nil {
 		return err
+	}
+	if command == "serve" {
+		if *catalogPath == "" {
+			*catalogPath = filepath.Join(filepath.Dir(*path), "catalog.local.json")
+		}
+		if err := catalog.LoadLocal(*catalogPath); err != nil {
+			return err
+		}
 	}
 	if command != "serve" && command != "audit-verify" && command != "audit-export" {
 		return errors.New("unknown command")
