@@ -20,7 +20,7 @@ const (
 
 // CreateEntries adds KI-Basis and its uninstaller to the application menu.
 func CreateEntries(l Layout) error {
-	start, err := desktopExec(filepath.Join(l.ProgramDir, bundle.CoreProgram(l.Platform)))
+	start, err := desktopExec(filepath.Join(l.ProgramDir, bundle.LauncherProgram(l.Platform)))
 	if err != nil {
 		return err
 	}

@@ -32,6 +32,9 @@ type Layout struct {
 	EntryDir string
 	// DesktopDir is the user's desktop; Windows only.
 	DesktopDir string
+	// AutostartDir holds the login item: LaunchAgents on macOS, the XDG
+	// autostart folder on Linux. Windows uses the registry instead.
+	AutostartDir string
 }
 
 // UserDirs are the per-user base directories a Layout is derived from.
@@ -66,11 +69,13 @@ func LayoutFor(p platform.Platform, dirs UserDirs) Layout {
 		l.Root = filepath.Join(dirs.Home, "Applications", "KI-Basis.app")
 		l.ProgramDir = filepath.Join(l.Root, "Contents", "MacOS")
 		l.CacheDir = filepath.Join(dirs.Cache, "KI-Basis", "installer")
+		l.AutostartDir = filepath.Join(dirs.Home, "Library", "LaunchAgents")
 	default:
 		l.Root = filepath.Join(dirs.Home, ".local", "share", "KI-Basis")
 		l.ProgramDir = l.Root
 		l.CacheDir = filepath.Join(dirs.Cache, "KI-Basis", "installer")
 		l.EntryDir = filepath.Join(dirs.Home, ".local", "share", "applications")
+		l.AutostartDir = filepath.Join(dirs.Config, "autostart")
 	}
 	return l
 }

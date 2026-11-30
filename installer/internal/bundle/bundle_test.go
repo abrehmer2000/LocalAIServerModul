@@ -34,13 +34,17 @@ func TestComponentsMatchTheCoreProgramLayout(t *testing.T) {
 	got := map[string]string{}
 	for _, c := range Components(layout, platform.WindowsAMD64, staging) {
 		got[c.ID] = c.Target.Output
-		if c.Target.Dir != layout.Root || c.Target.Package != source.CorePackage {
+		wantDir, wantPackage := layout.Root, source.CorePackage
+		if c.ID == "launcher" {
+			wantDir, wantPackage = layout.InstallerDir(), "./cmd/launcher"
+		}
+		if c.Target.Dir != wantDir || c.Target.Package != wantPackage {
 			t.Errorf("%s builds %s in %s", c.ID, c.Target.Package, c.Target.Dir)
 		}
 	}
 	want := map[string]string{
 		"core":              filepath.Join(staging, "ki-basis.exe"),
-		"core-gui":          filepath.Join(staging, "KI-Basis-Manager.exe"),
+		"launcher":          filepath.Join(staging, "ki-basis-launcher.exe"),
 		"agent-linux-amd64": filepath.Join(staging, "agents", "linux-amd64", "ki-basis"),
 		"agent-linux-arm64": filepath.Join(staging, "agents", "linux-arm64", "ki-basis"),
 	}
@@ -105,16 +109,10 @@ func TestResetStagingRemovesOldPrograms(t *testing.T) {
 	}
 }
 
-func TestOnlyWindowsGetsAConsoleFreeProgram(t *testing.T) {
-	for _, p := range []platform.Platform{platform.LinuxAMD64, platform.DarwinARM64, platform.WindowsARM64} {
-		gui := 0
-		for _, c := range Components(source.Layout{Root: "/src"}, p, "/stage") {
-			if c.Target.GUI {
-				gui++
-			}
-		}
-		if want := map[bool]int{true: 1, false: 0}[p.OS == "windows"]; gui != want {
-			t.Errorf("%s: %d console-free programs, want %d", p, gui, want)
+func TestOnlyTheLauncherIsBuiltWithoutConsole(t *testing.T) {
+	for _, c := range Components(source.Layout{Root: "/src"}, platform.WindowsAMD64, "/stage") {
+		if c.Target.GUI != (c.ID == "launcher") {
+			t.Errorf("%s: GUI=%t", c.ID, c.Target.GUI)
 		}
 	}
 }

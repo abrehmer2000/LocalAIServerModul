@@ -38,8 +38,8 @@ func TestCreateAndRemoveMenuEntries(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(app), `Exec="`+filepath.Join(l.ProgramDir, "ki-basis")+`"`) {
-		t.Errorf("menu entry does not start the core:\n%s", app)
+	if !strings.Contains(string(app), `Exec="`+filepath.Join(l.ProgramDir, "ki-basis-launcher")+`"`) {
+		t.Errorf("menu entry does not start the launcher:\n%s", app)
 	}
 	uninstall, _ := os.ReadFile(filepath.Join(l.EntryDir, uninstallEntry))
 	if !strings.Contains(string(uninstall), `ki-basis-installer" "-uninstall"`) {

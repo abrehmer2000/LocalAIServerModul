@@ -5,8 +5,8 @@
 // core finds its companions relative to its own executable:
 //
 //	ki-basis[.exe]                 the core program for this computer
-//	KI-Basis-Manager.exe           Windows only: the same without console window,
-//	                               started by the shortcuts
+//	ki-basis-launcher[.exe]        what shortcuts and autostart start (cmd/launcher);
+//	                               on Windows without console window
 //	agents/linux-amd64/ki-basis    agents the SSH assistant copies to servers
 //	agents/linux-arm64/ki-basis    (see remote_setup.go in the core)
 //	runtime/llama-server[.exe]     the inference engine (added by package engine)
@@ -24,14 +24,13 @@ import (
 	"localaiserver/installer/internal/source"
 )
 
-// File names in the program directory.
+// File names in the program directory, without extension. Names must not
+// differ from each other only in case: Windows and macOS file names are
+// case-insensitive (TestProgramNamesDifferBeyondCase).
 const (
-	coreProgram = "ki-basis" // the core, without extension
-	// GUIProgram is the core without console window on Windows. Its name must
-	// not differ from another program's only in case: Windows file names are
-	// case-insensitive, and "KI-Basis.exe" would overwrite "ki-basis.exe".
-	GUIProgram = "KI-Basis-Manager.exe"
-	EngineDir  = "runtime" // where the core looks for llama-server
+	coreProgram     = "ki-basis"
+	launcherProgram = "ki-basis-launcher"
+	EngineDir       = "runtime" // where the core looks for llama-server
 )
 
 // Component is one program of the installation.
@@ -58,6 +57,11 @@ func CoreProgram(p platform.Platform) string {
 	return p.Executable(coreProgram)
 }
 
+// LauncherProgram returns the file name of the launcher on p.
+func LauncherProgram(p platform.Platform) string {
+	return p.Executable(launcherProgram)
+}
+
 // Components lists the programs a computer of platform host needs.
 func Components(layout source.Layout, host platform.Platform, stagingDir string) []Component {
 	components := []Component{{
@@ -70,19 +74,17 @@ func Components(layout source.Layout, host platform.Platform, stagingDir string)
 			Output:   filepath.Join(stagingDir, CoreProgram(host)),
 		},
 	}}
-	if host.OS == "windows" {
-		components = append(components, Component{
-			ID:    "core-gui",
-			Title: "Programmstart für Windows bauen",
-			Target: gobuild.Target{
-				Dir:      layout.Root,
-				Package:  source.CorePackage,
-				Platform: host,
-				Output:   filepath.Join(stagingDir, GUIProgram),
-				GUI:      true,
-			},
-		})
-	}
+	components = append(components, Component{
+		ID:    "launcher",
+		Title: "Programmstart bauen",
+		Target: gobuild.Target{
+			Dir:      layout.InstallerDir(),
+			Package:  "./cmd/launcher",
+			Platform: host,
+			Output:   filepath.Join(stagingDir, LauncherProgram(host)),
+			GUI:      true, // started by shortcuts and autostart: no console window
+		},
+	})
 	agents := []struct {
 		platform platform.Platform
 		label    string

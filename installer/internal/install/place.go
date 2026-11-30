@@ -123,13 +123,13 @@ func copyFile(src, dst string, perm fs.FileMode) error {
 }
 
 // bundleInfo makes ~/Applications/KI-Basis.app a regular macOS application
-// that starts the core. LSUIElement keeps a Dock icon from bouncing: the
-// core is a background server that opens its interface in the browser.
+// that starts the launcher. LSUIElement keeps a Dock icon from bouncing:
+// KI-Basis runs in the background and opens its interface in the browser.
 const bundleInfo = `<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-	<key>CFBundleExecutable</key><string>ki-basis</string>
+	<key>CFBundleExecutable</key><string>ki-basis-launcher</string>
 	<key>CFBundleIdentifier</key><string>de.ki-basis.app</string>
 	<key>CFBundleName</key><string>KI-Basis</string>
 	<key>CFBundleDisplayName</key><string>KI-Basis</string>

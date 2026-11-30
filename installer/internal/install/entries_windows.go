@@ -25,7 +25,7 @@ const (
 // CreateEntries adds Start menu and desktop shortcuts and registers the
 // uninstaller with Windows, all for the current user only.
 func CreateEntries(l Layout) error {
-	target := filepath.Join(l.ProgramDir, bundle.GUIProgram)
+	target := filepath.Join(l.ProgramDir, bundle.LauncherProgram(l.Platform))
 	for _, dir := range []string{l.EntryDir, l.DesktopDir} {
 		if err := createShortcut(filepath.Join(dir, shortcutName), target, l.ProgramDir); err != nil {
 			return err
@@ -84,7 +84,7 @@ func register(l Layout) error {
 	texts := map[string]string{
 		"DisplayName":     "KI-Basis",
 		"Publisher":       "KI-Basis",
-		"DisplayIcon":     filepath.Join(l.ProgramDir, bundle.GUIProgram),
+		"DisplayIcon":     filepath.Join(l.ProgramDir, bundle.LauncherProgram(l.Platform)),
 		"InstallLocation": l.ProgramDir,
 		"UninstallString": `"` + installer + `" -uninstall`,
 	}
