@@ -66,6 +66,13 @@ var (
 	checksumPattern = regexp.MustCompile(`^[0-9a-f]{64}$`)
 )
 
+// IsReleaseTag reports whether tag names a numbered llama.cpp build such as
+// "b6500". The repository also publishes other releases (e.g. nightly
+// markers) that contain no engine builds.
+func IsReleaseTag(tag string) bool {
+	return releasePattern.MatchString(tag)
+}
+
 // Parse decodes and validates a manifest; unknown fields are an error so
 // that a typo cannot silently drop a value.
 func Parse(data []byte) (Manifest, error) {
@@ -80,7 +87,7 @@ func Parse(data []byte) (Manifest, error) {
 
 // Validate checks every value the installer relies on.
 func (m Manifest) Validate() error {
-	if !releasePattern.MatchString(m.Release) {
+	if !IsReleaseTag(m.Release) {
 		return fmt.Errorf("engine manifest: release %q is not a llama.cpp build tag", m.Release)
 	}
 	if m.License == "" {

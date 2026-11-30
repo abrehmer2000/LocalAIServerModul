@@ -36,6 +36,8 @@ jobs:
         with:
           go-version: ${{ steps.go.outputs.version }}
           cache: false
+      - name: Recent llama.cpp releases
+        run: go run ./tools/pinengine -list
       - name: Committed manifest matches GitHub
         if: hashFiles('installer/internal/engine/manifest.json') != ''
         run: go run ./tools/pinengine -check

@@ -4,9 +4,10 @@
 //
 // Run it from the installer directory:
 //
-//	go run ./tools/pinengine                  # newest release
+//	go run ./tools/pinengine                  # newest numbered build release (bNNNN)
 //	go run ./tools/pinengine -release b6500   # a specific release
 //	go run ./tools/pinengine -check           # does the committed manifest still match GitHub?
+//	go run ./tools/pinengine -list            # recent releases and their files
 //
 // Set GITHUB_TOKEN to avoid the API's rate limit for anonymous requests.
 package main
@@ -26,20 +27,24 @@ import (
 	"localaiserver/installer/internal/engine"
 )
 
-const releasesAPI = "https://api.github.com/repos/ggml-org/llama.cpp/releases/"
+const releasesAPI = "https://api.github.com/repos/ggml-org/llama.cpp/releases"
 
 func main() {
-	release := flag.String("release", "", "llama.cpp release tag, e.g. b6500 (default: newest)")
+	release := flag.String("release", "", "llama.cpp release tag, e.g. b6500 (default: newest bNNNN release)")
 	output := flag.String("output", filepath.Join("internal", "engine", "manifest.json"), "manifest to write or check")
 	check := flag.Bool("check", false, "verify the manifest at -output against GitHub instead of writing it")
+	list := flag.Bool("list", false, "print recent releases and their files instead of writing a manifest")
 	flag.Parse()
 
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
 	var err error
-	if *check {
+	switch {
+	case *list:
+		err = listReleases(ctx)
+	case *check:
 		err = checkManifest(ctx, *output)
-	} else {
+	default:
 		err = writeManifest(ctx, *release, *output)
 	}
 	if err != nil {
@@ -107,16 +112,63 @@ func encode(m engine.Manifest) ([]byte, error) {
 	return buf.Bytes(), nil
 }
 
-// fetchRelease returns the tag and files of release, or of the newest
-// release when release is empty.
-func fetchRelease(ctx context.Context, release string) (string, []asset, error) {
-	endpoint := releasesAPI + "latest"
-	if release != "" {
-		endpoint = releasesAPI + "tags/" + release
+// release is the part of GitHub's release object this tool uses.
+type release struct {
+	Tag        string  `json:"tag_name"`
+	Draft      bool    `json:"draft"`
+	Prerelease bool    `json:"prerelease"`
+	Assets     []asset `json:"assets"`
+}
+
+// fetchRelease returns the tag and files of the named release, or of the
+// newest published numbered build when tag is empty. GitHub's "latest"
+// release is not used: llama.cpp also publishes releases without builds.
+func fetchRelease(ctx context.Context, tag string) (string, []asset, error) {
+	if tag != "" {
+		var r release
+		if err := getJSON(ctx, releasesAPI+"/tags/"+tag, &r); err != nil {
+			return "", nil, err
+		}
+		return r.Tag, r.Assets, nil
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
+	recent, err := recentReleases(ctx)
 	if err != nil {
 		return "", nil, err
+	}
+	for _, r := range recent {
+		if !r.Draft && !r.Prerelease && engine.IsReleaseTag(r.Tag) {
+			return r.Tag, r.Assets, nil
+		}
+	}
+	return "", nil, fmt.Errorf("none of the %d most recent releases is a numbered build (bNNNN)", len(recent))
+}
+
+func recentReleases(ctx context.Context) ([]release, error) {
+	var recent []release
+	err := getJSON(ctx, releasesAPI+"?per_page=30", &recent)
+	return recent, err
+}
+
+func listReleases(ctx context.Context) error {
+	recent, err := recentReleases(ctx)
+	if err != nil {
+		return err
+	}
+	for i, r := range recent {
+		fmt.Printf("%s draft=%t prerelease=%t files=%d\n", r.Tag, r.Draft, r.Prerelease, len(r.Assets))
+		if i < 3 {
+			for _, name := range names(r.Assets) {
+				fmt.Printf("    %s\n", name)
+			}
+		}
+	}
+	return nil
+}
+
+func getJSON(ctx context.Context, endpoint string, into any) error {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
+	if err != nil {
+		return err
 	}
 	req.Header.Set("Accept", "application/vnd.github+json")
 	if token := os.Getenv("GITHUB_TOKEN"); token != "" {
@@ -124,18 +176,11 @@ func fetchRelease(ctx context.Context, release string) (string, []asset, error) 
 	}
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
-		return "", nil, err
+		return err
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return "", nil, fmt.Errorf("%s: %s", endpoint, resp.Status)
+		return fmt.Errorf("%s: %s", endpoint, resp.Status)
 	}
-	var body struct {
-		Tag    string  `json:"tag_name"`
-		Assets []asset `json:"assets"`
-	}
-	if err := json.NewDecoder(resp.Body).Decode(&body); err != nil {
-		return "", nil, err
-	}
-	return body.Tag, body.Assets, nil
+	return json.NewDecoder(resp.Body).Decode(into)
 }
