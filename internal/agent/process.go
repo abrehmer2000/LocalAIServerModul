@@ -6,10 +6,10 @@ import (
 	"encoding/hex"
 	"errors"
 	"io"
+	"localaiserver/internal/engine"
 	"net/url"
 	"os"
 	"os/exec"
-	"strconv"
 	"time"
 )
 
@@ -40,7 +40,7 @@ func (r *Runner) RunEngine(ctx context.Context, binary, model string, contextSiz
 		return errors.New("engine port and valid context size required")
 	}
 	for attempt := 0; attempt < 5; attempt++ {
-		cmd := exec.CommandContext(ctx, binary, "--model", model, "--alias", n.UpstreamModel, "--host", u.Hostname(), "--port", port, "--ctx-size", strconv.Itoa(contextSize), "--parallel", strconv.Itoa(n.Capacity))
+		cmd := exec.CommandContext(ctx, binary, engine.Args(engine.Profile{Slots: n.Capacity, CtxPerSlot: contextSize, FlashAttn: true}, model, n.UpstreamModel, u.Hostname(), port)...)
 		cmd.Env = RuntimeEnvironment(binary)
 		configureProcess(cmd)
 		cmd.Cancel = func() error { return killProcessTree(cmd) }

@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"localaiserver/internal/catalog"
+	"localaiserver/internal/engine"
 	"localaiserver/internal/management"
 	"net"
 	"net/http"
@@ -169,14 +170,11 @@ func (m *ModelManager) execute(ctx context.Context, p management.Plan) {
 		m.update(p.Generation, "error", "external_engine_running", 0, 0, "")
 		return
 	}
-	layers := "99"
-	if p.GPU == "cpu" {
-		layers = "0"
-	}
+	args := engine.Args(engine.Profile{Slots: m.capacity, GPU: p.GPU, FlashAttn: true}, path, m.alias, u.Hostname(), u.Port())
 	m.update(p.Generation, "starting", "", p.Model.Size, p.Model.Size, p.Model.SHA256)
 	// The binary is a local operator setting, never supplied by the gateway or a model repository.
 	for attempt := 0; attempt < 5 && ctx.Err() == nil; attempt++ {
-		cmd := exec.CommandContext(ctx, m.binary, "--model", path, "--alias", m.alias, "--host", u.Hostname(), "--port", u.Port(), "--ctx-size", "2048", "--parallel", strconv.Itoa(m.capacity), "--n-gpu-layers", layers)
+		cmd := exec.CommandContext(ctx, m.binary, args...)
 		cmd.Env = RuntimeEnvironment(m.binary)
 		configureProcess(cmd)
 		cmd.Cancel = func() error { return killProcessTree(cmd) }
@@ -184,7 +182,10 @@ func (m *ModelManager) execute(ctx context.Context, p management.Plan) {
 		if err = cmd.Start(); err == nil {
 			// Actual readiness is checked by Runner.Ready, not this process-start event.
 			m.update(p.Generation, "running", "", p.Model.Size, p.Model.Size, p.Model.SHA256)
+			propsCtx, stopProps := context.WithCancel(ctx)
+			go m.collectProps(propsCtx, p.Generation, p.GPU)
 			err = cmd.Wait()
+			stopProps()
 		}
 		if ctx.Err() != nil {
 			return
