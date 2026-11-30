@@ -93,10 +93,17 @@ func (f *fixture) grant(n config.Node, token string, expires time.Time) {
 }
 func (f *fixture) chat(status int) {
 	f.t.Helper()
+	f.chatAs(status, "person-01")
+}
+
+// chatAs sends the same prompt as another pseudonymous user. Distinct users form distinct
+// conversations, so prompt-cache affinity does not pin all requests to one replica.
+func (f *fixture) chatAs(status int, user string) {
+	f.t.Helper()
 	body := `{"model":"chat","messages":[{"role":"user","content":"private prompt"}],"stream":true}`
 	req, _ := http.NewRequest("POST", f.server.URL+"/v1/chat/completions", bytes.NewBufferString(body))
 	req.Header.Set("Authorization", "Bearer "+key)
-	req.Header.Set("X-User-ID", "person-01")
+	req.Header.Set("X-User-ID", user)
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := f.client.Do(req)
 	if err != nil {

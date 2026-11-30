@@ -102,8 +102,9 @@ func TestOutboundStreamingSecondNodeCancellationAndRevocation(t *testing.T) {
 			t.Fatal(err)
 		}
 		// Adding the second node requires no gateway restart and both receive requests.
-		for request := 0; request < 3; request++ {
-			f.chat(200)
+		// Several users, because one conversation deliberately sticks to one replica.
+		for request := 0; request < 6; request++ {
+			f.chatAs(200, fmt.Sprintf("person-%d-%02d", i, request))
 		}
 	}
 	if hits[0].Load() == 0 || hits[1].Load() == 0 {
