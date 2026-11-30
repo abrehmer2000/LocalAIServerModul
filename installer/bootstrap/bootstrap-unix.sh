@@ -175,7 +175,11 @@ build_installer() {
 			GOPROXY=https://proxy.golang.org GOSUMDB=sum.golang.org \
 			GOPRIVATE='' GONOPROXY='' GONOSUMDB='' GOINSECURE='' GOEXPERIMENT='' \
 			HOME="$cache_dir/home" XDG_CONFIG_HOME="$cache_dir/home/.config" APPDATA="$cache_dir/home/AppData"
-		"$go_binary" build -C "$installer_dir" -o "$installer_binary" ./cmd/installer
+		# No telemetry: it would write counters and start a background process
+		# that outlives the build. The setting applies to all later builds
+		# with this cache, including those of the installer.
+		"$go_binary" telemetry off &&
+			"$go_binary" build -C "$installer_dir" -o "$installer_binary" ./cmd/installer
 	) || fail "Der Installer konnte nicht gebaut werden."
 }
 

@@ -36,10 +36,11 @@ func Settings(cacheDir string, target platform.Platform) []string {
 		"GONOSUMDB=",
 		"GOINSECURE=",
 		"GOEXPERIMENT=",
-		// The toolchain keeps per-user state such as telemetry counters in
+		// The toolchain keeps per-user state such as its telemetry setting in
 		// the user's configuration folder. Pointing that folder into the
 		// cache keeps the user's own folders free of build leftovers; the
-		// installer deletes the cache afterwards.
+		// installer deletes the cache afterwards. The bootstrap scripts turn
+		// telemetry off there before the first build.
 		"HOME=" + filepath.Join(cacheDir, "home"),
 		"XDG_CONFIG_HOME=" + filepath.Join(cacheDir, "home", ".config"),
 		"APPDATA=" + filepath.Join(cacheDir, "home", "AppData"),

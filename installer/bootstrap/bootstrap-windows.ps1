@@ -163,6 +163,10 @@ function Initialize-Installer([bool] $Unattended) {
 
     Write-Host 'Der Installer wird vorbereitet ...'
     $installerBinary = Join-Path $cacheDir 'bin\ki-basis-installer.exe'
+    # No telemetry: it would write counters and start a background process
+    # that outlives the build. The setting applies to all later builds with
+    # this cache, including those of the installer.
+    Invoke-HermeticGo $goBinary @('telemetry', 'off') $cacheDir 'Go konnte nicht eingerichtet werden.'
     Invoke-HermeticGo $goBinary @('build', '-C', $installerDir, '-o', $installerBinary, './cmd/installer') $cacheDir `
         'Der Installer konnte nicht gebaut werden.'
 
