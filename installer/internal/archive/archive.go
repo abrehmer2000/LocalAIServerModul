@@ -1,8 +1,10 @@
 // Package archive unpacks .zip and .tar.gz files. The archives the installer
 // handles are checksum-verified before they get here; the checks below are a
-// second line of defence against malformed archives: no absolute paths, no
-// ".." components, no links that point outside the destination, and limits
-// on the number and total size of files.
+// second line of defence against malformed archives. Every write goes
+// through an os.Root, so the operating system refuses any path that leaves
+// the destination, including through chains of links. Entry names and link
+// targets are also checked up front for clear error messages, and limits
+// bound the number and total size of files.
 package archive
 
 import (
@@ -38,7 +40,12 @@ func Extract(file, dest string, limits Limits) error {
 	if err := os.Mkdir(dest, 0o755); err != nil {
 		return err
 	}
-	x := &extractor{dest: dest, limits: limits}
+	root, err := os.OpenRoot(dest)
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	x := &extractor{root: root, limits: limits}
 	name := strings.ToLower(file)
 	switch {
 	case strings.HasSuffix(name, ".zip"):
@@ -50,22 +57,30 @@ func Extract(file, dest string, limits Limits) error {
 	}
 }
 
-// extractor writes validated entries below dest and enforces the limits.
+// extractor writes validated entries into root and enforces the limits.
 type extractor struct {
-	dest   string
+	root   *os.Root
 	limits Limits
 	files  int
 	bytes  int64
 }
 
-// target maps an archive entry name to a path below dest.
+// target maps an archive entry name to a path relative to the root.
 func (x *extractor) target(name string) (string, error) {
 	clean := path.Clean(strings.TrimSuffix(name, "/"))
-	if name == "" || strings.Contains(name, `\`) || path.IsAbs(clean) || clean == ".." ||
+	if name == "" || strings.Contains(name, `\`) || path.IsAbs(clean) || clean == "." || clean == ".." ||
 		strings.HasPrefix(clean, "../") || filepath.VolumeName(filepath.FromSlash(clean)) != "" {
 		return "", fmt.Errorf("%w: %q", ErrUnsafe, name)
 	}
-	return filepath.Join(x.dest, filepath.FromSlash(clean)), nil
+	return filepath.FromSlash(clean), nil
+}
+
+// escapes turns the root's refusal of a path into ErrUnsafe.
+func escapes(name string, err error) error {
+	if err == nil {
+		return nil
+	}
+	return fmt.Errorf("%w: %q: %v", ErrUnsafe, name, err)
 }
 
 func (x *extractor) count(size int64) error {
@@ -82,7 +97,7 @@ func (x *extractor) dir(name string) error {
 	if err != nil {
 		return err
 	}
-	return os.MkdirAll(target, 0o755)
+	return escapes(name, x.root.MkdirAll(target, 0o755))
 }
 
 // file writes one regular file. Only the executable bit of mode is kept.
@@ -94,16 +109,16 @@ func (x *extractor) file(name string, mode os.FileMode, size int64, r io.Reader)
 	if err != nil {
 		return err
 	}
-	if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
-		return err
+	if err := x.root.MkdirAll(filepath.Dir(target), 0o755); err != nil {
+		return escapes(name, err)
 	}
 	perm := os.FileMode(0o644)
 	if mode&0o111 != 0 {
 		perm = 0o755
 	}
-	f, err := os.OpenFile(target, os.O_WRONLY|os.O_CREATE|os.O_EXCL, perm)
+	f, err := x.root.OpenFile(target, os.O_WRONLY|os.O_CREATE|os.O_EXCL, perm)
 	if err != nil {
-		return err
+		return escapes(name, err)
 	}
 	// Copy one byte more than declared to detect entries larger than their header.
 	written, err := io.Copy(f, io.LimitReader(r, size+1))
@@ -116,8 +131,9 @@ func (x *extractor) file(name string, mode os.FileMode, size int64, r io.Reader)
 	return err
 }
 
-// symlink creates a relative link that must resolve inside dest. Shared
-// libraries in macOS and Linux builds rely on such links.
+// symlink creates a relative link. Shared libraries in macOS and Linux
+// builds rely on such links. The target is checked here only for a clear
+// message; that writes through links stay inside is the root's guarantee.
 func (x *extractor) symlink(name, linkTarget string) error {
 	if err := x.count(0); err != nil {
 		return err
@@ -133,8 +149,8 @@ func (x *extractor) symlink(name, linkTarget string) error {
 	if runtime.GOOS == "windows" {
 		return fmt.Errorf("%w: links are not supported on Windows (%q)", ErrUnsafe, name)
 	}
-	if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
-		return err
+	if err := x.root.MkdirAll(filepath.Dir(target), 0o755); err != nil {
+		return escapes(name, err)
 	}
-	return os.Symlink(filepath.FromSlash(linkTarget), target)
+	return escapes(name, x.root.Symlink(filepath.FromSlash(linkTarget), target))
 }

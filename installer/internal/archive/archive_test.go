@@ -175,3 +175,25 @@ func TestExtractRefusesExistingDestinationAndUnknownFormats(t *testing.T) {
 		t.Error("accepted an unknown format")
 	}
 }
+
+// A chain of links that is harmless entry by entry: "d" points to ".", then
+// "d/up" points to ".." of "d" (lexically still inside), which really is the
+// parent of the destination. Writing through it must be refused.
+func TestExtractRefusesWritingThroughChainedLinks(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("links are rejected on Windows by design")
+	}
+	file := writeTarGz(t, []entry{
+		{name: "d", link: "."},
+		{name: "d/up", link: ".."},
+		{name: "up/evil.txt", body: "escaped"},
+	})
+	out := dest(t)
+	err := Extract(file, out, DefaultLimits)
+	if _, statErr := os.Stat(filepath.Join(filepath.Dir(out), "evil.txt")); statErr == nil {
+		t.Fatal("a file was written outside the destination")
+	}
+	if err == nil {
+		t.Fatal("chained links were accepted")
+	}
+}
