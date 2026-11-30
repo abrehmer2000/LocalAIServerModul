@@ -2,7 +2,9 @@ package gateway
 
 import (
 	"context"
+	"crypto/tls"
 	"io"
+	"localaiserver/internal/config"
 	"localaiserver/internal/pool"
 	"net/http"
 	"strings"
@@ -218,5 +220,34 @@ func TestMessagesStreamAbortIsAuditedFailed(t *testing.T) {
 	defer a.mu.Unlock()
 	if l := a.events[len(a.events)-1]; l.Type != "inference.failed" || l.Outcome != "stream_interrupted" {
 		t.Fatalf("%+v", l)
+	}
+}
+
+func TestUpstreamHeadersAffinityOnlyForAgents(t *testing.T) {
+	p, err := pool.New([]config.Node{{ID: "static", URL: "http://127.0.0.1:1", Model: "m", UpstreamModel: "m", Revision: "r", Capacity: 1}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer p.Close()
+	agent := config.Node{ID: "agent", URL: "https://agent.invalid", Model: "m", UpstreamModel: "m", Revision: "r", Capacity: 1, Connection: "outbound"}
+	if err = p.AddDynamic(agent, &tls.Config{MinVersion: tls.VersionTLS12}, func() bool { return true }); err != nil {
+		t.Fatal(err)
+	}
+	p.Heartbeat("agent", true, time.Minute)
+	for id, want := range map[string]string{"static": "", "agent": "hash"} {
+		n, release := p.AcquireID(id)
+		if n == nil {
+			t.Fatalf("node %s not acquirable", id)
+		}
+		got := upstreamHeaders(n, "hash").Get(AffinityHeader)
+		release(false)
+		if got != want {
+			t.Errorf("%s: header %q, want %q", id, got, want)
+		}
+	}
+	n, release := p.AcquireID("agent")
+	defer release(false)
+	if upstreamHeaders(n, "").Get(AffinityHeader) != "" {
+		t.Error("empty affinity must not set the header")
 	}
 }
