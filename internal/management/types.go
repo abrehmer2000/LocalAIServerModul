@@ -44,3 +44,20 @@ type Report struct {
 	Constrained   bool    `json:"constrained,omitempty"`    // memory is tight for this model; profile was reduced
 	Instances     int     `json:"instances,omitempty"`      // engine processes behind this node (e.g. one per GPU)
 }
+
+// Report.Error codes. They are fixed identifiers, never engine or download output, so the
+// dashboard can map each one to an operator action (see the error catalog in the docs).
+const (
+	ErrDownloadFailed        = "download_failed"
+	ErrDownloadStalled       = "download_stalled" // no progress for too long; the download is retried
+	ErrDiskFull              = "disk_full"
+	ErrHashMismatch          = "hash_mismatch"
+	ErrEngineMissing         = "engine_missing"
+	ErrEngineFailed          = "engine_failed"        // crashed repeatedly for an unrecognised reason
+	ErrEngineTooOld          = "engine_too_old"       // llama-server rejected a launch flag
+	ErrEngineOutOfMemory     = "engine_out_of_memory" // model or context did not fit into memory
+	ErrModelLoadFailed       = "model_load_failed"    // llama-server could not load the model file
+	ErrExternalEngineRunning = "external_engine_running"
+	ErrInvalidModel          = "invalid_model"
+	ErrModelNotDownloaded    = "model_not_downloaded"
+)

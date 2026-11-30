@@ -239,7 +239,8 @@ func (s *Service) recentAudit(w http.ResponseWriter, r *http.Request) {
 // ValidateReport accepts bounded metadata only; arbitrary engine text is never stored.
 func validReport(r management.Report) bool {
 	states := map[string]bool{"": true, "idle": true, "external": true, "downloading": true, "verifying": true, "downloaded": true, "starting": true, "running": true, "stopped": true, "error": true}
-	errors := map[string]bool{"": true, "download_failed": true, "disk_full": true, "hash_mismatch": true, "engine_missing": true, "engine_failed": true, "external_engine_running": true, "invalid_model": true, "model_not_downloaded": true}
+	errors := map[string]bool{"": true, "download_failed": true, "disk_full": true, "hash_mismatch": true, "engine_missing": true, "engine_failed": true, "external_engine_running": true, "invalid_model": true, "model_not_downloaded": true,
+		"download_stalled": true, "engine_too_old": true, "engine_out_of_memory": true, "model_load_failed": true}
 	return states[r.State] && errors[r.Error] && len(r.GPU) <= 512 && r.VRAMBytes <= 1<<50 && r.RAMBytes <= 1<<50 && r.Instances >= 0 && r.Instances <= 16 && r.FreeBytes <= 1<<60 && len(r.OS) < 32 && len(r.Arch) < 32 && r.CPUs >= 0 && r.CPUs <= 65536 && len(r.Generation) < 128 && r.Downloaded >= 0 && r.Total >= 0 && (r.SHA256 == "" || len(r.SHA256) == 64) && validProfile(r)
 }
 
