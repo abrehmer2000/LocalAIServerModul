@@ -117,3 +117,55 @@ func TestBigNotStarved(t *testing.T) {
 		t.Fatalf("small waiter got %s", g.n.Config.ID)
 	}
 }
+
+func TestNewcomerNotDelayedByBlockedWaiter(t *testing.T) {
+	p := newBigSmall(t)
+	big := acquireNow(t, p, Request{PromptTokens: 500}) // takes the only big node
+	bigW := acquireAsync(p, Request{Key: "a", PromptTokens: 500})
+	waitQueued(t, p, 1) // an Interactive waiter is now queued ("blocked")
+	smallW := acquireAsync(p, Request{Key: "b", PromptTokens: 10})
+	select {
+	case g := <-smallW:
+		if g.n == nil || g.n.Config.ID != "small" {
+			t.Fatal("small newcomer got wrong node")
+		}
+	case <-time.After(100 * time.Millisecond):
+		t.Fatal("small newcomer delayed although the small node is free")
+	}
+	select {
+	case <-bigW:
+		t.Fatal("big waiter granted too early")
+	default:
+	}
+	big.rel(false)
+	waitFor(t, bigW)
+}
+
+func TestSetCapacityFailsUnfittableWaiters(t *testing.T) {
+	p := newBigSmall(t)
+	big := acquireNow(t, p, Request{PromptTokens: 500})
+	small := acquireNow(t, p, Request{PromptTokens: 10})
+	errc := make(chan error, 1)
+	go func() {
+		_, _, err := p.AcquireWait(context.Background(), "m", Request{Key: "a", PromptTokens: 500})
+		errc <- err
+	}()
+	waitQueued(t, p, 1)
+	p.SetCapacity("big", 1, 200) // no node can hold 500 tokens any more
+	select {
+	case err := <-errc:
+		if err != ErrContextTooLarge {
+			t.Fatalf("err = %v, want ErrContextTooLarge", err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("waiter not failed immediately")
+	}
+	p.mu.Lock()
+	left := p.queuedLocked("m")
+	p.mu.Unlock()
+	if left != 0 {
+		t.Fatal("queue not empty")
+	}
+	big.rel(false)
+	small.rel(false)
+}

@@ -105,7 +105,7 @@ func (p *Pool) acquire(model, id string) (*Node, func(bool)) {
 	allowed := p.authorizedSnapshot()
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	return p.pickLocked(model, id, allowed, Request{})
+	return p.pickLocked(model, id, allowed, Request{}, nil)
 }
 
 // authorizedSnapshot evaluates dynamic-node authorization without holding the pool lock.
@@ -124,13 +124,9 @@ func (p *Pool) authorizedSnapshot() map[*Node]bool {
 
 // pickLocked reserves a slot; p.mu must be held. Among nodes of the model with a free slot
 // that can hold req.PromptTokens it prefers the remembered affinity node, then the node
-// with the highest expected throughput share (tps * free fraction).
-func (p *Pool) pickLocked(model, id string, allowed map[*Node]bool, req Request) (*Node, func(bool)) {
-	return p.pickExclLocked(model, id, allowed, req, nil)
-}
-
-// pickExclLocked is pickLocked that never chooses a node in excl (nil = no exclusion).
-func (p *Pool) pickExclLocked(model, id string, allowed map[*Node]bool, req Request, excl map[*Node]bool) (*Node, func(bool)) {
+// with the highest expected throughput share (tps * free fraction). It never chooses a
+// node in excl (nil = no exclusion).
+func (p *Pool) pickLocked(model, id string, allowed map[*Node]bool, req Request, excl map[*Node]bool) (*Node, func(bool)) {
 	now := time.Now()
 	var cands []int // indexes in cursor order
 	for i := 0; i < len(p.nodes); i++ {
@@ -309,6 +305,9 @@ func (p *Pool) SetCapacity(id string, slots, ctxPerSlot int) (oldCap, newCap int
 			model, found = n.Config.Model, true
 			break
 		}
+	}
+	if found && ctxPerSlot > 0 {
+		p.failUnfitLocked(model) // a shrunken context may leave queued prompts unservable
 	}
 	p.mu.Unlock()
 	if found {

@@ -40,6 +40,9 @@ type waiter struct {
 	node    *Node
 	release func(bool)
 	granted bool
+	err     error // set instead of a grant when the waiter is failed (ErrContextTooLarge)
+	key     string
+	class   Class
 	req     Request
 	since   time.Time // enqueue time, for reservation by age
 	skips   int       // dispatches that granted a later waiter while this one was passed over
@@ -47,8 +50,18 @@ type waiter struct {
 
 const (
 	reserveAfterSkips = 8
-	reserveAfterAge   = 10 * time.Second
+	// maxReserveAfterAge caps the age-based reservation threshold.
+	maxReserveAfterAge = 10 * time.Second
 )
+
+// reserveAfterAge is how long a waiter may be passed over before it is reserved a
+// node. It is relative to the queue's MaxWait: a waiter must become protected early
+// enough (a quarter of its budget) that it can still be served before timing out, but
+// never later than 10s so large prompts are not starved on long-wait configurations.
+// Caller holds p.mu.
+func (p *Pool) reserveAfterAge() time.Duration {
+	return min(maxReserveAfterAge, p.maxWait/4)
+}
 
 // classQueue holds waiters of one class, round-robin across keys.
 type classQueue struct {
@@ -126,15 +139,6 @@ func (c *classQueue) push(key string, w *waiter) {
 	c.byKey[key] = append(c.byKey[key], w)
 }
 
-// peek returns the next waiter and its key without removing it.
-func (c *classQueue) peek() (string, *waiter) {
-	if len(c.order) == 0 {
-		return "", nil
-	}
-	k := c.order[0]
-	return k, c.byKey[k][0]
-}
-
 // pop removes the head waiter of key k and rotates k to the back of the order.
 func (c *classQueue) pop(k string) {
 	c.byKey[k] = c.byKey[k][1:]
@@ -195,31 +199,37 @@ func (p *Pool) queuedLocked(model string) int {
 
 // scanLocked lists waiters in fairness order: Interactive before Background, keys in
 // round-robin rotation, FIFO within a key.
-func (q *modelQueue) scanLocked() (ws []*waiter, keys []string, classes []Class) {
-	for _, cl := range []Class{Interactive, Background} {
+func (q *modelQueue) scanLocked() []*waiter {
+	ws := make([]*waiter, 0, q.n)
+	for cl := range q.class {
 		c := &q.class[cl]
 		for _, k := range c.order {
-			for _, w := range c.byKey[k] {
-				ws, keys, classes = append(ws, w), append(keys, k), append(classes, cl)
-			}
+			ws = append(ws, c.byKey[k]...)
 		}
 	}
-	return
+	return ws
+}
+
+// failUnfitLocked fails queued waiters of model whose prompt fits no replica any more
+// (SetCapacity shrank the per-slot context) with ErrContextTooLarge; p.mu must be held.
+func (p *Pool) failUnfitLocked(model string) {
+	q := p.queues[model]
+	if q == nil || q.n == 0 {
+		return
+	}
+	for _, w := range q.scanLocked() {
+		if p.anyFitsLocked(model, w.req.PromptTokens) {
+			continue
+		}
+		q.class[w.class].remove(w.key, w)
+		q.n--
+		w.err = ErrContextTooLarge
+		close(w.ready)
+	}
+	p.armLocked(model, q)
 }
 
 // dispatch hands free slots to queued waiters.
-//
-// Algorithm (no head-of-line blocking): waiters are scanned in fairness order
-// (Interactive before Background, round-robin across keys, FIFO within a key) and the
-// slot goes to the FIRST waiter that can use some currently free node; waiters that fit
-// no free node (e.g. a prompt needing the only big-context node, which is busy) are
-// skipped but stay queued, and every skipped waiter's skip counter is incremented.
-// Anti-starvation: a waiter skipped more than reserveAfterSkips times or waiting longer
-// than reserveAfterAge is "reserved". A non-reserved waiter may then not take any node
-// the reserved waiter could use (it fits there) of equal or higher priority class, so
-// such a node is kept for it until it frees; reserved waiters themselves are never
-// restricted. Grant and removal happen under p.mu, so cancel handoff (abandon checks
-// granted under the same lock) and slot accounting are unchanged.
 func (p *Pool) dispatch(model string) {
 	p.mu.Lock()
 	q := p.queues[model]
@@ -231,17 +241,45 @@ func (p *Pool) dispatch(model string) {
 	allowed := p.authorizedSnapshot()
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	p.dispatchLocked(model, allowed)
+}
+
+// dispatchLocked grants free slots to queued waiters and re-arms the wake-up timer;
+// p.mu must be held.
+//
+// Algorithm (no head-of-line blocking): waiters are scanned in fairness order
+// (Interactive before Background, round-robin across keys, FIFO within a key) and the
+// slot goes to the FIRST waiter that can use some currently free node; waiters that fit
+// no free node (e.g. a prompt needing the only big-context node, which is busy) are
+// skipped but stay queued, and every skipped waiter's skip counter is incremented.
+// Anti-starvation: a waiter skipped more than reserveAfterSkips times or waiting longer
+// than reserveAfterAge() is "reserved". A non-reserved waiter may then not take any node
+// the reserved waiter could use (it fits there) of equal or higher priority class, so
+// such a node is kept for it until it frees; reserved waiters themselves are never
+// restricted. The reserved-node sets are built once per call and only rebuilt after a
+// reserved waiter was granted. Grant and removal happen under p.mu, so cancel handoff
+// (abandon checks granted under the same lock) and slot accounting are unchanged.
+func (p *Pool) dispatchLocked(model string, allowed map[*Node]bool) {
+	q := p.queues[model]
+	if q == nil {
+		return
+	}
 	defer p.armLocked(model, q)
+	var reserved [2]map[*Node]bool // reserved[cl]: nodes usable by reserved waiters of class <= cl
+	isRes := map[*waiter]bool{}
+	build := true
 	for q.n > 0 {
-		ws, keys, classes := q.scanLocked()
-		now := time.Now()
-		// reserved[cl]: nodes usable by reserved waiters of class <= cl.
-		var reserved [2]map[*Node]bool
-		isRes := make([]bool, len(ws))
-		for i, w := range ws {
-			if w.skips > reserveAfterSkips || now.Sub(w.since) > reserveAfterAge {
-				isRes[i] = true
-				for cl := classes[i]; cl <= Background; cl++ {
+		ws := q.scanLocked()
+		if build {
+			build = false
+			reserved, isRes = [2]map[*Node]bool{}, map[*waiter]bool{}
+			now, age := time.Now(), p.reserveAfterAge()
+			for _, w := range ws {
+				if w.skips <= reserveAfterSkips && now.Sub(w.since) <= age {
+					continue
+				}
+				isRes[w] = true
+				for cl := w.class; cl <= Background; cl++ {
 					if reserved[cl] == nil {
 						reserved[cl] = map[*Node]bool{}
 					}
@@ -258,10 +296,10 @@ func (p *Pool) dispatch(model string) {
 		var release func(bool)
 		for i, w := range ws {
 			var excl map[*Node]bool
-			if !isRes[i] {
-				excl = reserved[classes[i]]
+			if !isRes[w] {
+				excl = reserved[w.class]
 			}
-			if node, release = p.pickExclLocked(model, "", allowed, w.req, excl); node != nil {
+			if node, release = p.pickLocked(model, "", allowed, w.req, excl); node != nil {
 				granted = i
 				break
 			}
@@ -272,20 +310,21 @@ func (p *Pool) dispatch(model string) {
 		for _, w := range ws[:granted] {
 			w.skips++
 		}
-		w, k, cl := ws[granted], keys[granted], classes[granted]
-		c := &q.class[cl]
-		if c.byKey[k][0] == w {
-			c.pop(k)
+		w := ws[granted]
+		c := &q.class[w.class]
+		if c.byKey[w.key][0] == w {
+			c.pop(w.key)
 		} else {
-			c.remove(k, w)
-			c.dropKey(k) // rotate the key to the back of the order
-			if len(c.byKey[k]) > 0 {
-				c.order = append(c.order, k)
+			c.remove(w.key, w)
+			c.dropKey(w.key) // rotate the key to the back of the order
+			if len(c.byKey[w.key]) > 0 {
+				c.order = append(c.order, w.key)
 			}
 		}
 		q.n--
 		w.node, w.release, w.granted = node, release, true
 		close(w.ready)
+		build = isRes[w]
 	}
 }
 
@@ -311,7 +350,7 @@ func (p *Pool) AcquireWait(ctx context.Context, model string, req Request) (*Nod
 		blocked = q.n > 0
 	}
 	if !blocked {
-		if n, rel := p.pickLocked(model, "", allowed, req); n != nil {
+		if n, rel := p.pickLocked(model, "", allowed, req, nil); n != nil {
 			p.mu.Unlock()
 			return n, rel, nil
 		}
@@ -329,10 +368,12 @@ func (p *Pool) AcquireWait(ctx context.Context, model string, req Request) (*Nod
 		p.mu.Unlock()
 		return nil, nil, ErrQueueFull
 	}
-	w := &waiter{ready: make(chan struct{}), req: req, since: time.Now()}
+	w := &waiter{ready: make(chan struct{}), key: req.Key, class: cl, req: req, since: time.Now()}
 	q.class[cl].push(req.Key, w)
 	q.n++
-	p.armLocked(model, q)
+	// Blocked newcomers must not wait for the next release/timer: a free node that fits
+	// them may exist even though a higher-priority waiter is queued for another node.
+	p.dispatchLocked(model, allowed)
 	wait := p.maxWait
 	p.mu.Unlock()
 
@@ -341,6 +382,9 @@ func (p *Pool) AcquireWait(ctx context.Context, model string, req Request) (*Nod
 	for {
 		select {
 		case <-w.ready:
+			if w.err != nil {
+				return nil, nil, w.err
+			}
 			return w.node, w.release, nil
 		case <-ctx.Done():
 			return p.abandon(model, cl, req.Key, w, ctx.Err())
