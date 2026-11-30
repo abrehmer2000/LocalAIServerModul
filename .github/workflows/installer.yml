@@ -127,7 +127,7 @@ jobs:
           "$programs/ki-basis-launcher" --status | tee "$RUNNER_TEMP/status.json"
           test "$(grep -c '"running"' "$RUNNER_TEMP/status.json")" = 2
           if [ "$RUNNER_OS" = Linux ]; then
-            grep -q "Exec=\"$programs/ki-basis\"" "$HOME/.local/share/applications/ki-basis.desktop"
+            grep -q "Exec=\"$programs/ki-basis-launcher\"" "$HOME/.local/share/applications/ki-basis.desktop"
           else
             plutil -lint "$HOME/${{ matrix.root }}/Contents/Info.plist"
           fi
@@ -235,28 +235,91 @@ jobs:
           if ($left) { $left | Format-Table Id, Path; throw 'processes left running' }
 
   # The second role: only the agent interface, for connecting to a Zentrale
-  # elsewhere. One system suffices; the role shares all platform code.
+  # elsewhere. Windows matters most here: the agent runs detached there.
   agent-role:
-    name: Role "connect to a Zentrale" (ubuntu-latest)
-    runs-on: ubuntu-latest
+    name: Role "connect to a Zentrale" (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            start: KI-Basis installieren (Linux).sh
+            programs: .local/share/KI-Basis # below $HOME
+            root: .local/share/KI-Basis
+            data: .config/KI-Basis
+            cache: .cache/KI-Basis
+          - os: macos-latest
+            start: KI-Basis installieren (Mac).command
+            programs: Applications/KI-Basis.app/Contents/MacOS
+            root: Applications/KI-Basis.app
+            data: Library/Application Support/KI-Basis
+            cache: Library/Caches/KI-Basis
+          - os: windows-latest
+            start: KI-Basis installieren (Windows).cmd
+    runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
-      - name: Install from the download with the agent role
+      - name: Create the archive GitHub serves as "Download ZIP"
+        shell: bash
+        run: git archive --format=zip --prefix='KI Basis (Download)/' -o "$RUNNER_TEMP/source.zip" HEAD
+
+      # ---------- Linux and macOS ----------
+      - name: Install with the agent role
+        if: runner.os != 'Windows'
         run: |
-          git archive --format=zip --prefix='KI Basis (Download)/' -o "$RUNNER_TEMP/source.zip" HEAD
-          unzip -q "$RUNNER_TEMP/source.zip" -d "$RUNNER_TEMP/user"
-          "$RUNNER_TEMP/user/KI Basis (Download)/installer/KI-Basis installieren (Linux).sh" -unattended -role agent < /dev/null
+          if [ "$RUNNER_OS" = macOS ]; then ditto -x -k "$RUNNER_TEMP/source.zip" "$RUNNER_TEMP/user"
+          else unzip -q "$RUNNER_TEMP/source.zip" -d "$RUNNER_TEMP/user"; fi
+          "$RUNNER_TEMP/user/KI Basis (Download)/installer/${{ matrix.start }}" -unattended -role agent < /dev/null
       - name: Only the agent runs
+        if: runner.os != 'Windows'
         run: |
-          status=$("$HOME/.local/share/KI-Basis/ki-basis-launcher" --status)
+          status=$("$HOME/${{ matrix.programs }}/ki-basis-launcher" --status)
           echo "$status"
           echo "$status" | grep -q '"name": "agent"'
           if echo "$status" | grep -q zentrale; then echo "Zentrale runs in the agent role"; exit 1; fi
-          test -f "$HOME/.config/KI-Basis/agent/.ui-session.json"
-      - name: Uninstall and check that nothing is left
+          test -f "$HOME/${{ matrix.data }}/agent/.ui-session.json"
+      - name: Uninstall with data and check that nothing is left
+        if: runner.os != 'Windows'
         run: |
-          "$HOME/.local/share/KI-Basis/ki-basis-installer" -uninstall -unattended -remove-data
+          "$HOME/${{ matrix.programs }}/ki-basis-installer" -uninstall -unattended -remove-data
           if pgrep -fl "ki-basis|llama-server"; then echo "processes left running"; exit 1; fi
-          for gone in "$HOME/.local/share/KI-Basis" "$HOME/.config/KI-Basis" "$HOME/.cache/KI-Basis"; do
+          for gone in "$HOME/${{ matrix.root }}" "$HOME/${{ matrix.data }}" "$HOME/${{ matrix.cache }}"; do
             if [ -e "$gone" ]; then echo "left behind: $gone"; exit 1; fi
           done
+
+      # ---------- Windows ----------
+      - name: Unpack (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: Expand-Archive -LiteralPath "$env:RUNNER_TEMP\source.zip" -DestinationPath "$env:RUNNER_TEMP\user"
+      - name: Install with the agent role (Windows)
+        if: runner.os == 'Windows'
+        shell: cmd
+        run: |
+          call "%RUNNER_TEMP%\user\KI Basis (Download)\installer\${{ matrix.start }}" -unattended -role agent < NUL
+          if errorlevel 1 exit /b 1
+      - name: Only the agent runs (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Continue'
+          $programs = Join-Path $env:LOCALAPPDATA 'Programs\KI-Basis'
+          $statusFile = Join-Path $env:RUNNER_TEMP 'status.json'
+          $launcher = Start-Process -FilePath "$programs\ki-basis-launcher.exe" -ArgumentList '--status' -Wait -PassThru -NoNewWindow -RedirectStandardOutput $statusFile
+          Get-Content $statusFile
+          $names = @((Get-Content $statusFile -Raw | ConvertFrom-Json).services | ForEach-Object name)
+          if ($launcher.ExitCode -ne 0 -or ($names -join ',') -ne 'agent') { throw "services: $($names -join ',')" }
+          if (-not (Test-Path (Join-Path $env:APPDATA 'KI-Basis\agent\.ui-session.json'))) { throw 'agent interface not running' }
+      - name: Uninstall with data and check that nothing is left (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $programs = Join-Path $env:LOCALAPPDATA 'Programs\KI-Basis'
+          & "$programs\ki-basis-installer.exe" -uninstall -unattended -remove-data
+          if ($LASTEXITCODE -ne 0) { throw 'uninstall failed' }
+          for ($i = 0; $i -lt 60 -and (Test-Path $programs); $i++) { Start-Sleep -Seconds 1 }
+          foreach ($path in $programs, (Join-Path $env:APPDATA 'KI-Basis'), (Join-Path $env:LOCALAPPDATA 'KI-Basis')) {
+            if (Test-Path $path) { throw "left behind: $path" }
+          }
+          $left = Get-Process -Name 'ki-basis*', 'llama-server' -ErrorAction SilentlyContinue
+          if ($left) { $left | Format-Table Id, Path; throw 'processes left running' }
