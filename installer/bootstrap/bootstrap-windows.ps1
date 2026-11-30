@@ -113,13 +113,12 @@ function Install-Toolchain($Lock, [string] $CacheDir) {
     return $goBinary
 }
 
-# The environment matches internal/gobuild/settings.go; a Go test checks that
-# every variable set there is set here as well. An empty value removes the
-# variable, which Go treats like an empty setting.
-function Set-HermeticGoEnvironment {
-    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '',
-        Justification = 'Changes only variables of this short-lived process; -WhatIf would have no meaning.')]
-    param([string] $CacheDir)
+# Runs a Go command with the environment of internal/gobuild/settings.go; a
+# Go test checks that every variable set there is set here as well. The
+# variables apply to that command only and are restored afterwards: the
+# installer started later must see the user's real APPDATA and HOME. An
+# empty value removes a variable, which Go treats like an empty setting.
+function Invoke-HermeticGo([string] $GoBinary, [string[]] $Arguments, [string] $CacheDir, [string] $FailureMessage) {
 
     $settings = @(
         'GOOS=', 'GOARCH=', 'CGO_ENABLED=0', 'GOTOOLCHAIN=local', 'GOENV=off', 'GOWORK=off',
@@ -128,11 +127,24 @@ function Set-HermeticGoEnvironment {
         "GOMODCACHE=$(Join-Path $CacheDir 'gomodcache')",
         "GOCACHE=$(Join-Path $CacheDir 'gocache')",
         'GOPROXY=https://proxy.golang.org', 'GOSUMDB=sum.golang.org',
-        'GOPRIVATE=', 'GONOPROXY=', 'GONOSUMDB=', 'GOINSECURE=', 'GOEXPERIMENT='
+        'GOPRIVATE=', 'GONOPROXY=', 'GONOSUMDB=', 'GOINSECURE=', 'GOEXPERIMENT=',
+        "HOME=$(Join-Path $CacheDir 'home')",
+        "XDG_CONFIG_HOME=$(Join-Path $CacheDir 'home\.config')",
+        "APPDATA=$(Join-Path $CacheDir 'home\AppData')"
     )
-    foreach ($setting in $settings) {
-        $name, $value = $setting -split '=', 2
-        [Environment]::SetEnvironmentVariable($name, $value, 'Process')
+    $saved = @{}
+    try {
+        foreach ($setting in $settings) {
+            $name, $value = $setting -split '=', 2
+            $saved[$name] = [Environment]::GetEnvironmentVariable($name, 'Process')
+            [Environment]::SetEnvironmentVariable($name, $value, 'Process')
+        }
+        Invoke-Native $GoBinary $Arguments $FailureMessage
+    }
+    finally {
+        foreach ($name in $saved.Keys) {
+            [Environment]::SetEnvironmentVariable($name, $saved[$name], 'Process')
+        }
     }
 }
 
@@ -150,9 +162,8 @@ function Initialize-Installer([bool] $Unattended) {
     $goBinary = Install-Toolchain $lock $cacheDir
 
     Write-Host 'Der Installer wird vorbereitet ...'
-    Set-HermeticGoEnvironment $cacheDir
     $installerBinary = Join-Path $cacheDir 'bin\ki-basis-installer.exe'
-    Invoke-Native $goBinary @('build', '-C', $installerDir, '-o', $installerBinary, './cmd/installer') `
+    Invoke-HermeticGo $goBinary @('build', '-C', $installerDir, '-o', $installerBinary, './cmd/installer') $cacheDir `
         'Der Installer konnte nicht gebaut werden.'
 
     $arguments = @('-source', $sourceDir, '-go', $goBinary, '-cache', $cacheDir)

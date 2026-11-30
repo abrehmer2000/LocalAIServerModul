@@ -173,7 +173,8 @@ build_installer() {
 			GOFLAGS='-trimpath -modcacherw' GOROOT='' \
 			GOPATH="$cache_dir/gopath" GOMODCACHE="$cache_dir/gomodcache" GOCACHE="$cache_dir/gocache" \
 			GOPROXY=https://proxy.golang.org GOSUMDB=sum.golang.org \
-			GOPRIVATE='' GONOPROXY='' GONOSUMDB='' GOINSECURE='' GOEXPERIMENT=''
+			GOPRIVATE='' GONOPROXY='' GONOSUMDB='' GOINSECURE='' GOEXPERIMENT='' \
+			HOME="$cache_dir/home" XDG_CONFIG_HOME="$cache_dir/home/.config" APPDATA="$cache_dir/home/AppData"
 		"$go_binary" build -C "$installer_dir" -o "$installer_binary" ./cmd/installer
 	) || fail "Der Installer konnte nicht gebaut werden."
 }
