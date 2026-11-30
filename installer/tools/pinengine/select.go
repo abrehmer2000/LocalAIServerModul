@@ -30,15 +30,17 @@ type rule struct {
 
 // rules lists the builds the installer offers. The first file of a variant
 // contains llama-server. Names follow llama.cpp's release workflow, e.g.
-// llama-b6500-bin-macos-arm64.zip; .tar.gz is accepted as well.
+// llama-b12858-bin-macos-arm64.tar.gz or llama-b12858-bin-win-cpu-x64.zip.
 var rules = []rule{
 	{id: "macos-arm64-metal", platform: platform.DarwinARM64, accelerator: engine.Metal, pick: single(`macos-arm64`)},
 	{id: "macos-x64-cpu", platform: platform.DarwinAMD64, accelerator: engine.CPU, pick: single(`macos-x64`)},
 	{id: "linux-x64-cpu", platform: platform.LinuxAMD64, accelerator: engine.CPU, pick: single(`ubuntu-x64`)},
+	{id: "linux-x64-cuda", platform: platform.LinuxAMD64, accelerator: engine.CUDA, optional: true, pick: cuda12("ubuntu")},
 	{id: "linux-x64-vulkan", platform: platform.LinuxAMD64, accelerator: engine.Vulkan, optional: true, pick: single(`ubuntu-vulkan-x64`)},
 	{id: "linux-arm64-cpu", platform: platform.LinuxARM64, accelerator: engine.CPU, optional: true, pick: single(`ubuntu-arm64`)},
+	{id: "linux-arm64-vulkan", platform: platform.LinuxARM64, accelerator: engine.Vulkan, optional: true, pick: single(`ubuntu-vulkan-arm64`)},
 	{id: "windows-x64-cpu", platform: platform.WindowsAMD64, accelerator: engine.CPU, pick: single(`win-cpu-x64`)},
-	{id: "windows-x64-cuda", platform: platform.WindowsAMD64, accelerator: engine.CUDA, optional: true, pick: cuda12},
+	{id: "windows-x64-cuda", platform: platform.WindowsAMD64, accelerator: engine.CUDA, optional: true, pick: cuda12("win")},
 	{id: "windows-arm64-cpu", platform: platform.WindowsARM64, accelerator: engine.CPU, optional: true, pick: single(`win-cpu-arm64`)},
 }
 
@@ -56,37 +58,39 @@ func single(suffix string) func([]asset) ([]asset, bool) {
 	}
 }
 
-var (
-	cudaBuild   = regexp.MustCompile(`^llama-b[0-9]+-bin-win-cuda-12\.([0-9]+)-x64\.zip$`)
-	cudaRuntime = regexp.MustCompile(`^cudart-llama-bin-win-cuda-12\.([0-9]+)-x64\.zip$`)
-)
-
-// cuda12 picks the newest CUDA 12 build together with the CUDA runtime of
-// the same version. CUDA 12 runs on every driver since 2022; CUDA 13 builds
-// would exclude older drivers.
-func cuda12(assets []asset) ([]asset, bool) {
-	builds, runtimes := map[int]asset{}, map[int]asset{}
-	for _, a := range assets {
-		if m := cudaBuild.FindStringSubmatch(a.Name); m != nil {
-			minor, _ := strconv.Atoi(m[1])
-			builds[minor] = a
+// cuda12 picks the newest x64 CUDA 12 build for system ("win" or "ubuntu")
+// together with the CUDA runtime archive of the same version. CUDA 12 runs
+// on drivers since 2022 and on older GPUs that CUDA 13 no longer supports.
+// Runtime archives are named "cudart-llama-bin-win-cuda-12.4-x64.zip" or
+// "cudart-llama-b12858-bin-ubuntu-cuda-12.8-x64.tar.gz".
+func cuda12(system string) func([]asset) ([]asset, bool) {
+	suffix := `-bin-` + regexp.QuoteMeta(system) + `-cuda-12\.([0-9]+)-x64\.(?:zip|tar\.gz)$`
+	build := regexp.MustCompile(`^llama-b[0-9]+` + suffix)
+	cudaRuntime := regexp.MustCompile(`^cudart-llama(?:-b[0-9]+)?` + suffix)
+	return func(assets []asset) ([]asset, bool) {
+		builds, runtimes := map[int]asset{}, map[int]asset{}
+		for _, a := range assets {
+			if m := build.FindStringSubmatch(a.Name); m != nil {
+				minor, _ := strconv.Atoi(m[1])
+				builds[minor] = a
+			}
+			if m := cudaRuntime.FindStringSubmatch(a.Name); m != nil {
+				minor, _ := strconv.Atoi(m[1])
+				runtimes[minor] = a
+			}
 		}
-		if m := cudaRuntime.FindStringSubmatch(a.Name); m != nil {
-			minor, _ := strconv.Atoi(m[1])
-			runtimes[minor] = a
+		var minors []int
+		for minor := range builds {
+			if _, ok := runtimes[minor]; ok {
+				minors = append(minors, minor)
+			}
 		}
-	}
-	var minors []int
-	for minor := range builds {
-		if _, ok := runtimes[minor]; ok {
-			minors = append(minors, minor)
+		if len(minors) == 0 {
+			return nil, false
 		}
+		newest := slices.Max(minors)
+		return []asset{builds[newest], runtimes[newest]}, true
 	}
-	if len(minors) == 0 {
-		return nil, false
-	}
-	newest := slices.Max(minors)
-	return []asset{builds[newest], runtimes[newest]}, true
 }
 
 // manifestFor applies rules to the assets of release.

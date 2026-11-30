@@ -121,8 +121,9 @@ type release struct {
 }
 
 // fetchRelease returns the tag and files of the named release, or of the
-// newest published numbered build when tag is empty. GitHub's "latest"
-// release is not used: llama.cpp also publishes releases without builds.
+// newest numbered build when tag is empty. GitHub's "latest" release is not
+// used: llama.cpp also publishes releases without builds. Prereleases are
+// accepted because llama.cpp marks every numbered build as one.
 func fetchRelease(ctx context.Context, tag string) (string, []asset, error) {
 	if tag != "" {
 		var r release
@@ -136,7 +137,7 @@ func fetchRelease(ctx context.Context, tag string) (string, []asset, error) {
 		return "", nil, err
 	}
 	for _, r := range recent {
-		if !r.Draft && !r.Prerelease && engine.IsReleaseTag(r.Tag) {
+		if !r.Draft && engine.IsReleaseTag(r.Tag) {
 			return r.Tag, r.Assets, nil
 		}
 	}

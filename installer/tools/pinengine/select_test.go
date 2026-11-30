@@ -43,7 +43,7 @@ func TestManifestForRequiredBuildsOnly(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(m.Variants) != 4 || len(skipped) != 4 {
+	if len(m.Variants) != 4 || len(skipped) != len(rules)-4 {
 		t.Fatalf("variants %v, skipped %v", variantIDs(m), skipped)
 	}
 }
@@ -53,19 +53,25 @@ func TestManifestForPairsNewestCUDA12BuildWithItsRuntime(t *testing.T) {
 		fakeAsset("llama-b6500-bin-win-cuda-12.4-x64.zip"),
 		fakeAsset("cudart-llama-bin-win-cuda-12.4-x64.zip"),
 		fakeAsset("llama-b6500-bin-win-cuda-12.8-x64.zip"), // no matching runtime
-		fakeAsset("llama-b6500-bin-win-cuda-13.1-x64.zip"),
-		fakeAsset("cudart-llama-bin-win-cuda-13.1-x64.zip"),
+		fakeAsset("llama-b6500-bin-win-cuda-13.5-x64.zip"),
+		fakeAsset("cudart-llama-bin-win-cuda-13.5-x64.zip"),
+		fakeAsset("llama-b6500-bin-ubuntu-cuda-12.8-x64.tar.gz"),
+		fakeAsset("cudart-llama-b6500-bin-ubuntu-cuda-12.8-x64.tar.gz"),
+		fakeAsset("llama-b6500-bin-ubuntu-cuda-13.5-arm64.tar.gz"),
 	)
 	m, _, err := manifestFor("b6500", assets)
 	if err != nil {
 		t.Fatal(err)
 	}
-	cuda, ok := variantIDs(m)["windows-x64-cuda"]
-	if !ok || len(cuda.Archives) != 2 {
-		t.Fatalf("cuda variant %+v", cuda)
+	want := map[string][2]string{
+		"windows-x64-cuda": {"llama-b6500-bin-win-cuda-12.4-x64.zip", "cudart-llama-bin-win-cuda-12.4-x64.zip"},
+		"linux-x64-cuda":   {"llama-b6500-bin-ubuntu-cuda-12.8-x64.tar.gz", "cudart-llama-b6500-bin-ubuntu-cuda-12.8-x64.tar.gz"},
 	}
-	if !strings.HasSuffix(cuda.Archives[0].URL, "win-cuda-12.4-x64.zip") || !strings.HasSuffix(cuda.Archives[1].URL, "cudart-llama-bin-win-cuda-12.4-x64.zip") {
-		t.Fatalf("picked %s + %s", cuda.Archives[0].URL, cuda.Archives[1].URL)
+	for id, files := range want {
+		v, ok := variantIDs(m)[id]
+		if !ok || len(v.Archives) != 2 || v.Archives[0].FileName() != files[0] || v.Archives[1].FileName() != files[1] {
+			t.Errorf("%s: %+v, want %v", id, v, files)
+		}
 	}
 }
 
