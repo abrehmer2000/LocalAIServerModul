@@ -644,3 +644,26 @@ html {
     scroll-behavior: auto;
   }
 }
+
+.node-detail {
+  grid-column: 1 / -1;
+  font-size: 11px;
+}
+.scaling-row {
+  padding: 10px 0;
+  border-bottom: 1px solid #edf0e9;
+  font-size: 12px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+}
+.scaling-hint {
+  flex-basis: 100%;
+  margin: 0;
+  font-weight: 650;
+  color: #8a5a00;
+}
+.launch-field {
+  display: block;
+  margin: 6px 0;
+}

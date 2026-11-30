@@ -140,8 +140,10 @@ func (s *Service) action(w http.ResponseWriter, r *http.Request) {
 	var in struct {
 		Action string `json:"action"`
 		GPU    string `json:"gpu"`
+		Slots  int    `json:"slots"`
+		Ctx    int    `json:"ctx_per_slot"`
 	}
-	if decode(w, r, &in) != nil || (in.Action != "download" && in.Action != "start" && in.Action != "stop") || (in.GPU != "" && in.GPU != "auto" && in.GPU != "cpu") {
+	if decode(w, r, &in) != nil || in.Slots < 0 || in.Slots > 64 || (in.Ctx != 0 && (in.Ctx < 512 || in.Ctx > 131072)) || (in.Action != "download" && in.Action != "start" && in.Action != "stop") || (in.GPU != "" && in.GPU != "auto" && in.GPU != "cpu") {
 		deny(w, 400)
 		return
 	}
@@ -165,7 +167,7 @@ func (s *Service) action(w http.ResponseWriter, r *http.Request) {
 		respond(w, 409, map[string]string{"error": "outbound_agent_required"})
 		return
 	}
-	p := management.Plan{Generation: randomID("op_"), Action: in.Action, GPU: in.GPU}
+	p := management.Plan{Generation: randomID("op_"), Action: in.Action, GPU: in.GPU, Slots: in.Slots, CtxPerSlot: in.Ctx}
 	if p.GPU == "" {
 		p.GPU = "auto"
 	}

@@ -1,4 +1,48 @@
 "use strict";
+// SCALING-BEGIN (pure helpers; also exercised by scripts/dashboard_scaling_test.cjs)
+function scalingUpdate(streaks, nodes) {
+  const byModel = new Map();
+  for (const n of nodes || []) {
+    const m = byModel.get(n.model) || {
+      model: n.model,
+      active: 0,
+      capacity: 0,
+      queued: 0,
+      total: 0,
+      ready: 0,
+    };
+    m.total++;
+    if (n.state === "ready") {
+      m.ready++;
+      m.active += n.active || 0;
+      m.capacity += n.capacity || 0;
+    }
+    m.queued = Math.max(m.queued, n.queued || 0); // per model, never summed
+    byModel.set(n.model, m);
+  }
+  const next = {};
+  const rows = [];
+  for (const m of byModel.values()) {
+    const old = streaks[m.model] || { q: 0, u: 0 };
+    const util = m.capacity > 0 ? m.active / m.capacity : 0;
+    const q = m.queued > 0 ? old.q + 1 : 0;
+    const u = m.capacity > 0 && util >= 0.8 ? old.u + 1 : 0;
+    next[m.model] = { q, u };
+    let hint = "";
+    if (m.total > 0 && m.ready === 0) {
+      hint = "Kein Server für " + m.model + " bereit.";
+    } else if (q >= 3 || u >= 3) {
+      hint =
+        "Anfragen warten – ein weiterer Server für " +
+        m.model +
+        " würde die Wartezeit senken.";
+    }
+    rows.push({ ...m, util, hint });
+  }
+  rows.sort((a, b) => a.model.localeCompare(b.model));
+  return { streaks: next, rows };
+}
+// SCALING-END
 (() => {
   const byId = (id) => document.getElementById(id);
   let startupFragment = location.hash;
@@ -14,6 +58,87 @@
   let setupStep = 0;
   let setupNode = "";
   let latestOverview = null;
+  let scalingStreaks = {};
+  const backendLabels = {
+    cpu: "CPU",
+    cuda: "NVIDIA CUDA",
+    rocm: "AMD ROCm",
+    metal: "Apple Metal",
+    vulkan: "Vulkan",
+  };
+  const dash = "–";
+  const gib = (b) => (b > 0 ? (b / 1073741824).toFixed(1) + " GiB" : dash);
+  const ctxLabel = (n) =>
+    n >= 1024 ? Math.round(n / 1024) + "k" : n > 0 ? String(n) : dash;
+  const ctxOptions = [
+    [0, "Automatisch (empfohlen)"],
+    [8192, "8k (kurze Anfragen)"],
+    [32768, "32k (Claude Code, Agenten)"],
+    [65536, "64k"],
+    [131072, "128k"],
+  ];
+  const slotOptions = [
+    [0, "Automatisch"],
+    [1, "1"],
+    [2, "2"],
+    [4, "4"],
+    [8, "8"],
+    [16, "16"],
+  ];
+  const launchHelp =
+    "Mehr Kontext oder mehr Slots benötigen mehr Speicher. Claude Code braucht mindestens 32k Kontext pro Slot.";
+  function launchSelect(aria, options, key, planned) {
+    const select = document.createElement("select");
+    select.setAttribute("aria-label", aria);
+    for (const [value, label] of options) {
+      const option = document.createElement("option");
+      option.value = String(value);
+      option.textContent = label;
+      select.append(option);
+    }
+    select.value = String(gpuChoices.get(key) ?? planned ?? 0);
+    if (select.selectedIndex < 0) select.value = "0";
+    select.addEventListener("change", () => gpuChoices.set(key, select.value));
+    return select;
+  }
+  function labelled(text, control) {
+    const wrap = document.createElement("label");
+    wrap.className = "launch-field";
+    wrap.append(document.createTextNode(text + " "), control);
+    return wrap;
+  }
+  function renderScaling(nodes) {
+    const result = scalingUpdate(scalingStreaks, nodes);
+    scalingStreaks = result.streaks;
+    const box = byId("scaling");
+    box.replaceChildren();
+    byId("scaling-panel").hidden = !result.rows.length;
+    for (const m of result.rows) {
+      const row = document.createElement("div");
+      row.className = "scaling-row";
+      const label = document.createElement("strong");
+      label.textContent = m.model;
+      const stats = document.createElement("span");
+      stats.textContent =
+        (m.capacity > 0 ? Math.round(m.util * 100) + " % ausgelastet" : dash) +
+        " · " +
+        m.queued +
+        " wartend · " +
+        m.ready +
+        " / " +
+        m.total +
+        " Server bereit";
+      row.append(label, stats);
+      if (m.hint) {
+        const hint = document.createElement("p");
+        hint.className = "scaling-hint";
+        hint.setAttribute("role", "status");
+        hint.textContent = m.hint;
+        row.append(hint);
+      }
+      box.append(row);
+    }
+  }
   const gpuChoices = new Map();
   const pendingActions = new Set();
   const message = (text, error = false) => {
@@ -149,8 +274,35 @@
             configured: "Statisch konfiguriert",
           }[node.state] || "Unbekannt";
         row.append(name, capacity, state);
+        const report =
+          latestOverview?.devices?.find((d) => d.id === node.id)?.report || {};
+        const detail = document.createElement("div");
+        detail.className = "node-detail muted";
+        detail.textContent = [
+          "Backend: " + (backendLabels[report.backend] || dash),
+          "GPU: " + (report.gpu || dash),
+          "RAM: " + gib(report.ram_bytes),
+          "VRAM: " + gib(report.vram_bytes),
+          "Slots × Kontext: " +
+            (report.slots > 0 && report.ctx_per_slot > 0
+              ? report.slots + " × " + ctxLabel(report.ctx_per_slot)
+              : node.ctx_per_slot > 0
+                ? ctxLabel(node.ctx_per_slot) + " pro Slot"
+                : dash),
+          "Aktiv/Kapazität: " + node.active + " / " + node.capacity,
+          "Wartend: " + (node.queued || 0),
+          "Tempo: " +
+            (node.tokens_per_second > 0
+              ? node.tokens_per_second.toFixed(1) + " Token/s"
+              : report.decode_tps > 0
+                ? report.decode_tps.toFixed(1) + " Token/s"
+                : dash),
+          "Engine: " + (report.engine_version || dash),
+        ].join(" · ");
+        row.append(detail);
         byId("nodes").append(row);
       }
+      renderScaling(data.nodes);
       await loadAdmin(currentSession);
       message(
         "Status geladen · " +
@@ -406,6 +558,26 @@
             gpuChoices.set(device.id, mode.value),
           );
           card.append(mode);
+          const ctxSel = launchSelect(
+            "Kontext pro Slot auf " + device.id,
+            ctxOptions,
+            "ctx:" + device.id,
+            device.plan?.ctx_per_slot,
+          );
+          const slotSel = launchSelect(
+            "Parallele Anfragen (Slots) auf " + device.id,
+            slotOptions,
+            "slots:" + device.id,
+            device.plan?.slots,
+          );
+          const help = document.createElement("p");
+          help.className = "muted";
+          help.textContent = launchHelp;
+          card.append(
+            labelled("Kontext pro Slot", ctxSel),
+            labelled("Parallele Anfragen (Slots)", slotSel),
+            help,
+          );
           const actions = document.createElement("div");
           actions.className = "actions";
           for (const [action, label] of [
@@ -425,7 +597,12 @@
               try {
                 await adminRequest(
                   "/admin/nodes/" + encodeURIComponent(device.id) + "/action",
-                  { action, gpu: mode.value },
+                  {
+                    action,
+                    gpu: mode.value,
+                    ctx_per_slot: Number(ctxSel.value),
+                    slots: Number(slotSel.value),
+                  },
                 );
                 if (s === session)
                   byId("admin-message").textContent =
