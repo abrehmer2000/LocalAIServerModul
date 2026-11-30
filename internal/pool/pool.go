@@ -126,12 +126,17 @@ func (p *Pool) authorizedSnapshot() map[*Node]bool {
 // that can hold req.PromptTokens it prefers the remembered affinity node, then the node
 // with the highest expected throughput share (tps * free fraction).
 func (p *Pool) pickLocked(model, id string, allowed map[*Node]bool, req Request) (*Node, func(bool)) {
+	return p.pickExclLocked(model, id, allowed, req, nil)
+}
+
+// pickExclLocked is pickLocked that never chooses a node in excl (nil = no exclusion).
+func (p *Pool) pickExclLocked(model, id string, allowed map[*Node]bool, req Request, excl map[*Node]bool) (*Node, func(bool)) {
 	now := time.Now()
 	var cands []int // indexes in cursor order
 	for i := 0; i < len(p.nodes); i++ {
 		j := (p.cursor + i) % len(p.nodes)
 		n := p.nodes[j]
-		if (id == "" && n.Config.Model != model) || (id != "" && n.Config.ID != id) || (n.dynamic && (!n.ready || !now.Before(n.leaseUntil) || !allowed[n])) || n.active >= n.Config.Capacity || now.Before(n.failedUntil) || !n.fits(req.PromptTokens) {
+		if (id == "" && n.Config.Model != model) || (id != "" && n.Config.ID != id) || (n.dynamic && (!n.ready || !now.Before(n.leaseUntil) || !allowed[n])) || n.active >= n.Config.Capacity || now.Before(n.failedUntil) || !n.fits(req.PromptTokens) || excl[n] {
 			continue
 		}
 		cands = append(cands, j)

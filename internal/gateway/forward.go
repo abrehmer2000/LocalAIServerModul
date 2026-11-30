@@ -55,14 +55,14 @@ func (g *Gateway) chatDialect() dialect {
 // only use capacity that no interactive request is waiting for. The fairness key is
 // key+user: several users commonly share one tool key and must round-robin among
 // themselves instead of one heavy user starving the others.
-func (g *Gateway) acquire(r *http.Request, model string, e event.Event, body []byte) (*pool.Node, func(bool), error) {
+func (g *Gateway) acquire(r *http.Request, model string, e event.Event, body []byte, affinity string) (*pool.Node, func(bool), error) {
 	class := pool.Interactive
 	if strings.EqualFold(strings.TrimSpace(r.Header.Get("X-Priority")), "background") {
 		class = pool.Background
 	}
 	return g.pool.AcquireWait(r.Context(), model, pool.Request{
 		Key: e.KeyID + "\x00" + e.UserID, Class: class,
-		Affinity:     affinityHash(model, e.KeyID+"\x00"+e.UserID, body),
+		Affinity:     affinity,
 		PromptTokens: len(body) / 4, // rough estimate: ~4 bytes of JSON per token
 	})
 }
@@ -108,7 +108,9 @@ func acquireFailure(err error) (status int, code, msg, retryAfter string) {
 }
 
 func (g *Gateway) forward(w http.ResponseWriter, r *http.Request, e event.Event, start time.Time, model string, stream bool, build func(upstreamModel string) []byte, d dialect) {
-	n, release, err := g.acquire(r, model, e, build(model))
+	body := build(model)
+	affinity := affinityHash(model, e.KeyID+"\x00"+e.UserID, body)
+	n, release, err := g.acquire(r, model, e, body, affinity)
 	if err != nil {
 		status, code, msg, retry := acquireFailure(err)
 		if retry != "" {
@@ -152,6 +154,9 @@ func (g *Gateway) forward(w http.ResponseWriter, r *http.Request, e event.Event,
 		return
 	}
 	req.Header.Set("Content-Type", "application/json")
+	if affinity != "" {
+		req.Header.Set(AffinityHeader, affinity) // hash only, never content
+	}
 	if n.Config.KeyEnv != "" {
 		req.Header.Set("Authorization", "Bearer "+os.Getenv(n.Config.KeyEnv))
 	}

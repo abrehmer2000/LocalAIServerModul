@@ -60,6 +60,27 @@ func TestCancelWhileQueuedIsAudited(t *testing.T) {
 	t.Fatal("cancelled queued request left no audit event")
 }
 
+func TestAffinityHeaderForwarded(t *testing.T) {
+	got := make(chan string, 2)
+	url, _ := setup(t, func(w http.ResponseWriter, r *http.Request) {
+		got <- r.Header.Get(AffinityHeader)
+		w.Header().Set("Content-Type", "application/json")
+		io.WriteString(w, `{"choices":[]}`)
+	})
+	body := `{"model":"chat","messages":[{"role":"user","content":"secret prompt text"}]}`
+	for i := 0; i < 2; i++ {
+		resp, err := request(url, testKey, "user-01", body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+	}
+	a, b := <-got, <-got
+	if len(a) != 64 || a != b || strings.Contains(a, "secret") {
+		t.Fatalf("affinity header = %q / %q", a, b)
+	}
+}
+
 func TestAcquireFailureMapping(t *testing.T) {
 	for _, c := range []struct {
 		err    error

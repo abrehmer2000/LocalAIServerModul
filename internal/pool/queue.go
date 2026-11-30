@@ -41,7 +41,14 @@ type waiter struct {
 	release func(bool)
 	granted bool
 	req     Request
+	since   time.Time // enqueue time, for reservation by age
+	skips   int       // dispatches that granted a later waiter while this one was passed over
 }
+
+const (
+	reserveAfterSkips = 8
+	reserveAfterAge   = 10 * time.Second
+)
 
 // classQueue holds waiters of one class, round-robin across keys.
 type classQueue struct {
@@ -186,7 +193,33 @@ func (p *Pool) queuedLocked(model string) int {
 	return 0
 }
 
-// dispatch hands free slots to queued waiters: Interactive first, round-robin across keys.
+// scanLocked lists waiters in fairness order: Interactive before Background, keys in
+// round-robin rotation, FIFO within a key.
+func (q *modelQueue) scanLocked() (ws []*waiter, keys []string, classes []Class) {
+	for _, cl := range []Class{Interactive, Background} {
+		c := &q.class[cl]
+		for _, k := range c.order {
+			for _, w := range c.byKey[k] {
+				ws, keys, classes = append(ws, w), append(keys, k), append(classes, cl)
+			}
+		}
+	}
+	return
+}
+
+// dispatch hands free slots to queued waiters.
+//
+// Algorithm (no head-of-line blocking): waiters are scanned in fairness order
+// (Interactive before Background, round-robin across keys, FIFO within a key) and the
+// slot goes to the FIRST waiter that can use some currently free node; waiters that fit
+// no free node (e.g. a prompt needing the only big-context node, which is busy) are
+// skipped but stay queued, and every skipped waiter's skip counter is incremented.
+// Anti-starvation: a waiter skipped more than reserveAfterSkips times or waiting longer
+// than reserveAfterAge is "reserved". A non-reserved waiter may then not take any node
+// the reserved waiter could use (it fits there) of equal or higher priority class, so
+// such a node is kept for it until it frees; reserved waiters themselves are never
+// restricted. Grant and removal happen under p.mu, so cancel handoff (abandon checks
+// granted under the same lock) and slot accounting are unchanged.
 func (p *Pool) dispatch(model string) {
 	p.mu.Lock()
 	q := p.queues[model]
@@ -200,17 +233,56 @@ func (p *Pool) dispatch(model string) {
 	defer p.mu.Unlock()
 	defer p.armLocked(model, q)
 	for q.n > 0 {
-		cls := &q.class[Interactive]
-		k, w := cls.peek()
-		if w == nil {
-			cls = &q.class[Background]
-			k, w = cls.peek()
+		ws, keys, classes := q.scanLocked()
+		now := time.Now()
+		// reserved[cl]: nodes usable by reserved waiters of class <= cl.
+		var reserved [2]map[*Node]bool
+		isRes := make([]bool, len(ws))
+		for i, w := range ws {
+			if w.skips > reserveAfterSkips || now.Sub(w.since) > reserveAfterAge {
+				isRes[i] = true
+				for cl := classes[i]; cl <= Background; cl++ {
+					if reserved[cl] == nil {
+						reserved[cl] = map[*Node]bool{}
+					}
+					for _, n := range p.nodes {
+						if n.Config.Model == model && n.fits(w.req.PromptTokens) {
+							reserved[cl][n] = true
+						}
+					}
+				}
+			}
 		}
-		node, release := p.pickLocked(model, "", allowed, w.req)
-		if node == nil {
+		granted := -1
+		var node *Node
+		var release func(bool)
+		for i, w := range ws {
+			var excl map[*Node]bool
+			if !isRes[i] {
+				excl = reserved[classes[i]]
+			}
+			if node, release = p.pickExclLocked(model, "", allowed, w.req, excl); node != nil {
+				granted = i
+				break
+			}
+		}
+		if granted < 0 {
 			return
 		}
-		cls.pop(k)
+		for _, w := range ws[:granted] {
+			w.skips++
+		}
+		w, k, cl := ws[granted], keys[granted], classes[granted]
+		c := &q.class[cl]
+		if c.byKey[k][0] == w {
+			c.pop(k)
+		} else {
+			c.remove(k, w)
+			c.dropKey(k) // rotate the key to the back of the order
+			if len(c.byKey[k]) > 0 {
+				c.order = append(c.order, k)
+			}
+		}
 		q.n--
 		w.node, w.release, w.granted = node, release, true
 		close(w.ready)
@@ -257,7 +329,7 @@ func (p *Pool) AcquireWait(ctx context.Context, model string, req Request) (*Nod
 		p.mu.Unlock()
 		return nil, nil, ErrQueueFull
 	}
-	w := &waiter{ready: make(chan struct{}), req: req}
+	w := &waiter{ready: make(chan struct{}), req: req, since: time.Now()}
 	q.class[cl].push(req.Key, w)
 	q.n++
 	p.armLocked(model, q)
