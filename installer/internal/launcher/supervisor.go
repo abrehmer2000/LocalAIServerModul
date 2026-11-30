@@ -50,12 +50,18 @@ type service struct {
 	args []string
 }
 
-// services lists what runs for the configuration. The agent runs only once
-// it has an identity; until then there is nothing for it to connect.
+// services lists what runs for the configuration. With the Zentrale on this
+// computer the agent runs once it has an identity (the installer enrolls
+// it). On its own, the agent always runs: its interface is where the user
+// chooses the connection file.
 func (s *Supervisor) services() []service {
+	agent := service{name: "agent", args: s.Config.Agent.Args()}
+	if s.Config.Role == RoleAgent {
+		return []service{agent}
+	}
 	list := []service{{name: "zentrale", args: s.Config.Central.Args()}}
 	if s.Config.Agent.Enrolled() {
-		list = append(list, service{name: "agent", args: s.Config.Agent.Args()})
+		list = append(list, agent)
 	}
 	return list
 }

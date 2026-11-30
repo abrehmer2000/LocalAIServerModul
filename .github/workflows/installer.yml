@@ -80,6 +80,7 @@ jobs:
             library_path: LD_LIBRARY_PATH
             cache: .cache/KI-Basis
             autostart: .config/autostart/ki-basis.desktop
+            data: .config/KI-Basis
             uninstall_entry: .local/share/applications/ki-basis-uninstall.desktop
           - os: macos-latest
             start: KI-Basis installieren (Mac).command
@@ -88,6 +89,7 @@ jobs:
             library_path: DYLD_LIBRARY_PATH
             cache: Library/Caches/KI-Basis
             autostart: Library/LaunchAgents/de.ki-basis.launcher.plist
+            data: Library/Application Support/KI-Basis
             uninstall_entry: Applications/KI-Basis deinstallieren.app
           - os: windows-latest
             start: KI-Basis installieren (Windows).cmd
@@ -131,6 +133,13 @@ jobs:
           fi
           # Only the running installer may remain in the cache.
           test "$(ls "$HOME/${{ matrix.cache }}/installer")" = bin
+      - name: Update over the running installation
+        if: runner.os != 'Windows'
+        run: |
+          "$RUNNER_TEMP/user/KI Basis (Download)/installer/${{ matrix.start }}" -unattended < /dev/null
+          ls "$HOME/${{ matrix.data }}/backups" | grep -q .
+          test ! -e "$HOME/${{ matrix.root }}.previous"
+          "$HOME/${{ matrix.programs }}/ki-basis-launcher" --status | grep -c '"running"' | grep -qx 2
       - name: Uninstall and check that nothing is left
         if: runner.os != 'Windows'
         run: |
@@ -184,6 +193,24 @@ jobs:
           if ($launcher.ExitCode -ne 0) { throw "launcher --status exited with $($launcher.ExitCode)" }
           $running = (Get-Content $statusFile -Raw | ConvertFrom-Json).services | Where-Object state -eq 'running'
           if (@($running).Count -ne 2) { throw 'Zentrale and agent are not both running' }
+      - name: Update over the running installation (Windows)
+        if: runner.os == 'Windows'
+        shell: cmd
+        run: |
+          call "%RUNNER_TEMP%\user\KI Basis (Download)\installer\${{ matrix.start }}" -unattended < NUL
+          if errorlevel 1 exit /b 1
+      - name: Check the update (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Continue'
+          $programs = Join-Path $env:LOCALAPPDATA 'Programs\KI-Basis'
+          if (-not (Get-ChildItem (Join-Path $env:APPDATA 'KI-Basis\backups'))) { throw 'no data backup' }
+          if (Test-Path "$programs.previous") { throw 'previous installation kept after a successful update' }
+          $statusFile = Join-Path $env:RUNNER_TEMP 'status-update.json'
+          $launcher = Start-Process -FilePath "$programs\ki-basis-launcher.exe" -ArgumentList '--status' -Wait -PassThru -NoNewWindow -RedirectStandardOutput $statusFile
+          $running = (Get-Content $statusFile -Raw | ConvertFrom-Json).services | Where-Object state -eq 'running'
+          if ($launcher.ExitCode -ne 0 -or @($running).Count -ne 2) { throw 'not running after the update' }
       - name: Uninstall and check that nothing is left (Windows)
         if: runner.os == 'Windows'
         shell: pwsh
@@ -206,3 +233,30 @@ jobs:
           if (Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run' -Name 'KI-Basis' -ErrorAction SilentlyContinue) { throw 'autostart left behind' }
           $left = Get-Process -Name 'ki-basis*', 'llama-server' -ErrorAction SilentlyContinue
           if ($left) { $left | Format-Table Id, Path; throw 'processes left running' }
+
+  # The second role: only the agent interface, for connecting to a Zentrale
+  # elsewhere. One system suffices; the role shares all platform code.
+  agent-role:
+    name: Role "connect to a Zentrale" (ubuntu-latest)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install from the download with the agent role
+        run: |
+          git archive --format=zip --prefix='KI Basis (Download)/' -o "$RUNNER_TEMP/source.zip" HEAD
+          unzip -q "$RUNNER_TEMP/source.zip" -d "$RUNNER_TEMP/user"
+          "$RUNNER_TEMP/user/KI Basis (Download)/installer/KI-Basis installieren (Linux).sh" -unattended -role agent < /dev/null
+      - name: Only the agent runs
+        run: |
+          status=$("$HOME/.local/share/KI-Basis/ki-basis-launcher" --status)
+          echo "$status"
+          echo "$status" | grep -q '"name": "agent"'
+          if echo "$status" | grep -q zentrale; then echo "Zentrale runs in the agent role"; exit 1; fi
+          test -f "$HOME/.config/KI-Basis/agent/.ui-session.json"
+      - name: Uninstall and check that nothing is left
+        run: |
+          "$HOME/.local/share/KI-Basis/ki-basis-installer" -uninstall -unattended -remove-data
+          if pgrep -fl "ki-basis|llama-server"; then echo "processes left running"; exit 1; fi
+          for gone in "$HOME/.local/share/KI-Basis" "$HOME/.config/KI-Basis" "$HOME/.cache/KI-Basis"; do
+            if [ -e "$gone" ]; then echo "left behind: $gone"; exit 1; fi
+          done

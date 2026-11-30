@@ -21,8 +21,14 @@ import (
 // Role says what runs on this computer.
 type Role string
 
-// RoleAllInOne runs Zentrale and agent on this computer.
-const RoleAllInOne Role = "all-in-one"
+const (
+	// RoleAllInOne runs Zentrale and agent on this computer.
+	RoleAllInOne Role = "all-in-one"
+	// RoleAgent runs only the agent interface: it connects this computer to
+	// a Zentrale elsewhere and sets up other servers over SSH (the core's
+	// "Manager"). The user chooses the connection file there.
+	RoleAgent Role = "agent"
+)
 
 // configSchema is raised whenever Config changes incompatibly.
 const configSchema = 1
@@ -31,7 +37,7 @@ const configSchema = 1
 type Config struct {
 	Schema  int          `json:"schema"`
 	Role    Role         `json:"role"`
-	Central core.Central `json:"central"`
+	Central core.Central `json:"central,omitzero"` // RoleAllInOne only
 	Agent   core.Agent   `json:"agent"`
 }
 
@@ -55,8 +61,14 @@ func LoadConfig(dataDir string) (Config, error) {
 	if err := json.Unmarshal(raw, &c); err != nil {
 		return Config{}, fmt.Errorf("launcher.json: %w", err)
 	}
-	if c.Schema != configSchema || c.Role != RoleAllInOne {
-		return Config{}, fmt.Errorf("launcher.json: unsupported schema %d or role %q", c.Schema, c.Role)
+	if c.Schema != configSchema {
+		return Config{}, fmt.Errorf("launcher.json: unsupported schema %d", c.Schema)
+	}
+	switch {
+	case c.Role != RoleAllInOne && c.Role != RoleAgent:
+		return Config{}, fmt.Errorf("launcher.json: unknown role %q", c.Role)
+	case c.Agent.Dir == "", c.Role == RoleAllInOne && c.Central.Dir == "":
+		return Config{}, errors.New("launcher.json: data directory missing")
 	}
 	return c, nil
 }

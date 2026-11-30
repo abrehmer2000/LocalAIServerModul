@@ -16,7 +16,8 @@ var ErrInUse = errors.New("KI-Basis is still running")
 // Place installs the staged programs and the running installer (which later
 // uninstalls them). The new installation is assembled next to the old one
 // and swapped in only when complete, so a failure leaves the previous
-// installation untouched.
+// installation untouched. A replaced installation is kept until
+// CommitPrograms or brought back by RestorePrograms.
 func Place(l Layout, staging, installer string) error {
 	next := l.Root + ".new"
 	if err := os.RemoveAll(next); err != nil {
@@ -44,7 +45,7 @@ func assembleRoot(l Layout, root, staging, installer string) error {
 }
 
 // swap replaces root with next. The old installation is kept as
-// root+".previous" until the new one is in place, and restored on failure.
+// root+".previous", and restored if the swap itself fails.
 func swap(next, root string) error {
 	if err := os.MkdirAll(filepath.Dir(root), 0o755); err != nil {
 		return err
@@ -67,7 +68,28 @@ func swap(next, root string) error {
 		}
 		return err
 	}
-	return os.RemoveAll(previous)
+	return nil
+}
+
+// CommitPrograms discards the replaced installation once the new one has
+// proven to work.
+func CommitPrograms(l Layout) error {
+	return os.RemoveAll(l.Root + ".previous")
+}
+
+// ErrNoPrevious means there is no replaced installation to go back to.
+var ErrNoPrevious = errors.New("no previous installation kept")
+
+// RestorePrograms brings back the installation Place replaced.
+func RestorePrograms(l Layout) error {
+	previous := l.Root + ".previous"
+	if _, err := os.Stat(previous); os.IsNotExist(err) {
+		return ErrNoPrevious
+	}
+	if err := removeRoot(l.Root); err != nil {
+		return fmt.Errorf("%w: %v", ErrInUse, err)
+	}
+	return os.Rename(previous, l.Root)
 }
 
 // copyTree copies files, directories and links from src into dst.

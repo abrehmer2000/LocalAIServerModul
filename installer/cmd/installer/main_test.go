@@ -18,6 +18,7 @@ func TestParseOptions(t *testing.T) {
 		append(install, "-unattended"),
 		{"-uninstall"},
 		{"-uninstall", "-unattended", "-remove-data"},
+		append(install, "-unattended", "-role", "agent"),
 	}
 	for _, args := range valid {
 		if _, err := parseOptions(args, io.Discard); err != nil {
@@ -30,6 +31,8 @@ func TestParseOptions(t *testing.T) {
 		append(install, "extra"),
 		{"-uninstall", "-remove-data"}, // interactively the dialogue asks
 		append(install, "-unattended", "-remove-data"),
+		append(install, "-role", "agent"),                     // interactively the dialogue asks
+		append(install, "-unattended", "-role", "everything"), // unknown role
 	}
 	for _, args := range invalid {
 		if _, err := parseOptions(args, io.Discard); err == nil {
@@ -73,9 +76,9 @@ func TestRunRejectsIncompleteSourceTree(t *testing.T) {
 // idleDialogue never ends on its own.
 type idleDialogue struct{ done chan struct{} }
 
-func (idleDialogue) View() webui.View                  { return webui.View{Title: "Test"} }
-func (idleDialogue) Act(string, map[string]bool) error { return webui.ErrUnavailable }
-func (d idleDialogue) Done() <-chan struct{}           { return d.done }
+func (idleDialogue) View() webui.View              { return webui.View{Title: "Test"} }
+func (idleDialogue) Act(string, webui.Input) error { return webui.ErrUnavailable }
+func (d idleDialogue) Done() <-chan struct{}       { return d.done }
 
 func TestDialogueStopsWorkOnCancel(t *testing.T) {
 	t.Setenv("PATH", "") // keep browser.Open from launching anything during tests

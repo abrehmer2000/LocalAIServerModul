@@ -111,10 +111,13 @@ func TestPlaceInstallsAndReplacesCompletely(t *testing.T) {
 	if data, _ := os.ReadFile(filepath.Join(l.ProgramDir, "ki-basis")); string(data) != "v2" {
 		t.Fatalf("core is %q, want v2", data)
 	}
-	for _, gone := range []string{filepath.Join(l.ProgramDir, "old-only"), l.Root + ".new", l.Root + ".previous"} {
+	for _, gone := range []string{filepath.Join(l.ProgramDir, "old-only"), l.Root + ".new"} {
 		if _, err := os.Stat(gone); !os.IsNotExist(err) {
 			t.Errorf("%s survived the replacement", gone)
 		}
+	}
+	if _, err := os.Stat(l.Root + ".previous"); err != nil {
+		t.Errorf("replaced installation not kept for a rollback: %v", err)
 	}
 	if _, err := os.Stat(filepath.Join(l.ProgramDir, InstallerProgram(l.Platform))); err != nil {
 		t.Errorf("installer not copied for uninstalling: %v", err)

@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -63,20 +64,48 @@ func TestConfigRoundTripAndValidation(t *testing.T) {
 	if info, _ := os.Stat(configPath(dataDir)); info.Mode().Perm()&0o077 != 0 && os.PathSeparator == '/' {
 		t.Errorf("config readable by others: %v", info.Mode())
 	}
-	if err := os.WriteFile(configPath(dataDir), []byte(`{"schema":1,"role":"unknown"}`), 0o600); err != nil {
+	for name, content := range map[string]string{
+		"unknown role":       `{"schema":1,"role":"unknown","agent":{"dir":"/a"}}`,
+		"no agent dir":       `{"schema":1,"role":"agent"}`,
+		"all-in-one without": `{"schema":1,"role":"all-in-one","agent":{"dir":"/a"}}`,
+		"future schema":      `{"schema":2,"role":"agent","agent":{"dir":"/a"}}`,
+	} {
+		if err := os.WriteFile(configPath(dataDir), []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := LoadConfig(dataDir); err == nil {
+			t.Errorf("%s accepted", name)
+		}
+	}
+	agentOnly := Config{Role: RoleAgent, Agent: c.Agent}
+	if err := SaveConfig(dataDir, agentOnly); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := LoadConfig(dataDir); err == nil {
-		t.Fatal("unknown role accepted")
+	if raw, _ := os.ReadFile(configPath(dataDir)); strings.Contains(string(raw), "central") {
+		t.Errorf("agent role stores an empty Zentrale:\n%s", raw)
+	}
+	if _, err := LoadConfig(dataDir); err != nil {
+		t.Errorf("agent role: %v", err)
 	}
 }
 
-func TestAgentRunsOnlyOnceEnrolled(t *testing.T) {
+func TestServicesFollowRoleAndEnrollment(t *testing.T) {
+	names := func(c Config) string {
+		var out []string
+		for _, s := range (&Supervisor{Config: c}).services() {
+			out = append(out, s.name)
+		}
+		return strings.Join(out, ",")
+	}
 	for _, enrolled := range []bool{false, true} {
 		c, _ := testConfig(t, enrolled)
-		s := &Supervisor{Config: c}
-		if got, want := len(s.services()), map[bool]int{false: 1, true: 2}[enrolled]; got != want {
-			t.Errorf("enrolled=%t: %d services, want %d", enrolled, got, want)
+		want := map[bool]string{false: "zentrale", true: "zentrale,agent"}[enrolled]
+		if got := names(c); got != want {
+			t.Errorf("all-in-one, enrolled=%t: %s, want %s", enrolled, got, want)
+		}
+		c.Role, c.Central = RoleAgent, core.Central{}
+		if got := names(c); got != "agent" {
+			t.Errorf("agent role, enrolled=%t: %s, want agent", enrolled, got)
 		}
 	}
 }

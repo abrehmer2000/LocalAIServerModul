@@ -73,12 +73,12 @@ func (w *Uninstall) Run(ctx context.Context, remove func(ctx context.Context, re
 }
 
 // Act handles "uninstall" (with the remove_data option) and "quit".
-func (w *Uninstall) Act(action string, options map[string]bool) error {
+func (w *Uninstall) Act(action string, input webui.Input) error {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	switch {
 	case action == "uninstall" && w.stage == confirming && !w.confirmed.hasFired():
-		w.removeData = options[OptionRemoveData]
+		w.removeData = input.Options[OptionRemoveData]
 		w.confirmed.fire()
 	case action == "quit" && w.stage != removing:
 		w.done.fire()

@@ -32,20 +32,44 @@ func (a Agent) BootstrapArgs(connectionFile string) []string {
 	return []string{"agent-bootstrap", "--dir", a.Dir, "--bundle", connectionFile}
 }
 
+// ModelsDir is where the agent keeps downloaded model files (core:
+// settings.json "models", by default <dir>/models). They are large and can
+// be downloaded again, so backups leave them out.
+func (a Agent) ModelsDir() string {
+	raw, err := os.ReadFile(filepath.Join(a.Dir, "settings.json"))
+	if err == nil {
+		var settings struct {
+			Models string `json:"models"`
+		}
+		if json.Unmarshal(raw, &settings) == nil && filepath.IsAbs(settings.Models) {
+			return filepath.Clean(settings.Models)
+		}
+	}
+	return filepath.Join(a.Dir, "models")
+}
+
 // Enrolled reports whether the agent has an identity.
 func (a Agent) Enrolled() bool {
 	_, err := os.Stat(filepath.Join(a.Dir, "agent.json"))
 	return err == nil
 }
 
-// NodeID returns the server name the agent is enrolled under. Only this
-// field is read from agent.json, which also holds the agent's private key.
-func (a Agent) NodeID() (string, error) {
+// Enrollment is what the installer needs to know about an enrolled agent.
+// Only these fields are read from agent.json, which also holds the agent's
+// private key.
+type Enrollment struct {
+	NodeID  string // the server name in the Zentrale
+	Gateway string // the Zentrale the agent connects to
+}
+
+// Enrollment reads the agent's identity.
+func (a Agent) Enrollment() (Enrollment, error) {
 	raw, err := os.ReadFile(filepath.Join(a.Dir, "agent.json"))
 	if err != nil {
-		return "", err
+		return Enrollment{}, err
 	}
 	var state struct {
+		Gateway  string `json:"gateway"`
 		Identity struct {
 			Node struct {
 				ID string `json:"id"`
@@ -53,9 +77,19 @@ func (a Agent) NodeID() (string, error) {
 		} `json:"identity"`
 	}
 	if err := json.Unmarshal(raw, &state); err != nil || state.Identity.Node.ID == "" {
-		return "", errors.New("agent.json holds no node ID")
+		return Enrollment{}, errors.New("agent.json holds no node ID")
 	}
-	return state.Identity.Node.ID, nil
+	return Enrollment{NodeID: state.Identity.Node.ID, Gateway: state.Gateway}, nil
+}
+
+// UILink opens the running agent's interface, signed in with its session
+// token in the fragment, as the core itself opens it.
+func (a Agent) UILink() (string, error) {
+	session, err := a.session()
+	if err != nil {
+		return "", err
+	}
+	return strings.TrimRight(session.URL, "/") + "/#" + session.Token, nil
 }
 
 // StopUI asks a running agent to end through its own local interface
@@ -93,24 +127,35 @@ func (a Agent) UIRunning(ctx context.Context) (bool, error) {
 // errNoSession means no agent is listening: no session file, or a stale one.
 var errNoSession = errors.New("no running agent")
 
-func (a Agent) sessionRequest(ctx context.Context, method, path string) (*http.Response, error) {
+type agentSession struct {
+	URL   string `json:"url"`
+	Token string `json:"token"`
+}
+
+// session reads .ui-session.json and checks that it points to this computer.
+func (a Agent) session() (agentSession, error) {
+	var session agentSession
 	raw, err := os.ReadFile(filepath.Join(a.Dir, ".ui-session.json"))
 	if os.IsNotExist(err) {
-		return nil, errNoSession
+		return session, errNoSession
 	}
 	if err != nil {
-		return nil, err
-	}
-	var session struct {
-		URL   string `json:"url"`
-		Token string `json:"token"`
+		return session, err
 	}
 	if err := json.Unmarshal(raw, &session); err != nil {
-		return nil, fmt.Errorf(".ui-session.json: %w", err)
+		return session, fmt.Errorf(".ui-session.json: %w", err)
 	}
 	u, err := url.Parse(session.URL)
 	if err != nil || u.Scheme != "http" || u.Hostname() != "127.0.0.1" {
-		return nil, errors.New(".ui-session.json does not point to a local agent")
+		return session, errors.New(".ui-session.json does not point to a local agent")
+	}
+	return session, nil
+}
+
+func (a Agent) sessionRequest(ctx context.Context, method, path string) (*http.Response, error) {
+	session, err := a.session()
+	if err != nil {
+		return nil, err
 	}
 	req, err := http.NewRequestWithContext(ctx, method, strings.TrimRight(session.URL, "/")+path, nil)
 	if err != nil {

@@ -206,6 +206,9 @@ func TestStopUIUsesTheSessionToken(t *testing.T) {
 	if running, err := a.UIRunning(context.Background()); err != nil || !running {
 		t.Fatalf("running %t, %v", running, err)
 	}
+	if link, err := a.UILink(); err != nil || link != server.URL+"/#abc" {
+		t.Fatalf("link %q, %v", link, err)
+	}
 	server.Close()
 	if running, err := a.UIRunning(context.Background()); err != nil || running {
 		t.Fatalf("after close: running %t, %v", running, err)
@@ -231,7 +234,7 @@ func TestNodeID(t *testing.T) {
 	}
 }
 
-func TestAgentNodeIDReadsOnlyTheIdentity(t *testing.T) {
+func TestAgentEnrollmentReadsOnlyTheIdentity(t *testing.T) {
 	a := Agent{Dir: t.TempDir()}
 	if a.Enrolled() {
 		t.Fatal("enrolled without agent.json")
@@ -240,7 +243,20 @@ func TestAgentNodeIDReadsOnlyTheIdentity(t *testing.T) {
 		"gateway": "https://127.0.0.1:8443", "private_key": "secret",
 		"identity": map[string]any{"node": map[string]string{"id": "laptop"}},
 	})
-	if id, err := a.NodeID(); err != nil || id != "laptop" || !a.Enrolled() {
-		t.Fatalf("id %q, %v", id, err)
+	e, err := a.Enrollment()
+	if err != nil || e.NodeID != "laptop" || e.Gateway != "https://127.0.0.1:8443" || !a.Enrolled() {
+		t.Fatalf("enrollment %+v, %v", e, err)
+	}
+}
+
+func TestModelsDirFollowsAgentSettings(t *testing.T) {
+	a := Agent{Dir: t.TempDir()}
+	if got := a.ModelsDir(); got != filepath.Join(a.Dir, "models") {
+		t.Errorf("default %s", got)
+	}
+	elsewhere := filepath.Join(t.TempDir(), "big-disk")
+	writeJSON(t, filepath.Join(a.Dir, "settings.json"), map[string]string{"models": elsewhere})
+	if got := a.ModelsDir(); got != elsewhere {
+		t.Errorf("configured %s, want %s", got, elsewhere)
 	}
 }

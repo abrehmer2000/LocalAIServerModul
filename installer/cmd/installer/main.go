@@ -19,6 +19,8 @@ import (
 	"os"
 	"os/signal"
 	"syscall"
+
+	"localaiserver/installer/internal/launcher"
 )
 
 type options struct {
@@ -28,6 +30,7 @@ type options struct {
 	cacheDir   string
 	unattended bool
 	removeData bool
+	role       launcher.Role
 }
 
 func main() {
@@ -36,6 +39,10 @@ func main() {
 	stop()
 	if err != nil && !errors.Is(err, flag.ErrHelp) {
 		fmt.Fprintf(os.Stderr, "\nFehler: %v\n", err)
+		var hint interface{ UserHint() string }
+		if errors.As(err, &hint) {
+			fmt.Fprintln(os.Stderr, hint.UserHint())
+		}
 		os.Exit(1)
 	}
 }
@@ -50,11 +57,16 @@ func parseOptions(args []string, output io.Writer) (options, error) {
 	flags.StringVar(&o.cacheDir, "cache", "", "install: private directory for build caches and staged programs")
 	flags.BoolVar(&o.unattended, "unattended", false, "run without browser and without questions (for automated tests)")
 	flags.BoolVar(&o.removeData, "remove-data", false, "with -uninstall -unattended: delete the user's data as well")
+	role := flags.String("role", "", "with -unattended: all-in-one or agent (default: the existing installation's, else all-in-one)")
 	if err := flags.Parse(args); err != nil {
 		return options{}, err
 	}
 	if flags.NArg() > 0 {
 		return options{}, fmt.Errorf("unexpected argument %q", flags.Arg(0))
+	}
+	o.role = launcher.Role(*role)
+	if o.role != "" && (o.uninstall || !o.unattended || (o.role != launcher.RoleAllInOne && o.role != launcher.RoleAgent)) {
+		return options{}, errors.New("-role needs -unattended and is all-in-one or agent; interactively the dialogue asks")
 	}
 	if o.removeData && !(o.uninstall && o.unattended) {
 		return options{}, errors.New("-remove-data needs -uninstall -unattended; interactively the dialogue asks")

@@ -27,12 +27,14 @@ import (
 type Reporter interface {
 	bundle.Reporter
 	Note(id, note string)
+	Skip(id, note string)
 }
 
 // Step IDs after the build steps of package bundle, and of the removal.
 const (
 	stepHardware = "hardware"
 	stepStop     = "stop"
+	stepBackup   = "backup"
 	stepEngine   = "engine"
 	stepPrograms = "programs"
 	stepEntries  = "entries"
@@ -67,7 +69,11 @@ type Installation struct {
 	manifest   engine.Manifest
 	engine     engine.Installed
 
-	// State of the local setup (local.go) between its steps.
+	// State between the steps of Install.
+	role             launcher.Role
+	wasRunning       bool   // KI-Basis ran before; start it again on a rollback
+	backup           string // data backup of an update
+	placed           bool   // programs replaced; a failure now needs a rollback
 	local            launcher.Config
 	admin            *core.Admin
 	temporaryCentral *proc.Process
@@ -87,6 +93,7 @@ func (s *Installation) Steps() []progress.Step {
 	return append(bundle.Steps(s.components),
 		progress.Step{ID: stepHardware, Title: "Rechner prüfen"},
 		progress.Step{ID: stepStop, Title: "Laufendes KI-Basis beenden"},
+		progress.Step{ID: stepBackup, Title: "Daten sichern"},
 		progress.Step{ID: stepEngine, Title: "KI-Laufzeit laden und prüfen"},
 		progress.Step{ID: stepPrograms, Title: "Programme einrichten"},
 		progress.Step{ID: stepEntries, Title: "Verknüpfungen anlegen"},
@@ -115,15 +122,18 @@ func (s *Installation) Prepare(ctx context.Context) (hardware.Assessment, error)
 	return assessment, err
 }
 
-// Install loads the engine, puts everything in place and sets up Zentrale
-// and agent on this computer.
-func (s *Installation) Install(ctx context.Context) error {
+// Install loads the engine, puts everything in place and sets KI-Basis up
+// for role. If an update fails after its programs were replaced, the
+// previous installation comes back (see update.go).
+func (s *Installation) Install(ctx context.Context, role launcher.Role) error {
+	s.role = role
 	defer s.stopTemporaryCentral() // after a failure in the middle
 	steps := []struct {
 		id  string
 		run func() (string, error)
 	}{
 		{stepStop, func() (string, error) { return s.stopRunning(ctx) }},
+		{stepBackup, s.backUpData},
 		{stepEngine, func() (string, error) { return s.installEngine(ctx) }},
 		{stepPrograms, func() (string, error) { return "", s.placePrograms() }},
 		{stepEntries, func() (string, error) { return "", install.CreateEntries(s.Target) }},
@@ -134,6 +144,9 @@ func (s *Installation) Install(ctx context.Context) error {
 	}
 	for _, st := range steps {
 		if err := s.step(st.id, st.run); err != nil {
+			if s.placed && s.backup != "" {
+				return s.rollBack(ctx, err)
+			}
 			return err
 		}
 	}
@@ -164,6 +177,7 @@ func (s *Installation) placePrograms() error {
 	if errors.Is(err, install.ErrInUse) {
 		return fmt.Errorf("KI-Basis läuft noch. Bitte beenden und die Installation erneut starten. (%w)", err)
 	}
+	s.placed = err == nil
 	return err
 }
 
@@ -173,6 +187,14 @@ func (s *Installation) finish() error {
 	record := install.Record{
 		InstalledAt: time.Now().UTC(),
 		Engine:      install.Engine{Release: s.manifest.Release, Variant: s.engine.Variant.ID, Version: s.engine.Version},
+	}
+	// From here on the new installation stands: drop what a rollback needs.
+	if err := install.CommitPrograms(s.Target); err != nil {
+		return err
+	}
+	s.placed = false
+	if err := install.PruneBackups(s.Target, backupsKept); err != nil {
+		return err
 	}
 	if err := install.WriteRecord(s.Target, record); err != nil {
 		return err
@@ -188,6 +210,11 @@ func (s *Installation) step(id string, run func() (string, error)) error {
 func reportStep(r Reporter, id string, run func() (string, error)) error {
 	r.Start(id)
 	note, err := run()
+	var skip skipped
+	if errors.As(err, &skip) {
+		r.Skip(id, skip.note)
+		return nil
+	}
 	if err != nil {
 		r.Fail(id, err.Error())
 		return err

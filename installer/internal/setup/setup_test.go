@@ -2,12 +2,17 @@ package setup
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
+	"localaiserver/installer/internal/core"
 	"localaiserver/installer/internal/install"
+	"localaiserver/installer/internal/launcher"
 	"localaiserver/installer/internal/platform"
 	"localaiserver/installer/internal/progress"
 	"localaiserver/installer/internal/source"
@@ -67,7 +72,7 @@ func TestInstallationStepsCoverBuildAndInstall(t *testing.T) {
 		ids = append(ids, s.ID)
 	}
 	got := strings.Join(ids, ",")
-	want := ",hardware,stop,engine,programs,entries,central,agent,start,finish"
+	want := ",hardware,stop,backup,engine,programs,entries,central,agent,start,finish"
 	if !strings.HasPrefix(got, "core,launcher,") || !strings.HasSuffix(got, want) {
 		t.Fatalf("steps %s", got)
 	}
@@ -79,5 +84,108 @@ func TestWhereToFindNamesEachSystemsPlace(t *testing.T) {
 		if got := WhereToFind(install.Layout{Platform: platform.Platform{OS: system}}); !strings.Contains(got, want) {
 			t.Errorf("%s: %q does not mention %q", system, got, want)
 		}
+	}
+}
+
+// enrolledAgent writes an agent identity that connects to gateway.
+func enrolledAgent(t *testing.T, dir, gateway string) {
+	t.Helper()
+	data, _ := json.Marshal(map[string]any{"gateway": gateway, "identity": map[string]any{"node": map[string]string{"id": "laptop"}}})
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "agent.json"), data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestRoleChangesThatWouldBreakTheConnectionAreRefused(t *testing.T) {
+	cases := map[string]struct {
+		previous launcher.Role
+		gateway  string
+		chosen   launcher.Role
+		refused  bool
+	}{
+		"keep all-in-one":                {launcher.RoleAllInOne, "https://127.0.0.1:8443", launcher.RoleAllInOne, false},
+		"agent of own Zentrale to agent": {launcher.RoleAllInOne, "https://127.0.0.1:8443", launcher.RoleAgent, true},
+		"agent elsewhere to all-in-one":  {launcher.RoleAgent, "https://zentrale.example:8443", launcher.RoleAllInOne, true},
+		"agent elsewhere stays agent":    {launcher.RoleAgent, "https://zentrale.example:8443", launcher.RoleAgent, false},
+	}
+	for name, c := range cases {
+		t.Run(name, func(t *testing.T) {
+			l := testLayout(t)
+			config := launcher.Config{
+				Role:    c.previous,
+				Central: core.Central{Dir: filepath.Join(l.DataDir, "Zentrale"), UIPort: 3000, GatewayPort: 8443},
+				Agent:   core.Agent{Dir: filepath.Join(l.DataDir, "agent")},
+			}
+			if err := launcher.SaveConfig(l.DataDir, config); err != nil {
+				t.Fatal(err)
+			}
+			enrolledAgent(t, config.Agent.Dir, c.gateway)
+			s := NewInstallation(Config{Target: l})
+			s.role = c.chosen
+			if err := s.planLocal(); (err != nil) != c.refused {
+				t.Fatalf("refused=%t, want %t: %v", err != nil, c.refused, err)
+			}
+		})
+	}
+}
+
+func TestRollBackRestoresProgramsAndData(t *testing.T) {
+	l := testLayout(t)
+	place := func(version string) {
+		staging := t.TempDir()
+		touchWith(t, filepath.Join(staging, "ki-basis"), version)
+		installer := filepath.Join(t.TempDir(), "installer")
+		touch(t, installer)
+		if err := install.Place(l, staging, installer); err != nil {
+			t.Fatal(err)
+		}
+	}
+	database := filepath.Join(l.DataDir, "Zentrale", "gateway.db")
+
+	place("old")
+	touchWith(t, database, "old data")
+	backup, err := install.BackupData(l, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	place("new")
+	touchWith(t, database, "migrated by the new version")
+
+	s := NewInstallation(Config{Target: l})
+	s.backup = backup
+	err = s.rollBack(context.Background(), errors.New("start failed"))
+
+	var hint interface{ UserHint() string }
+	if !errors.As(err, &hint) {
+		t.Fatalf("rollback result %v carries no hint for the user", err)
+	}
+	if data, _ := os.ReadFile(filepath.Join(l.ProgramDir, "ki-basis")); string(data) != "old" {
+		t.Errorf("programs %q, want old", data)
+	}
+	if data, _ := os.ReadFile(database); string(data) != "old data" {
+		t.Errorf("data %q, want old data", data)
+	}
+}
+
+func TestSkippedStepsAreReportedAsSuch(t *testing.T) {
+	tracker := progress.New([]progress.Step{{ID: "x", Title: "X"}})
+	if err := reportStep(tracker, "x", func() (string, error) { return "", skip("nicht nötig") }); err != nil {
+		t.Fatal(err)
+	}
+	if step := tracker.Snapshot().Steps[0]; step.Status != progress.Skipped || step.Note != "nicht nötig" {
+		t.Fatalf("step %+v", step)
+	}
+}
+
+func touchWith(t *testing.T, path, content string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+		t.Fatal(err)
 	}
 }
