@@ -41,4 +41,6 @@ type Report struct {
 	PromptTPS     float64 `json:"prompt_tps,omitempty"`     // measured prompt processing tokens/s
 	EngineVersion string  `json:"engine_version,omitempty"` // short version token, e.g. "b7000" or "1.0.0"
 	RAMBytes      uint64  `json:"ram_bytes,omitempty"`      // total system memory, 0 = unknown
+	Constrained   bool    `json:"constrained,omitempty"`    // memory is tight for this model; profile was reduced
+	Instances     int     `json:"instances,omitempty"`      // engine processes behind this node (e.g. one per GPU)
 }

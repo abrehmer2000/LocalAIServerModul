@@ -284,3 +284,7 @@ finish:
 	_, _ = io.WriteString(w, d.streamErr)
 	_ = rc.Flush()
 }
+
+// AffinityHeader carries the conversation affinity hash (never content) to the node agent,
+// which uses it to keep a conversation on the same engine instance (e.g. the same GPU).
+const AffinityHeader = "X-KI-Affinity"
