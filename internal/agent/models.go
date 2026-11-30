@@ -243,14 +243,14 @@ func (m *ModelManager) execute(ctx context.Context, p management.Plan) {
 		m.update(p.Generation, "error", "engine_missing", 0, p.Model.Size, p.Model.SHA256)
 		return
 	}
-	u, _ := url.Parse(m.engine)
-	conn, err := net.DialTimeout("tcp", u.Host, time.Second)
-	if err == nil {
-		conn.Close()
+	overrides := engine.Overrides{Slots: p.Slots, CtxPerSlot: p.CtxPerSlot, MaxSlots: m.capacity, ForceCPU: p.GPU == "cpu"}
+	m.mu.Lock()
+	planned := len(engine.PlanInstances(m.hw.Info(), p.Model.Size, overrides))
+	m.mu.Unlock()
+	if portInUse(m.engine, planned) {
 		m.update(p.Generation, "error", "external_engine_running", 0, 0, "")
 		return
 	}
-	overrides := engine.Overrides{Slots: p.Slots, CtxPerSlot: p.CtxPerSlot, MaxSlots: m.capacity, ForceCPU: p.GPU == "cpu"}
 	m.update(p.Generation, "starting", "", p.Model.Size, p.Model.Size, p.Model.SHA256)
 	for ctx.Err() == nil {
 		// The profiles are chosen from the current hardware on every (re)start.
@@ -294,6 +294,23 @@ func (m *ModelManager) execute(ctx context.Context, p management.Plan) {
 }
 
 // instanceURL returns the loopback URL of instance i: the configured engine port plus i.
+// portInUse reports whether any of the n instance ports (engine port + i) already has a
+// listener, i.e. a foreign process would collide with an instance we are about to start.
+func portInUse(engineURL string, n int) bool {
+	base, err := url.Parse(engineURL)
+	if err != nil {
+		return false
+	}
+	for i := 0; i < max(n, 1); i++ {
+		conn, err := net.DialTimeout("tcp", instanceURL(base, i).Host, time.Second)
+		if err == nil {
+			conn.Close()
+			return true
+		}
+	}
+	return false
+}
+
 func instanceURL(base *url.URL, i int) *url.URL {
 	u := *base
 	if port, err := strconv.Atoi(base.Port()); err == nil {

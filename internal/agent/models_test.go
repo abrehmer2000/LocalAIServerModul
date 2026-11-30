@@ -9,6 +9,7 @@ import (
 	"io"
 	"localaiserver/internal/catalog"
 	"localaiserver/internal/management"
+	"net"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -113,5 +114,22 @@ func TestExistingModelIsVerifiedAndReusedWithoutCopy(t *testing.T) {
 	actual, err := os.ReadFile(existing)
 	if err != nil || !bytes.Equal(actual, bad) {
 		t.Fatal("operator-owned file changed")
+	}
+}
+
+func TestPortInUseChecksEveryInstancePort(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	port := ln.Addr().(*net.TCPAddr).Port
+	// The listener sits on the second instance's port (base + 1).
+	base := fmt.Sprintf("http://127.0.0.1:%d", port-1)
+	if portInUse(base, 1) {
+		t.Skip("base port unexpectedly in use on this host")
+	}
+	if !portInUse(base, 2) {
+		t.Fatal("collision on instance port base+1 not detected")
 	}
 }
