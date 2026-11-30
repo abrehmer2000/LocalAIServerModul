@@ -35,17 +35,19 @@ type Node struct {
 	KeyEnv        string `json:"key_env,omitempty"`
 }
 type Config struct {
-	ControlCACert   string `json:"control_ca_cert,omitempty"`
-	ControlCAKey    string `json:"control_ca_key,omitempty"`
-	Listen          string `json:"listen"`
-	Database        string `json:"database"`
-	TLSCert         string `json:"tls_cert,omitempty"`
-	TLSKey          string `json:"tls_key,omitempty"`
-	TimeoutSeconds  int    `json:"timeout_seconds"`
-	MaxBodyBytes    int64  `json:"max_body_bytes"`
-	MaxOutputTokens int    `json:"max_output_tokens"`
-	Keys            []Key  `json:"keys"`
-	Nodes           []Node `json:"nodes"`
+	ControlCACert    string `json:"control_ca_cert,omitempty"`
+	ControlCAKey     string `json:"control_ca_key,omitempty"`
+	Listen           string `json:"listen"`
+	Database         string `json:"database"`
+	TLSCert          string `json:"tls_cert,omitempty"`
+	TLSKey           string `json:"tls_key,omitempty"`
+	TimeoutSeconds   int    `json:"timeout_seconds"`
+	MaxBodyBytes     int64  `json:"max_body_bytes"`
+	MaxOutputTokens  int    `json:"max_output_tokens"`
+	QueueMax         int    `json:"queue_max,omitempty"`
+	QueueWaitSeconds int    `json:"queue_wait_seconds,omitempty"`
+	Keys             []Key  `json:"keys"`
+	Nodes            []Node `json:"nodes"`
 }
 
 func Load(path string) (Config, error) {
@@ -78,6 +80,12 @@ func Load(path string) (Config, error) {
 	if c.MaxOutputTokens == 0 {
 		c.MaxOutputTokens = 2048
 	}
+	if c.QueueMax == 0 {
+		c.QueueMax = 256
+	}
+	if c.QueueWaitSeconds == 0 {
+		c.QueueWaitSeconds = 120
+	}
 	return c, c.Validate()
 }
 func IsLoopback(host string) bool { ip := net.ParseIP(host); return ip != nil && ip.IsLoopback() }
@@ -94,6 +102,9 @@ func (c Config) Validate() error {
 	}
 	if c.TimeoutSeconds < 1 || c.TimeoutSeconds > 3600 || c.MaxBodyBytes < 1 || c.MaxBodyBytes > 16<<20 || c.MaxOutputTokens < 1 || c.MaxOutputTokens > 131072 {
 		return errors.New("invalid resource limits")
+	}
+	if c.QueueMax < 0 || c.QueueMax > 100000 || c.QueueWaitSeconds < 0 || c.QueueWaitSeconds > c.TimeoutSeconds {
+		return errors.New("invalid queue limits; queue_wait_seconds must not exceed timeout_seconds")
 	}
 	if len(c.Keys) == 0 || len(c.Nodes) == 0 && c.ControlCACert == "" {
 		return errors.New("keys and either nodes or control CA required")
@@ -145,6 +156,21 @@ func (c Config) Validate() error {
 	return nil
 }
 func (c Config) Timeout() time.Duration { return time.Duration(c.TimeoutSeconds) * time.Second }
+
+// QueueLimits returns the effective wait-queue bound and maximum wait (defaults applied).
+func (c Config) QueueLimits() (int, time.Duration) {
+	max, wait := c.QueueMax, c.QueueWaitSeconds
+	if max == 0 {
+		max = 256
+	}
+	if wait == 0 {
+		wait = 120
+		if c.TimeoutSeconds > 0 && wait > c.TimeoutSeconds {
+			wait = c.TimeoutSeconds
+		}
+	}
+	return max, time.Duration(wait) * time.Second
+}
 
 // ValidateNode applies the same transport and model checks to administrator-issued join grants.
 func ValidateNode(n Node) error {
