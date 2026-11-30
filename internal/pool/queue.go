@@ -44,6 +44,46 @@ type classQueue struct {
 type modelQueue struct {
 	class [2]classQueue
 	n     int
+	timer *time.Timer // single wake-up per model, armed to the next failedUntil expiry
+}
+
+// armLocked (re)arms the model's single wake-up timer while waiters exist. Only a
+// failedUntil expiry can free a node without another event (release, heartbeat and
+// SetCapacity all dispatch directly); a slow safety tick covers anything else.
+func (p *Pool) armLocked(model string, q *modelQueue) {
+	if q.timer != nil {
+		q.timer.Stop()
+		q.timer = nil
+	}
+	if q.n == 0 {
+		return
+	}
+	now := time.Now()
+	d := 5 * time.Second
+	for _, n := range p.nodes {
+		if n.Config.Model == model && n.failedUntil.After(now) {
+			if r := n.failedUntil.Sub(now) + time.Millisecond; r < d {
+				d = r
+			}
+		}
+	}
+	q.timer = time.AfterFunc(d, func() { p.dispatch(model) })
+}
+
+// eligibleLocked reports whether any replica of model could ever serve: static nodes
+// always, dynamic nodes only when ready, leased and authorized. Busy or briefly failed
+// nodes still count as eligible.
+func (p *Pool) eligibleLocked(model string, allowed map[*Node]bool) bool {
+	now := time.Now()
+	for _, n := range p.nodes {
+		if n.Config.Model != model {
+			continue
+		}
+		if !n.dynamic || (n.ready && now.Before(n.leaseUntil) && allowed[n]) {
+			return true
+		}
+	}
+	return false
 }
 
 func (c *classQueue) push(key string, w *waiter) {
@@ -103,10 +143,17 @@ func (c *classQueue) remove(k string, w *waiter) bool {
 }
 
 // SetQueueLimits sets the per-model queue bound and the maximum wait time.
-func (p *Pool) SetQueueLimits(max int, wait time.Duration) {
+// Zero values fall back to a single built-in default.
+func (p *Pool) SetQueueLimits(maxQueue int, wait time.Duration) {
+	if maxQueue == 0 {
+		maxQueue = fallbackMaxQueue
+	}
+	if wait == 0 {
+		wait = fallbackMaxWait
+	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	p.maxQueue, p.maxWait = max, wait
+	p.maxQueue, p.maxWait = maxQueue, wait
 }
 
 func (p *Pool) queuedLocked(model string) int {
@@ -128,6 +175,7 @@ func (p *Pool) dispatch(model string) {
 	allowed := p.authorizedSnapshot()
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	defer p.armLocked(model, q)
 	for q.n > 0 {
 		cls := &q.class[Interactive]
 		k, w := cls.peek()
@@ -173,6 +221,11 @@ func (p *Pool) AcquireWait(ctx context.Context, model string, req Request) (*Nod
 			return n, rel, nil
 		}
 	}
+	if !p.eligibleLocked(model, allowed) {
+		// Waiters already queued when every replica disappears keep waiting until MaxWait.
+		p.mu.Unlock()
+		return nil, nil, ErrUnavailable
+	}
 	if q.n >= p.maxQueue {
 		p.mu.Unlock()
 		return nil, nil, ErrQueueFull
@@ -180,19 +233,16 @@ func (p *Pool) AcquireWait(ctx context.Context, model string, req Request) (*Nod
 	w := &waiter{ready: make(chan struct{})}
 	q.class[cl].push(req.Key, w)
 	q.n++
+	p.armLocked(model, q)
 	wait := p.maxWait
 	p.mu.Unlock()
 
 	timeout := time.NewTimer(wait)
 	defer timeout.Stop()
-	tick := time.NewTicker(500 * time.Millisecond) // fallback for failedUntil expiry
-	defer tick.Stop()
 	for {
 		select {
 		case <-w.ready:
 			return w.node, w.release, nil
-		case <-tick.C:
-			p.dispatch(model)
 		case <-ctx.Done():
 			return p.abandon(model, cl, req.Key, w, ctx.Err())
 		case <-timeout.C:
@@ -211,6 +261,7 @@ func (p *Pool) abandon(model string, cl Class, key string, w *waiter, cause erro
 	}
 	if q := p.queues[model]; q != nil && q.class[cl].remove(key, w) {
 		q.n--
+		p.armLocked(model, q)
 	}
 	p.mu.Unlock()
 	return nil, nil, cause

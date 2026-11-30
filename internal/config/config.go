@@ -158,19 +158,10 @@ func (c Config) Validate() error {
 }
 func (c Config) Timeout() time.Duration { return time.Duration(c.TimeoutSeconds) * time.Second }
 
-// QueueLimits returns the effective wait-queue bound and maximum wait (defaults applied).
+// QueueLimits returns the configured wait-queue bound and maximum wait. Defaults are
+// applied once, in Load; a zero value here means "unset" and the pool falls back.
 func (c Config) QueueLimits() (int, time.Duration) {
-	max, wait := c.QueueMax, c.QueueWaitSeconds
-	if max == 0 {
-		max = 256
-	}
-	if wait == 0 {
-		wait = 120
-		if c.TimeoutSeconds > 0 && wait > c.TimeoutSeconds {
-			wait = c.TimeoutSeconds
-		}
-	}
-	return max, time.Duration(wait) * time.Second
+	return c.QueueMax, time.Duration(c.QueueWaitSeconds) * time.Second
 }
 
 // ValidateNode applies the same transport and model checks to administrator-issued join grants.

@@ -23,8 +23,10 @@ func TestQueueLimits(t *testing.T) {
 			t.Errorf("%+v err=%v", tt, err)
 		}
 	}
-	if m, w := base().QueueLimits(); m != 256 || w != 60*time.Second {
-		t.Errorf("defaults: %d %v", m, w)
+	c := base()
+	c.QueueMax, c.QueueWaitSeconds = 7, 9
+	if m, w := c.QueueLimits(); m != 7 || w != 9*time.Second {
+		t.Errorf("limits: %d %v", m, w)
 	}
 }
 
