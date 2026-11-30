@@ -23,6 +23,9 @@ type Request struct {
 var (
 	ErrQueueFull   = errors.New("model queue full")
 	ErrWaitTimeout = errors.New("timed out waiting for model capacity")
+	// ErrUnavailable means no replica of the model is ready, authorized and leased, so
+	// waiting cannot help; callers answer 503 immediately instead of queueing.
+	ErrUnavailable = errors.New("model has no available replica")
 )
 
 type waiter struct {
