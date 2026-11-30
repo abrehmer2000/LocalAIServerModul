@@ -24,6 +24,7 @@ type Node struct {
 	leaseUntil  time.Time
 	authorized  func() bool
 	ctxPerSlot  int // 0 = unknown
+	grant       int // administrator-granted capacity of a dynamic node; 0 = no clamp
 }
 type Pool struct {
 	mu       sync.Mutex
@@ -34,8 +35,15 @@ type Pool struct {
 	maxWait  time.Duration
 }
 
+// Fallback queue limits used only when SetQueueLimits is given zero values; the real
+// defaults live in config.Load.
+const (
+	fallbackMaxQueue = 256
+	fallbackMaxWait  = 120 * time.Second
+)
+
 func New(configs []config.Node) (*Pool, error) {
-	p := &Pool{queues: map[string]*modelQueue{}, maxQueue: 256, maxWait: 120 * time.Second}
+	p := &Pool{queues: map[string]*modelQueue{}, maxQueue: fallbackMaxQueue, maxWait: fallbackMaxWait}
 	for _, c := range configs {
 		tlsConfig := &tls.Config{MinVersion: tls.VersionTLS12}
 		if c.CAFile != "" {
@@ -153,15 +161,21 @@ func (n *Node) EndpointPath(path string) string {
 
 // SetCapacity applies the slot count and per-slot context reported by a dynamic node.
 // Non-positive slots are ignored so an unknown report never disables a node.
-// It reports whether a node with this ID exists.
-func (p *Pool) SetCapacity(id string, slots, ctxPerSlot int) bool {
+// Slots above the node's grant are clamped. It returns the capacity before and after and
+// whether a node with this ID exists.
+func (p *Pool) SetCapacity(id string, slots, ctxPerSlot int) (oldCap, newCap int, ok bool) {
 	p.mu.Lock()
 	model, found := "", false
 	for _, n := range p.nodes {
 		if n.Config.ID == id {
+			oldCap = n.Config.Capacity
 			if slots > 0 {
+				if n.grant > 0 && slots > n.grant {
+					slots = n.grant // never exceed the administrator-granted capacity
+				}
 				n.Config.Capacity = slots
 			}
+			newCap = n.Config.Capacity
 			if ctxPerSlot > 0 {
 				n.ctxPerSlot = ctxPerSlot
 			}
@@ -173,7 +187,7 @@ func (p *Pool) SetCapacity(id string, slots, ctxPerSlot int) bool {
 	if found {
 		p.dispatch(model) // a capacity increase may free slots for queued requests
 	}
-	return found
+	return oldCap, newCap, found
 }
 func (p *Pool) Close() {
 	p.mu.Lock()
@@ -192,6 +206,7 @@ func (p *Pool) AddDynamic(c config.Node, clientTLS *tls.Config, authorized func(
 	n := temporary.nodes[0]
 	n.Client.Transport.(*http.Transport).TLSClientConfig = clientTLS.Clone()
 	n.dynamic = true
+	n.grant = c.Capacity // New sized the transport (MaxConnsPerHost) from this grant
 	n.authorized = authorized
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -245,7 +260,7 @@ type Status struct {
 	Active     int    `json:"active"`
 	State      string `json:"state"`
 	CtxPerSlot int    `json:"ctx_per_slot,omitempty"`
-	Queued     int    `json:"queued"` // requests waiting for this node's model (filled by the queue)
+	Queued     int    `json:"queued"` // requests waiting for this node's model (same value for all nodes of a model; do not sum)
 }
 
 // Snapshot intentionally omits private addresses, credentials and certificate material.

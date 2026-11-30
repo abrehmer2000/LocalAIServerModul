@@ -128,7 +128,7 @@ func TestEnrollmentTLSReadinessRevocationAndRestart(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(f.dir, "replay.json")); !os.IsNotExist(err) {
 		t.Fatal("failed join wrote state")
 	}
-	f.chat(429)
+	f.chat(503) // no replica ready: unavailable (gateway maps pool.ErrUnavailable to 503)
 	ready := true
 	var mu sync.Mutex
 	engine := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -214,7 +214,7 @@ func TestEnrollmentTLSReadinessRevocationAndRestart(t *testing.T) {
 	if err = runner.Heartbeat(context.Background(), false); err != nil {
 		t.Fatal(err)
 	}
-	f.chat(429)
+	f.chat(503) // no replica ready: unavailable (gateway maps pool.ErrUnavailable to 503)
 	mu.Lock()
 	ready = true
 	mu.Unlock()
@@ -238,7 +238,7 @@ func TestEnrollmentTLSReadinessRevocationAndRestart(t *testing.T) {
 	if err = f.store.Revoke(context.Background(), n.ID, "local-os:test"); err != nil {
 		t.Fatal(err)
 	}
-	f.chat(429)
+	f.chat(503) // no replica ready: unavailable (gateway maps pool.ErrUnavailable to 503)
 	if err = runner.Heartbeat(context.Background(), true); err == nil {
 		t.Fatal("revoked device accepted")
 	}

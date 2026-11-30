@@ -18,7 +18,7 @@ import (
 
 func TestReportedCapacity(t *testing.T) {
 	f := setup(t)
-	n := config.Node{ID: "node-01", URL: "https://127.0.0.1:1", Model: "chat", UpstreamModel: "m", Revision: "r1", Capacity: 1}
+	n := config.Node{ID: "node-01", URL: "https://127.0.0.1:1", Model: "chat", UpstreamModel: "m", Revision: "r1", Capacity: 4}
 	token := "jt_" + strings.Repeat("a", 64)
 	f.grant(n, token, time.Now().Add(time.Minute))
 	statePath := filepath.Join(f.dir, "identity.json")
@@ -70,14 +70,14 @@ func TestReportedCapacity(t *testing.T) {
 		}
 		return c
 	}
-	if got := capacity(); got != 1 {
+	if got := capacity(); got != 4 {
 		t.Fatalf("initial capacity %d", got)
 	}
-	if c := beat(map[string]any{"state": "starting", "slots": 8}); c != 200 || capacity() != 1 || events() != 0 {
+	if c := beat(map[string]any{"state": "starting", "slots": 8}); c != 200 || capacity() != 4 || events() != 0 {
 		t.Fatalf("starting changed capacity: %d %d %d", c, capacity(), events())
 	}
-	good := map[string]any{"state": "running", "slots": 4, "ctx_per_slot": 4096, "backend": "cuda", "decode_tps": 40.5, "engine_version": "b7000-1.x_y"}
-	if c := beat(good); c != 200 || capacity() != 4 || events() != 1 {
+	good := map[string]any{"state": "running", "slots": 3, "ctx_per_slot": 4096, "backend": "cuda", "decode_tps": 40.5, "engine_version": "b7000-1.x_y"}
+	if c := beat(good); c != 200 || capacity() != 3 || events() != 1 {
 		t.Fatalf("running: %d %d %d", c, capacity(), events())
 	}
 	if c := beat(good); c != 200 || events() != 1 {
@@ -101,10 +101,17 @@ func TestReportedCapacity(t *testing.T) {
 			t.Fatalf("%s accepted: %d", name, c)
 		}
 	}
-	if c := post([]byte(`{"ready":true,"report":{"state":"running","slots":4,"decode_tps":NaN}}`)); c != 400 || capacity() != 4 || events() != 1 {
+	if c := post([]byte(`{"ready":true,"report":{"state":"running","slots":4,"decode_tps":NaN}}`)); c != 400 || capacity() != 3 || events() != 1 {
 		t.Fatalf("NaN: %d", c)
 	}
-	if c := beat(map[string]any{"state": "stopped", "slots": 2}); c != 200 || capacity() != 4 || events() != 1 {
+	if c := beat(map[string]any{"state": "stopped", "slots": 2}); c != 200 || capacity() != 3 || events() != 1 {
 		t.Fatalf("stopped changed capacity: %d %d", c, capacity())
+	}
+	// Reports above the administrator grant are clamped to it.
+	if c := beat(map[string]any{"state": "running", "slots": 9}); c != 200 || capacity() != 4 || events() != 2 {
+		t.Fatalf("not clamped to grant: %d %d", capacity(), events())
+	}
+	if c := beat(map[string]any{"state": "running", "slots": 9}); c != 200 || events() != 2 {
+		t.Fatalf("repeat clamped report logged again: %d", events())
 	}
 }

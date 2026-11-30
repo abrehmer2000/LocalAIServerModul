@@ -55,6 +55,7 @@ type Service struct {
 	mu          sync.Mutex
 	states      map[string]bool
 	seen        map[string]time.Time
+	rev         revocations
 }
 
 func Fingerprint(der []byte) string { h := sha256.Sum256(der); return hex.EncodeToString(h[:]) }
@@ -102,6 +103,7 @@ func (s *Service) TLSConfig() *tls.Config {
 	return &tls.Config{MinVersion: tls.VersionTLS12, ClientAuth: tls.VerifyClientCertIfGiven, ClientCAs: s.clientTLS.ClientCAs}
 }
 func (s *Service) add(n config.Node) error {
+	s.rev.invalidate() // the device row exists already; make sure the cache sees it
 	tlsConfig := s.clientTLS.Clone()
 	tlsConfig.VerifyConnection = func(cs tls.ConnectionState) error {
 		if len(cs.PeerCertificates) == 0 || cs.PeerCertificates[0].Subject.CommonName != "node:"+n.ID {
@@ -109,18 +111,7 @@ func (s *Service) add(n config.Node) error {
 		}
 		return nil
 	}
-	err := s.pool.AddDynamic(n, tlsConfig, func() bool {
-		devices, err := s.store.Devices(context.Background())
-		if err != nil {
-			return false
-		}
-		for _, d := range devices {
-			if d.Node.ID == n.ID {
-				return !d.Revoked
-			}
-		}
-		return false
-	})
+	err := s.pool.AddDynamic(n, tlsConfig, func() bool { return s.rev.authorized(s.store, n.ID) })
 	if err == nil && n.Connection == "outbound" {
 		s.pool.SetTransport(n.ID, s.broker.Transport(n.ID))
 	}
@@ -215,6 +206,7 @@ func (s *Service) heartbeat(w http.ResponseWriter, r *http.Request) {
 	defer s.mu.Unlock()
 	n, _, err := s.authenticate(r)
 	if err != nil {
+		s.rev.invalidate() // a rejected device may have been revoked out of process
 		deny(w, 401)
 		return
 	}
@@ -237,19 +229,12 @@ func (s *Service) heartbeat(w http.ResponseWriter, r *http.Request) {
 		}
 		s.reports[n.ID] = *h.Report
 		if h.Report.State == "running" && h.Report.Slots > 0 {
-			current := 0
-			for _, st := range s.pool.Snapshot() {
-				if st.ID == n.ID {
-					current = st.Capacity
-				}
-			}
-			if current != h.Report.Slots {
-				if s.store.Append(r.Context(), audit.Event{Type: "node.capacity_changed", NodeID: n.ID, Actor: "device:" + n.ID, Outcome: "slots=" + strconv.Itoa(h.Report.Slots)}) != nil {
+			if old, now, ok := s.pool.SetCapacity(n.ID, h.Report.Slots, h.Report.CtxPerSlot); ok && old != now {
+				if s.store.Append(r.Context(), audit.Event{Type: "node.capacity_changed", NodeID: n.ID, Actor: "device:" + n.ID, Outcome: "slots=" + strconv.Itoa(now)}) != nil {
 					deny(w, 503)
 					return
 				}
 			}
-			s.pool.SetCapacity(n.ID, h.Report.Slots, h.Report.CtxPerSlot)
 		}
 	}
 	if n.Connection == "outbound" {

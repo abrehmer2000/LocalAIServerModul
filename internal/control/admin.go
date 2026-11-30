@@ -209,6 +209,7 @@ func (s *Service) revoke(w http.ResponseWriter, r *http.Request) {
 		deny(w, 409)
 		return
 	}
+	s.rev.markRevoked(id) // before returning: revocation must be effective immediately
 	s.broker.CancelNode(id)
 	s.pool.Heartbeat(id, false, 0)
 	respond(w, 200, map[string]bool{"revoked": true})
