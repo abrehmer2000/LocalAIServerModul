@@ -45,15 +45,18 @@ Doppelklick auf Startdatei            KI-Basis installieren (….command/.sh/.cm
        Go laden → SHA-256 prüfen → Installer bauen → starten
   └─ cmd/installer  (Browseroberfläche, Fortschritt auch in der Konsole)
        1. Vorbereiten (automatisch)
-            Kern, Windows-Programmstart und Linux-Agenten bauen → <Cache>/staging
+            Kern, Launcher und Linux-Agenten bauen → <Cache>/staging
             Rechner prüfen (Speicher, Platte, GPU) → Bewertung anzeigen
        2. Rolle wählen („Alles auf diesem Rechner“ / „Mit Zentrale verbinden“),
           „Jetzt installieren“ bzw. „Jetzt aktualisieren“
        3. Installieren
+            Einrichtung prüfen: Rollenwechsel, der eine bestehende Anmeldung
+              brechen würde, wird abgelehnt, bevor sich etwas ändert
+            KI-Laufzeit: Kandidaten nach Hardware (Metal → CUDA → Vulkan → CPU),
+              laden, prüfen, sicher entpacken (os.Root), mit --version
+              starten → staging/runtime
             Laufendes KI-Basis beenden (Aktualisierung, Neuinstallation)
             Daten sichern (nur Aktualisierung; ohne Modelldateien)
-            KI-Laufzeit: Kandidaten nach Hardware (Metal → CUDA → Vulkan → CPU),
-              laden, prüfen, entpacken, mit --version starten → staging/runtime
             Programme: staging + Installer → <Root>.new → atomar nach <Root>,
               die bisherige Version bleibt als <Root>.previous
             Verknüpfungen: Startmenü/Desktop + „Installierte Apps“ (Windows),
@@ -68,6 +71,8 @@ Doppelklick auf Startdatei            KI-Basis installieren (….command/.sh/.cm
           Fehler nach dem Austausch der Programme bei einer Aktualisierung:
             Rückweg = KI-Basis beenden, <Root>.previous und Datensicherung
             zurück, KI-Basis wieder starten, falls es lief
+          Fehler davor (z. B. Datensicherung): nichts wurde ersetzt; lief
+            KI-Basis, wird es wieder gestartet
        4. „KI-Basis öffnen“ startet den Launcher
 
 Launcher (Verknüpfungen, App):   Wächter starten falls nötig → Zentrale bzw.
@@ -83,6 +88,9 @@ Deinstallieren: <Programmordner>/ki-basis-installer -uninstall
 Der Installer läuft im Vordergrund des Fortschrittsfensters. Wird das Fenster
 geschlossen, endet auch die Installation. Das ist ein bewusst einfaches,
 vorhersehbares Verhalten ohne Hintergrundprozesse, die man suchen müsste.
+Ohne Fenster gestartet (Deinstallation aus dem Menü) beendet sich der
+Installer, wenn die Seite 30 Minuten nicht mehr abgefragt wurde und gerade
+nichts läuft.
 
 ## Pakete
 
@@ -224,7 +232,7 @@ wie `agent-ui`. Das ist ein Fehler des Kerns gewesen, kein Installer-Code.
 | Programmnamen unterscheiden sich nie nur in Groß-/Kleinschreibung (`ki-basis.exe` vs. `KI-Basis-Manager.exe`); ein Test erzwingt das. | Windows und macOS ignorieren Groß-/Kleinschreibung. `KI-Basis.exe` hatte `ki-basis.exe` überschrieben, gefunden durch den Windows-Lebenszyklus-Test. |
 | Der Wächter startet nach einem Absturz (Exit ≠ 0) neu, mit wachsender Wartezeit bis 60 s. Nach einem geordneten Ende (Exit 0) startet er nicht neu. | Eindeutig, ohne Zeit-Heuristiken. Ein bewusstes Beenden in der Oberfläche wird respektiert. |
 | Einzelinstanz über eine Datei-Sperre des Betriebssystems (`flock`/`LockFileEx`). | Wird bei jedem Prozessende freigegeben, auch nach einem Absturz. Autostart und Doppelklick können sich nicht doppeln. |
-| Steuerung über einen lokalen Endpunkt mit Zugangscode in einer Datei, die nur der Nutzer lesen kann. | Plattformneutral, ohne PID-Dateien oder Signale an möglicherweise fremde Prozesse. |
+| Steuerung über einen lokalen Endpunkt mit Zugangscode in einer Datei, die nur der Nutzer lesen kann. | Plattformneutral, ohne PID-Dateien oder Signale an möglicherweise fremde Prozesse. Unter Unix setzt der Installer die Rechte 0600; unter Windows hat das keine Wirkung, dort schützen die Zugriffsrechte des Benutzerordners `%APPDATA%`. Antwortet der Endpunkt nicht, unterscheidet die Einzelinstanz-Sperre einen abgestürzten Wächter (Sperre frei: läuft nicht) von einem hängenden (Sperre gehalten: Fehler statt „läuft nicht“). |
 | Windows: Der Wächter steckt sich und damit alle Kindprozesse in ein Job-Objekt mit „kill on close“. | Kein verwaister `llama-server`, egal wie der Wächter endet. Unter Unix leisten das eigene Prozessgruppen. |
 | Windows beendet Zentrale und Agent hart, Unix mit `SIGTERM` und 15 s Frist. | Windows hat für versteckte Konsolenprogramme keinen geordneten Weg. SQLite übersteht das, weil es atomar schreibt. |
 | Die Standardausgabe der Zentrale wird verworfen, nur Fehler kommen ins Log (`<Daten>/logs`, je Datei auf 1 MB begrenzt). | `quickstart` gibt den Admin-Schlüssel auf der Standardausgabe aus. |
@@ -252,7 +260,9 @@ wie `agent-ui`. Das ist ein Fehler des Kerns gewesen, kein Installer-Code.
   - eine Laufzeit-Installation mit selbst gebautem Test-`llama-server` über
     einen lokalen HTTPS-Server (inklusive Rückfall und manipulierter
     Downloads),
-  - Angriffsfälle beim Entpacken,
+  - Angriffsfälle beim Entpacken (auch über verkettete symbolische Links),
+  - Wiederherstellung nach Fehlern (Rollenkonflikt vor jeder Änderung,
+    Neustart der vorherigen Installation nach einem frühen Fehler),
   - Zustandsautomaten der Dialoge,
   - Zugriffsschutz der Oberfläche,
   - Prüfung der eingecheckten Manifeste und des Gleichlaufs mit den
@@ -271,7 +281,7 @@ wie `agent-ui`. Das ist ein Fehler des Kerns gewesen, kein Installer-Code.
        Datensicherung und Diensten.
     5. Deinstallation, danach Prüfung, dass kein Prozess mehr läuft und
        nichts zurückbleibt.
-  - **Rolle „Mit Zentrale verbinden“** (Linux): nur der Agent läuft; nach
+  - **Rolle „Mit Zentrale verbinden“** (Linux, macOS, Windows): nur der Agent läuft; nach
     der Deinstallation samt Daten bleibt nichts zurück.
 - **Manuell:** die Checkliste in [ABNAHME.md](ABNAHME.md) für alles, was
   CI-Maschinen nicht können (Sicherheitsabfragen, GPU, Neustart, echtes

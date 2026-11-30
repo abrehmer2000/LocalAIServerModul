@@ -29,13 +29,15 @@ meldet. Wer es schließt, bricht die Installation ab.
 ### Einmalige Sicherheitsabfrage
 
 Diese Vorabversion ist nicht von Apple oder Microsoft signiert. Dein System
-fragt deshalb **einmal** nach, ob die Startdatei geöffnet werden darf:
+fragt deshalb beim ersten Öffnen nach, ob die Startdatei geöffnet werden darf:
 
 - **Windows:** „Der Computer wurde durch Windows geschützt“ →
   **Weitere Informationen** → **Trotzdem ausführen**.
 - **macOS:** Nach der Meldung „… kann nicht geöffnet werden“:
   **Systemeinstellungen → Datenschutz & Sicherheit** → unten bei der Meldung
   **Dennoch öffnen** wählen, dann die Datei erneut doppelklicken.
+  Liegt der Ordner unter „Downloads“, fragt macOS eventuell noch, ob das
+  Terminal auf diesen Ordner zugreifen darf: **Erlauben**.
 - **Linux (GNOME):** Falls sich ein Texteditor öffnet: Rechtsklick auf die Datei
   → **Als Programm ausführen**.
 
@@ -67,7 +69,7 @@ Nach **Jetzt installieren**:
 
 1. Die KI-Laufzeit [llama.cpp](https://github.com/ggml-org/llama.cpp) wird
    geladen, in einer fest vorgegebenen, per Prüfsumme gesicherten Version.
-   - **Größe:** je nach Grafikkarte 12 MB bis etwa 780 MB (NVIDIA).
+   - **Größe:** je nach Grafikkarte 12 MB bis etwa 820 MB (NVIDIA).
    - **Probestart:** Die Laufzeit wird einmal gestartet. Klappt die Variante
      für die Grafikkarte nicht, wird automatisch die Variante für den
      Prozessor genommen.

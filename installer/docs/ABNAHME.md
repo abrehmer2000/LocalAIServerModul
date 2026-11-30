@@ -29,9 +29,10 @@ Abnahmekriterium im [Produktionsplan](../../PRODUCTION-PLAN.md).
 | # | Schritt | Erwartet | A | B | C | D |
 |---|---|---|---|---|---|---|
 | 1.1 | ZIP über GitHub „Download ZIP“ laden und mit dem System entpacken | Ordner `installer` mit drei Startdateien | | | | |
-| 1.2 | Startdatei doppelklicken | Genau eine Sicherheitsabfrage, wie in der README beschrieben | | | | |
+| 1.2 | Startdatei doppelklicken | Die Sicherheitsabfrage aus der README; auf dem Mac eventuell zusätzlich „Terminal möchte auf Dateien im Ordner Downloads zugreifen“. Jede weitere Abfrage als Befund notieren | | | | |
 | 1.3 | Abfrage bestätigen | Fortschrittsfenster und kurz darauf der Browser öffnen sich; nichts muss eingetippt werden | | | | |
 | 1.4 | Windows: `.cmd` direkt aus der ZIP-Ansicht öffnen, ohne zu entpacken | Verständlicher Hinweis „Alle extrahieren“ | – | | | – |
+| 1.5 | Mit einem Benutzerkonto installieren, dessen Name einen Umlaut enthält (z. B. „Jürgen“) | Installation läuft durch wie bei 2.2 | | | | |
 
 ## 2. Installation „Alles auf diesem Rechner“
 

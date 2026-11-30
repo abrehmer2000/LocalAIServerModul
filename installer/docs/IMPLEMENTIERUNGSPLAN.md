@@ -28,7 +28,7 @@ Teil dieses Plans.
 | **Der Installer spricht mit dem Kern nur über bestehende Schnittstellen**: CLI-Befehle (`quickstart`, `agent-ui`, `agent-bootstrap`) und die Admin-HTTP-API (`POST /admin/enroll`). | Für diesen Plan sind **keine Änderungen am Kern** nötig (siehe Abschnitt 6). |
 | **Die Programme werden aus dem heruntergeladenen Quellcode auf dem Rechner des Nutzers gebaut.** Dafür lädt der Installer eine fest gepinnte Go-Version, prüft sie per SHA-256 und löscht sie danach wieder. | Installiert wird genau der Code, der heruntergeladen wurde, auch von einem Entwicklungszweig. Es gibt keinen Release-Prozess, keine Binärdateien in Git und keine Versionsabweichung. |
 | **Lokal gebaute oder per Skript geladene Dateien tragen kein Quarantäne- bzw. „Mark of the Web“-Kennzeichen.** | Ohne Signatur blockieren macOS Gatekeeper und Windows SmartScreen deshalb nur die **eine Startdatei**, nicht das installierte Programm. |
-| **Die KI-Laufzeit `llama-server` kommt aus den offiziellen llama.cpp-Releases**, mit festgelegter Build-Nummer und SHA-256. Mitgeliefert werden CPU und Metal; CUDA bzw. Vulkan nur, wenn eine NVIDIA-GPU erkannt wird. | Das ist der vereinbarte Laufzeitvorschlag. Die Datei landet in `runtime/` neben `ki-basis`, wo der Kern sie bereits sucht (`agentui.go`). |
+| **Die KI-Laufzeit `llama-server` kommt aus den offiziellen llama.cpp-Releases**, mit festgelegter Build-Nummer und SHA-256. Mitgeliefert werden CPU und Metal; CUDA bzw. Vulkan nur, wenn eine NVIDIA-GPU erkannt wird. *(Umgesetzt: nichts wird mitgeliefert, die passende Variante wird bei der Installation geladen; siehe Abschnitt 10.)* | Das ist der vereinbarte Laufzeitvorschlag. Die Datei landet in `runtime/` neben `ki-basis`, wo der Kern sie bereits sucht (`agentui.go`). |
 | **Die Oberfläche läuft im Browser**: eine lokale Seite auf 127.0.0.1, wie Zentrale und Manager. | Kein cgo und kein Xcode nötig. Der Bau bleibt auf allen Systemen identisch, das Aussehen ist einheitlich. |
 | **Installiert wird pro Benutzer, ohne Admin- oder Root-Rechte.** | Es gibt keine Passwortabfrage und keine systemweiten Änderungen. |
 
@@ -51,8 +51,8 @@ schließt, bricht die Installation ab.
 
 ## 3. Ordnerstruktur
 
-Ist-Stand nach Paket 1 und 2. Weitere Ordner kommen mit ihren Paketen dazu;
-die Begründungen stehen in [ARCHITEKTUR.md](ARCHITEKTUR.md).
+Endstand nach Paket 8; die Zuständigkeiten der Pakete und ihre Begründungen
+stehen in [ARCHITEKTUR.md](ARCHITEKTUR.md).
 
 ```
 installer/
@@ -65,7 +65,9 @@ installer/
     bootstrap-windows.ps1          # Windows: dasselbe
     toolchain.txt                  # gepinnte Go-Version + SHA-256 je OS/Arch (zeilenbasiert)
   go.mod                           # eigenes Modul localaiserver/installer, unabhängig vom Kern
-  cmd/installer/                   # Installationsassistent (Browser-UI)
+  cmd/
+    installer/                     # Installationsassistent und Deinstallation (Browser-UI)
+    launcher/                      # installiertes Programm: Öffnen, Wächter, Status
   internal/
     platform/                      # unterstützte OS/Architektur-Paare
     toolchainlock/                 # Format von toolchain.txt
@@ -75,14 +77,20 @@ installer/
     progress/                      # Fortschrittszustand
     webui/                         # lokale Browseroberfläche (eingebettete Seiten)
     browser/                       # Standardbrowser öffnen
-  tools/pintoolchain/              # Entwicklerwerkzeug: toolchain.txt aus go.dev erzeugen
-  docs/                            # dieser Plan, Architektur
+    hardware/                      # Rechnerprüfung und Bewertung
+    download/, archive/            # geprüfter Download, sicheres Entpacken
+    engine/                        # llama.cpp-Manifest, Auswahl, Probestart
+    install/                       # Ordner, atomares Platzieren, Verknüpfungen, Autostart, Sicherung
+    core/                          # einzige Kopplung an Kern-CLI und Admin-API
+    launcher/, proc/, poll/        # Wächter, Steuerschnittstelle, Prozessgruppen
+    notice/                        # native Fehlermeldungen des Launchers
+    setup/                         # Installations- und Deinstallationsschritte
+    wizard/                        # Dialogzustände der Browseroberfläche
+  tools/
+    pintoolchain/                  # Entwicklerwerkzeug: toolchain.txt aus go.dev erzeugen
+    pinengine/                     # Entwicklerwerkzeug: engine/manifest.json aus GitHub erzeugen
+  docs/                            # Plan, Architektur, Abnahme, Bilder der Anleitung
 ```
-
-Seit Paket 3 und 4 kommen hinzu: `internal/{archive,download,hardware,engine,install,setup,wizard}`
-und `tools/pinengine`; die Zuständigkeiten stehen in [ARCHITEKTUR.md](ARCHITEKTUR.md).
-Geplant: `cmd/launcher/` (Paket 5) und `internal/core/` als einzige Kopplung an
-Kern-CLI und Admin-API (Paket 6).
 
 ## 4. Ablauf im Detail
 
@@ -354,4 +362,10 @@ in [ARCHITEKTUR.md](ARCHITEKTUR.md) unter „Bewusste Entscheidungen“.
 | Drei Rollen | zwei Rollen | „Verbinden“ und „Verwalten“ sind im Kern dieselbe Oberfläche |
 | `LIESMICH.md` | `installer/README.md` | GitHub zeigt die README beim Öffnen des Ordners an |
 | keine Kernänderung | eine Korrektur: `agent-bootstrap` findet `llama-server.exe` unter Windows | Fehler des Kerns, kein Installer-Code |
+| Laufzeit: CPU und Metal mitliefern, CUDA bzw. Vulkan bei Bedarf laden | **Keine** Variante wird mitgeliefert. Bei der Installation wird die für die Hardware beste Variante geladen (Metal → CUDA → Vulkan → CPU; Vulkan auch für AMD/Intel-GPUs unter Linux), per SHA-256 geprüft und probegestartet; scheitert sie, folgt die CPU-Variante | Das Repository bleibt frei von Binärdateien (der Download ist ohnehin Quellcode, gebaut wird lokal), und die gepinnten Prüfsummen geben dieselbe Sicherheit wie mitgelieferte Dateien. Folge: Die Installation braucht Internet (wie schon für Go und die Go-Module) |
+| Ampel mit „Abbruch empfohlen“ | Hinweise mit Einstufung; die Prüfung berät, sperrt aber nie | Auch ein schwacher Rechner kann sinnvoll als Verwaltungsrechner oder für die zweite Rolle dienen |
+| „Erweiterte Einstellungen“ (Ordner, Ports, Autostart aus) | nicht umgesetzt | Ports werden automatisch frei gewählt; feste Ordner halten Aktualisierung und Deinstallation einfach. Kann später ergänzt werden |
+| eigener CI-Vertragstest gegen den Kern (Abschnitt 6) | durch die Lebenszyklus-CI abgedeckt, die den echten Kern baut, startet, anmeldet und den Agenten verbinden lässt | Ein gebrochener Vertrag lässt diese Läufe scheitern; ein zweiter Test prüfte dasselbe |
+| CI mit Testmodell und Streaming-Antwort (Abschnitt 7) | nicht umgesetzt; CI endet bei „Agent verbunden“ | Modelllaufzeit und Antwort testet die Kern-CI; im Installer bleibt es Teil der manuellen Abnahme (ABNAHME 2.5) |
+| Pfade mit Umlauten in der CI | CI prüft Pfade mit Leerzeichen und Klammern, Umlaute nicht | offen: Prüfung bei der Abnahme (Benutzerordner mit Umlaut, ABNAHME 1.5) |
 
