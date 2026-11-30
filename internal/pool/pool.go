@@ -23,6 +23,7 @@ type Node struct {
 	ready       bool
 	leaseUntil  time.Time
 	authorized  func() bool
+	ctxPerSlot  int // 0 = unknown
 }
 type Pool struct {
 	mu     sync.Mutex
@@ -127,7 +128,32 @@ func (p *Pool) acquire(model, id string) (*Node, func(bool)) {
 	}
 }
 func (n *Node) Endpoint() string {
-	return strings.TrimRight(n.Config.URL, "/") + "/v1/chat/completions"
+	return n.EndpointPath("/v1/chat/completions")
+}
+
+// EndpointPath returns the upstream URL for an API path such as "/v1/messages".
+func (n *Node) EndpointPath(path string) string {
+	return strings.TrimRight(n.Config.URL, "/") + path
+}
+
+// SetCapacity applies the slot count and per-slot context reported by a dynamic node.
+// Non-positive slots are ignored so an unknown report never disables a node.
+// It reports whether a node with this ID exists.
+func (p *Pool) SetCapacity(id string, slots, ctxPerSlot int) bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	for _, n := range p.nodes {
+		if n.Config.ID == id {
+			if slots > 0 {
+				n.Config.Capacity = slots
+			}
+			if ctxPerSlot > 0 {
+				n.ctxPerSlot = ctxPerSlot
+			}
+			return true
+		}
+	}
+	return false
 }
 func (p *Pool) Close() {
 	p.mu.Lock()
@@ -188,11 +214,13 @@ func (p *Pool) Heartbeat(id string, ready bool, ttl time.Duration) {
 }
 
 type Status struct {
-	ID       string `json:"id"`
-	Model    string `json:"model"`
-	Capacity int    `json:"capacity"`
-	Active   int    `json:"active"`
-	State    string `json:"state"`
+	ID         string `json:"id"`
+	Model      string `json:"model"`
+	Capacity   int    `json:"capacity"`
+	Active     int    `json:"active"`
+	State      string `json:"state"`
+	CtxPerSlot int    `json:"ctx_per_slot,omitempty"`
+	Queued     int    `json:"queued,omitempty"` // requests waiting for this node's model (filled by the queue)
 }
 
 // Snapshot intentionally omits private addresses, credentials and certificate material.
@@ -208,7 +236,7 @@ func (p *Pool) Snapshot() []Status {
 				state = "ready"
 			}
 		}
-		out = append(out, Status{ID: n.Config.ID, Model: n.Config.Model, Capacity: n.Config.Capacity, Active: n.active, State: state})
+		out = append(out, Status{ID: n.Config.ID, Model: n.Config.Model, Capacity: n.Config.Capacity, Active: n.active, State: state, CtxPerSlot: n.ctxPerSlot})
 	}
 	p.mu.Unlock()
 	for i, n := range nodes {
