@@ -7,11 +7,14 @@ import (
 	"context"
 	"errors"
 	"io"
+	"log"
 	"net/http"
 	"os"
 	"os/exec"
 	archivepath "path"
 	"path/filepath"
+	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
@@ -214,10 +217,79 @@ func (a *localAgent) importRuntime(w http.ResponseWriter, r *http.Request) {
 	defer cancel()
 	cmd := exec.CommandContext(ctx, binary, "--version")
 	cmd.Env = agent.RuntimeEnvironment(binary)
-	if cmd.Run() != nil {
+	// llama-server prints its version banner on stderr (older builds: stdout).
+	out, e := cmd.CombinedOutput()
+	if e != nil {
 		writeLocalJSON(w, 400, map[string]string{"error": "runtime_incompatible"})
+		return
+	}
+	build, semver, ok := parseLlamaVersion(string(out))
+	switch {
+	case !ok:
+		// Custom or patched builds may print no parsable version. Do not block
+		// operators; the launch probe still catches unsupported flags.
+		log.Printf("warning: llama-server version not recognised; minimum %s not enforced", minLlamaDisplay)
+	case !meetsMinimum(build, semver):
+		writeLocalJSON(w, 400, map[string]string{
+			"error":   "runtime_too_old",
+			"message": "Die llama.cpp-Laufzeit ist zu alt. Mindestens " + minLlamaDisplay + " ist erforderlich (--fit, -fa on, --kv-unified, --jinja, --metrics, --n-cpu-moe, /v1/messages).",
+		})
 		return
 	}
 	keep = true
 	writeLocalJSON(w, 201, map[string]string{"binary": binary})
+}
+
+// Minimum llama.cpp for the launch flags `--fit on|off`, `-fa on`,
+// `--kv-unified`, `--cache-type-k/v q8_0`, `--jinja`, `--metrics`,
+// `--n-cpu-moe` and the Anthropic-compatible /v1/messages endpoint.
+//
+// VERIFIED (tools/server/README.md on master): all flags and /v1/messages exist.
+// VERIFIED: Anthropic /v1/messages thinking blocks and llama-fit-params fixes
+// were merged by Jan 2026, so the features predate that.
+// ASSUMED (GitHub releases API was not reachable, PR-to-build mapping not
+// checked): build b8000 is safely newer than all of them. Lower it only after
+// testing an older build. Releases with semantic versions (v1.0.0, Nov 2026)
+// postdate every b-number and therefore always satisfy the minimum.
+const (
+	minLlamaBuild   = 8000
+	minLlamaDisplay = "llama.cpp b8000 (bzw. Version 1.0.0 oder neuer)"
+)
+
+var (
+	llamaSemverRe = regexp.MustCompile(`version:\s*v?(\d+)\.(\d+)\.(\d+)`)
+	llamaBuildRe  = regexp.MustCompile(`version:\s*b?(\d+)\b`)
+)
+
+// parseLlamaVersion reads `llama-server --version` output such as
+// "version: 7867 (abc1234)" or "version: 1.0.0 (abc1234)". ok is false when
+// neither form is found. Exactly one of build/semver is set.
+func parseLlamaVersion(output string) (build int, semver [3]int, ok bool) {
+	if m := llamaSemverRe.FindStringSubmatch(output); m != nil {
+		for i := range semver {
+			n, err := strconv.Atoi(m[i+1])
+			if err != nil {
+				return 0, [3]int{}, false
+			}
+			semver[i] = n
+		}
+		return 0, semver, true
+	}
+	if m := llamaBuildRe.FindStringSubmatch(output); m != nil {
+		n, err := strconv.Atoi(m[1])
+		if err != nil {
+			return 0, [3]int{}, false
+		}
+		return n, [3]int{}, true
+	}
+	return 0, [3]int{}, false
+}
+
+// meetsMinimum reports whether a parsed version satisfies the minimum. Any
+// semantic version (>= 1.0.0) is newer than every b-number build.
+func meetsMinimum(build int, semver [3]int) bool {
+	if semver != ([3]int{}) {
+		return semver[0] >= 1
+	}
+	return build >= minLlamaBuild
 }
