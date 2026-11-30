@@ -172,3 +172,30 @@ python scripts/agent_smoke.py \
 Der Test registriert zwei Agenten nacheinander im laufenden Gateway. Beide starten echte Modellprozesse.
 Er prüft Inferenz, mTLS, Verteilung, Wiederanlauf nach Gateway-Neustart, Widerruf, Abmeldung, Prozessbeendigung und die Audit-Kette.
 Alle Prozesse laufen dabei auf einem Rechner; getrennte Rechner und Windows-Laufzeit bleiben Pilotprüfungen.
+
+## Weitere Modelle (Modellklassen)
+
+Der Downloadkatalog ist eine feste Allowlist. Eingebaut ist nur Gemma (Klasse `standard`). Weitere Modelle trägt der Betreiber in eine lokale Datei `catalog.local.json` ein – ein JSON-Array. Pro Eintrag sind Name, Alias, Klasse (`standard` oder `gross`), Repository, Dateiname und Lizenz Pflicht; `min_ram_bytes`, `min_vram_bytes` (0 = keine Vorgabe) und `recommended_ctx_per_slot` sind optional. Das Beispiel enthält bewusst nur Platzhalterwerte:
+
+```json
+[
+  {
+    "name": "Beispielmodell 70B",
+    "alias": "beispiel-modell-70b",
+    "class": "gross",
+    "repository": "beispiel-org/beispiel-modell-GGUF",
+    "filename": "beispiel-modell-q4.gguf",
+    "quantization": "Q4 · GGUF",
+    "source": "https://huggingface.co/beispiel-org/beispiel-modell-GGUF",
+    "license": "Beispiel-Lizenz",
+    "min_ram_bytes": 68719476736,
+    "min_vram_bytes": 0,
+    "recommended_ctx_per_slot": 32768
+  }
+]
+```
+
+- Der Betreiber prüft Lizenz und Quelle selbst, bevor er einen Eintrag aufnimmt. KI-Basis verifiziert sie nicht; heruntergeladen wird nur, was auf einen festen Commit und SHA-256 aufgelöst werden kann.
+- Gateway und Agent müssen dieselbe Datei laden (`--catalog <Pfad>`; Standard: `catalog.local.json` neben der Konfiguration bzw. neben dem Agent-Zustand, eine fehlende Datei ist in Ordnung). Die Allowlist des Agenten bleibt lokal und ist damit eine Sicherheitseigenschaft: Das Gateway kann dem Agenten kein Modell aufzwingen, das dort nicht freigegeben wurde.
+- Ungültige Einträge (Repository ohne `owner/name`, Dateiname mit Pfadtrennern oder ohne `.gguf`, doppelter Alias, unbekannte Klasse, fehlende Lizenz) lassen den Start mit Fehler abbrechen.
+- Das Dashboard zeigt den Katalog nach Klasse (Standard / Groß) mit Mindestanforderungen und warnt, wenn ein Server weniger RAM/VRAM meldet.

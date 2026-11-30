@@ -159,3 +159,7 @@ Zentrale inklusive zugehöriger CLI aktualisieren. Alte Zentrale-Binaries mit
 Schema-Unterstützung bis 2 können die aktualisierte Datenbank nicht mehr öffnen.
 Bestehende direkte Agenten bleiben unterstützt. Neue Dashboard-Anmeldungen nutzen
 den ausgehenden Modus. Direkte Agenten werden nicht stillschweigend migriert.
+
+## Modellkatalog im Dashboard
+
+Bei „Server hinzufügen“ zeigt das Dashboard alle Katalogeinträge nach Klasse (Standard / Groß) mit Mindestanforderungen. Meldet der Server weniger RAM/VRAM, erscheint „Dieser Server erfüllt die Mindestanforderungen für <Modell> nicht“. Zusätzlich: Abzeichen „Speicher knapp – Profil reduziert“ und „N Instanzen (pro GPU)“. Eigene Modelle: siehe README, Abschnitt „Weitere Modelle (Modellklassen)“.

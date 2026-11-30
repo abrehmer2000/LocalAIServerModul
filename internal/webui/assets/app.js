@@ -58,6 +58,72 @@ function scalingUpdate(streaks, nodes) {
   let setupStep = 0;
   let setupNode = "";
   let latestOverview = null;
+  const classLabels = { standard: "Standard", gross: "Groß" };
+  // Warns (German) when a reported server is below a catalog entry's minimum memory.
+  function modelFitWarning(profile, report) {
+    if (!profile || !report || !report.os) return "";
+    const lowRAM =
+      profile.min_ram_bytes > 0 &&
+      report.ram_bytes > 0 &&
+      report.ram_bytes < profile.min_ram_bytes;
+    const lowVRAM =
+      profile.min_vram_bytes > 0 &&
+      report.gpu &&
+      report.vram_bytes < profile.min_vram_bytes;
+    return lowRAM || lowVRAM
+      ? "Dieser Server erfüllt die Mindestanforderungen für " +
+          profile.name +
+          " nicht."
+      : "";
+  }
+  function catalogProfile(alias) {
+    return (latestOverview?.catalog || []).find((p) => p.alias === alias);
+  }
+  function renderCatalog() {
+    const box = byId("model-catalog");
+    if (!box) return;
+    box.replaceChildren();
+    const list = latestOverview?.catalog || [];
+    for (const cls of ["standard", "gross"]) {
+      const items = list.filter((p) => p.class === cls);
+      if (!items.length) continue;
+      const h = document.createElement("h4");
+      h.textContent = classLabels[cls];
+      box.append(h);
+      for (const p of items) {
+        const b = document.createElement("button");
+        b.type = "button";
+        b.className = "secondary";
+        const req = [];
+        if (p.min_ram_bytes) req.push("RAM ≥ " + gib(p.min_ram_bytes));
+        if (p.min_vram_bytes) req.push("VRAM ≥ " + gib(p.min_vram_bytes));
+        b.textContent =
+          p.name +
+          " (" +
+          p.alias +
+          ")" +
+          (req.length ? " · " + req.join(", ") : "") +
+          " · Lizenz: " +
+          p.license;
+        b.addEventListener("click", () => {
+          byId("server-model").value = p.alias;
+          updateModelWarning();
+        });
+        box.append(b);
+      }
+    }
+  }
+  function updateModelWarning() {
+    const el = byId("model-warning");
+    if (!el) return;
+    const device = latestOverview?.devices?.find((d) => d.id === setupNode);
+    const text = modelFitWarning(
+      catalogProfile(byId("server-model").value),
+      device?.report,
+    );
+    el.textContent = text;
+    el.hidden = !text;
+  }
   let scalingStreaks = {};
   const backendLabels = {
     cpu: "CPU",
@@ -412,6 +478,8 @@ function scalingUpdate(streaks, nodes) {
     }
     if (currentSession !== session) return;
     latestOverview = data;
+    renderCatalog();
+    updateModelWarning();
     updateSetup(data);
     adminAllowed = true;
     byId("admin-access-note").textContent = "Administratorzugang aktiv.";
@@ -506,6 +574,27 @@ function scalingUpdate(streaks, nodes) {
             ? " · " + (report.free_bytes / 1e9).toFixed(1) + " GB frei"
             : "");
         card.append(hardware);
+        const fit = modelFitWarning(catalogProfile(device.model), report);
+        if (fit) {
+          const w = document.createElement("p");
+          w.className = "error";
+          w.textContent = fit;
+          card.append(w);
+        }
+        const badges = document.createElement("p");
+        if (report.constrained) {
+          const c = document.createElement("span");
+          c.className = "badge";
+          c.textContent = "Speicher knapp – Profil reduziert";
+          badges.append(c);
+        }
+        if (report.instances > 1) {
+          const c = document.createElement("span");
+          c.className = "badge purple";
+          c.textContent = report.instances + " Instanzen (pro GPU)";
+          badges.append(c);
+        }
+        if (badges.childNodes.length) card.append(badges);
       }
       if (report.total) {
         const progress = document.createElement("progress");
@@ -725,6 +814,12 @@ function scalingUpdate(streaks, nodes) {
     const node = data.nodes.find((n) => n.id === setupNode);
     const report = device?.report || {};
     byId("setup-node-name").textContent = setupNode;
+    const fitText = modelFitWarning(
+      catalogProfile(device?.model),
+      device?.report,
+    );
+    byId("setup-model-warning").textContent = fitText;
+    byId("setup-model-warning").hidden = !fitText;
     byId("setup-progress").textContent = device?.revoked
       ? "Zugang gesperrt. Einen neuen Server anmelden."
       : report.error
@@ -767,6 +862,7 @@ function scalingUpdate(streaks, nodes) {
   byId("server-back").addEventListener("click", () =>
     showServerStep(Math.max(0, setupStep - 1)),
   );
+  byId("server-model").addEventListener("input", updateModelWarning);
   byId("connection-kind").addEventListener("change", updateConnectionHelp);
   byId("gateway-address").addEventListener("input", updateConnectionHelp);
   byId("setup-renew").addEventListener("click", () => showServerStep(2));

@@ -16,15 +16,20 @@ var hashPattern = regexp.MustCompile(`^[a-f0-9]{64}$`)
 var commitPattern = regexp.MustCompile(`^[a-f0-9]{40}$`)
 
 func ValidModel(m management.Model) bool {
-	return m.ID == DefaultAlias && m.Repository == Default().Repository && m.Filename == ModelFile && commitPattern.MatchString(m.Commit) && hashPattern.MatchString(m.SHA256) && m.Size > 0 && m.Size < 100<<30
+	p, ok := Lookup(m.ID)
+	return ok && m.Repository == p.Repository && m.Filename == p.Filename && commitPattern.MatchString(m.Commit) && hashPattern.MatchString(m.SHA256) && m.Size > 0 && m.Size < 100<<30
 }
 func DownloadURL(m management.Model) string {
 	return "https://huggingface.co/" + m.Repository + "/resolve/" + m.Commit + "/" + m.Filename
 }
 
 // Resolve pins an approved catalog entry to its immutable upstream commit and LFS hash.
-func Resolve(ctx context.Context, client *http.Client) (management.Model, error) {
-	m := management.Model{ID: DefaultAlias, Repository: Default().Repository, Filename: ModelFile}
+func Resolve(ctx context.Context, client *http.Client, alias string) (management.Model, error) {
+	p, ok := Lookup(alias)
+	if !ok {
+		return management.Model{}, errors.New("model_not_in_catalog")
+	}
+	m := management.Model{ID: p.Alias, Repository: p.Repository, Filename: p.Filename}
 	req, _ := http.NewRequestWithContext(ctx, "GET", "https://huggingface.co/api/models/"+m.Repository+"?blobs=true", nil)
 	resp, err := client.Do(req)
 	if err != nil {

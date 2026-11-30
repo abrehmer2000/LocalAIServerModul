@@ -21,6 +21,7 @@ import (
 	"os"
 	"os/signal"
 	"os/user"
+	"path/filepath"
 	"strings"
 	"syscall"
 	"time"
@@ -118,8 +119,15 @@ func agentCommand(args []string) error {
 	binary := flags.String("engine-binary", "", "optional llama-server executable to supervise")
 	model := flags.String("model-file", "", "local GGUF model path")
 	contextSize := flags.Int("context-size", 4096, "engine context size pro Slot (Gesamt-Kontext = Slots x Wert; mindestens 512, Claude Code braucht >= 32768)")
+	catalogPath := flags.String("catalog", "", "optional local model catalog; must match the gateway's (default: catalog.local.json next to --state)")
 	tokenStdin := flags.Bool("token-stdin", false, "read one-time join token from stdin")
 	if err := flags.Parse(args[1:]); err != nil {
+		return err
+	}
+	if *catalogPath == "" {
+		*catalogPath = filepath.Join(filepath.Dir(*state), "catalog.local.json")
+	}
+	if err := catalog.LoadLocal(*catalogPath); err != nil {
 		return err
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)

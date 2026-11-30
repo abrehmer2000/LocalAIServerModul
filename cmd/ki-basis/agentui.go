@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"io"
 	"localaiserver/internal/agent"
+	"localaiserver/internal/catalog"
 	"localaiserver/internal/control"
 	"localaiserver/internal/webui"
 	"net"
@@ -103,6 +104,7 @@ func agentUICommand(args []string) error {
 	dir := flags.String("dir", filepath.Join(userDir, "KI-Basis", "agent"), "private agent data directory")
 	port := flags.Int("port", 3100, "loopback setup port")
 	launch := flags.Bool("open-browser", true, "open local setup browser")
+	catalogPath := flags.String("catalog", "", "optional local model catalog; must match the gateway's (default: catalog.local.json in --dir)")
 	quietSetup := flags.Bool("quiet-setup", false, "keep setup session links out of service logs")
 	if err = flags.Parse(args); err != nil {
 		return err
@@ -112,6 +114,12 @@ func agentUICommand(args []string) error {
 		return err
 	}
 	if err = os.MkdirAll(absolute, 0700); err != nil {
+		return err
+	}
+	if *catalogPath == "" {
+		*catalogPath = filepath.Join(absolute, "catalog.local.json")
+	}
+	if err = catalog.LoadLocal(*catalogPath); err != nil {
 		return err
 	}
 	if link, ok := reuseSetupSession(absolute); ok {
