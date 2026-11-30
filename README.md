@@ -145,6 +145,18 @@ Das Skript startet zwei **echte** llama-server-Prozesse mit demselben Modell, ru
 prüft Streaming und Audit-Zuordnung zu beiden Knoten und beendet alle Prozesse.
 Es benötigt genügend RAM für zwei Modellinstanzen. Es lädt keine Modelle herunter.
 
+## Claude Code anbinden
+
+Das Gateway spricht neben der OpenAI-API (`/v1/chat/completions`, inkl. Tool-Calling) auch die Anthropic Messages API (`/v1/messages`). Claude Code und andere Agenten werden so angebunden:
+
+```sh
+export ANTHROPIC_BASE_URL=http://gateway:8080
+export ANTHROPIC_AUTH_TOKEN=<key>
+export ANTHROPIC_CUSTOM_HEADERS="X-User-ID: <id>"
+```
+
+Hinweise: `ANTHROPIC_MODEL` muss einem öffentlichen Modellnamen des Gateways entsprechen. Claude Code sendet große Prompts, daher werden pro Slot mindestens 32k Kontext benötigt. `/v1/messages/count_tokens` ist nicht implementiert (404), `metadata` wird verworfen, Bildinhalte werden abgelehnt.
+
 ## Zweiten Server anbinden
 
 Für den ersten lokalen Nachweis eine zweite Engine auf Port 8082 mit demselben Modell und Alias starten.

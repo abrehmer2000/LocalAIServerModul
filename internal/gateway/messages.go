@@ -261,7 +261,7 @@ func (g *Gateway) messages(w http.ResponseWriter, r *http.Request) {
 	defer cancel()
 	q.fields["model"], _ = json.Marshal(n.Config.UpstreamModel)
 	body, _ := json.Marshal(q.fields)
-	url := strings.TrimRight(n.Config.URL, "/") + "/v1/messages"
+	url := n.EndpointPath("/v1/messages")
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(body))
 	if err != nil {
 		anthropicError(w, 500, "Cannot construct upstream request")
