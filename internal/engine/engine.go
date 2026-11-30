@@ -27,6 +27,8 @@ type Profile struct {
 	FlashAttn   bool   // -fa on
 	CPUMoE      int    // optional --n-cpu-moe override; 0 = let --fit decide
 
+	Device string // optional llama.cpp --device (e.g. "CUDA1") pinning the process to one GPU
+
 	// Informational, set by Auto; ignored by Args.
 	Backend     string // Backend* constant the profile targets
 	Constrained bool   // RAM too small for comfortable operation
@@ -107,6 +109,9 @@ func Args(p Profile, model, alias, host, port string) []string {
 		a = append(a, "--n-gpu-layers", "0", "--fit", "off")
 	} else {
 		a = append(a, "--fit", "on")
+	}
+	if p.Device != "" {
+		a = append(a, "--device", p.Device)
 	}
 	if p.CPUMoE > 0 {
 		a = append(a, "--n-cpu-moe", strconv.Itoa(p.CPUMoE))

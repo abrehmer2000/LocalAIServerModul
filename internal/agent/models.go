@@ -16,7 +16,9 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"runtime"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -41,12 +43,22 @@ type ModelManager struct {
 
 // engineRun describes the engine process currently owned by execute.
 type engineRun struct {
-	profile    engine.Profile
+	profiles   []engine.Profile // one per engine instance
+	profile    engine.Profile   // profiles[0]
+	alive      int              // instance processes currently started
+	props      []instanceProps
 	overrides  engine.Overrides
 	modelBytes int64
 	auto       bool // plan GPU mode is "auto": hardware changes may trigger a restart
 	restart    bool // restart already requested for this process (at most once)
 	cancel     context.CancelFunc
+}
+
+// instanceProps is the capacity one instance reported via /props.
+type instanceProps struct {
+	ok         bool
+	slots, per int
+	version    string
 }
 
 // redetectInterval is how often hardware is re-detected.
@@ -89,7 +101,7 @@ func (m *ModelManager) redetect() {
 	h := m.detect()
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if h == m.hw {
+	if reflect.DeepEqual(h, m.hw) {
 		return
 	}
 	m.hw = h
@@ -98,8 +110,8 @@ func (m *ModelManager) redetect() {
 		m.report.Backend = h.Backend
 	}
 	if r := m.run; r != nil && r.auto && !r.restart {
-		np := engine.Auto(h.Info(), r.modelBytes, r.overrides)
-		if np.Backend != r.profile.Backend || np.Slots != r.profile.Slots {
+		np := engine.PlanInstances(h.Info(), r.modelBytes, r.overrides)
+		if len(np) != len(r.profiles) || np[0].Backend != r.profile.Backend || np[0].Slots != r.profile.Slots {
 			r.restart = true
 			r.cancel()
 		}
@@ -136,6 +148,7 @@ func (m *ModelManager) update(gen, state, code string, downloaded, total int64, 
 	if state != "running" {
 		// The measured engine profile is only valid while that engine process runs.
 		m.report.Slots, m.report.CtxPerSlot, m.report.Backend, m.report.EngineVersion = 0, 0, "", ""
+		m.report.Instances, m.report.Constrained = 0, false
 	}
 }
 func (m *ModelManager) Apply(ctx context.Context, p *management.Plan) {
@@ -239,48 +252,151 @@ func (m *ModelManager) execute(ctx context.Context, p management.Plan) {
 	}
 	overrides := engine.Overrides{Slots: p.Slots, CtxPerSlot: p.CtxPerSlot, MaxSlots: m.capacity, ForceCPU: p.GPU == "cpu"}
 	m.update(p.Generation, "starting", "", p.Model.Size, p.Model.Size, p.Model.SHA256)
-	// The binary is a local operator setting, never supplied by the gateway or a model repository.
-	for attempt := 0; attempt < 5 && ctx.Err() == nil; attempt++ {
-		// The profile is chosen from the current hardware on every (re)start.
+	for ctx.Err() == nil {
+		// The profiles are chosen from the current hardware on every (re)start.
 		runCtx, stopRun := context.WithCancel(ctx)
 		m.mu.Lock()
-		prof := engine.Auto(m.hw.Info(), p.Model.Size, overrides)
-		m.run = &engineRun{profile: prof, overrides: overrides, modelBytes: p.Model.Size, auto: p.GPU != "cpu", cancel: stopRun}
+		profs := engine.PlanInstances(m.hw.Info(), p.Model.Size, overrides)
+		run := &engineRun{profiles: profs, profile: profs[0], overrides: overrides, modelBytes: p.Model.Size, auto: p.GPU != "cpu", cancel: stopRun, props: make([]instanceProps, len(profs))}
+		m.run = run
+		if m.report.Generation == p.Generation {
+			for _, pr := range profs {
+				m.report.Constrained = m.report.Constrained || pr.Constrained
+			}
+		}
 		m.mu.Unlock()
+		var wg sync.WaitGroup
+		for i := range profs {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				m.runInstance(ctx, runCtx, p, path, run, i)
+			}()
+		}
+		wg.Wait()
+		stopRun()
+		m.mu.Lock()
+		restarted := run.restart
+		m.run = nil
+		m.mu.Unlock()
+		if ctx.Err() != nil {
+			return
+		}
+		if !restarted {
+			break
+		}
+		// Deliberate restart (hardware change), not a crash: no backoff, fresh retry budget.
+		m.update(p.Generation, "starting", "", p.Model.Size, p.Model.Size, p.Model.SHA256)
+	}
+	if ctx.Err() == nil {
+		m.update(p.Generation, "error", "engine_failed", p.Model.Size, p.Model.Size, p.Model.SHA256)
+	}
+}
+
+// instanceURL returns the loopback URL of instance i: the configured engine port plus i.
+func instanceURL(base *url.URL, i int) *url.URL {
+	u := *base
+	if port, err := strconv.Atoi(base.Port()); err == nil {
+		u.Host = net.JoinHostPort(base.Hostname(), strconv.Itoa(port+i))
+	}
+	return &u
+}
+
+// runInstance supervises engine instance i with the existing retry/backoff (5 attempts, 1<<n seconds).
+func (m *ModelManager) runInstance(ctx, runCtx context.Context, p management.Plan, path string, run *engineRun, i int) {
+	base, _ := url.Parse(m.engine)
+	u := instanceURL(base, i)
+	prof := run.profiles[i]
+	// The binary is a local operator setting, never supplied by the gateway or a model repository.
+	for attempt := 0; attempt < 5 && runCtx.Err() == nil; attempt++ {
 		args := engine.Args(prof, path, m.alias, u.Hostname(), u.Port())
 		cmd := exec.CommandContext(runCtx, m.binary, args...)
 		cmd.Env = RuntimeEnvironment(m.binary)
 		configureProcess(cmd)
 		cmd.Cancel = func() error { return killProcessTree(cmd) }
 		cmd.WaitDelay = 3 * time.Second
-		if err = cmd.Start(); err == nil {
-			// Actual readiness is checked by Runner.Ready, not this process-start event.
-			m.update(p.Generation, "running", "", p.Model.Size, p.Model.Size, p.Model.SHA256)
-			propsCtx, stopProps := context.WithCancel(ctx)
-			go m.collectProps(propsCtx, p.Generation, p.GPU)
-			err = cmd.Wait()
+		if err := cmd.Start(); err == nil {
+			m.mu.Lock()
+			run.alive++
+			if m.report.Generation == p.Generation && m.report.State != "running" {
+				m.mu.Unlock()
+				// Actual readiness is checked by Runner.Ready, not this process-start event.
+				m.update(p.Generation, "running", "", p.Model.Size, p.Model.Size, p.Model.SHA256)
+				m.mu.Lock()
+			}
+			m.syncInstances(run, p.Generation)
+			m.mu.Unlock()
+			propsCtx, stopProps := context.WithCancel(runCtx)
+			go m.collectInstanceProps(propsCtx, p.Generation, p.GPU, u.String(), run, i)
+			_ = cmd.Wait()
 			stopProps()
+			m.mu.Lock()
+			run.alive--
+			run.props[i] = instanceProps{}
+			m.syncInstances(run, p.Generation)
+			m.aggregate(run, p.Generation, p.GPU)
+			m.mu.Unlock()
 		}
-		stopRun()
-		m.mu.Lock()
-		restarted := m.run != nil && m.run.restart
-		m.run = nil
-		m.mu.Unlock()
-		if ctx.Err() != nil {
+		if runCtx.Err() != nil {
 			return
 		}
-		if restarted {
-			m.update(p.Generation, "starting", "", p.Model.Size, p.Model.Size, p.Model.SHA256)
-			attempt = -1 // deliberate restart, not a crash: no backoff, reset the budget
-			continue
-		}
 		select {
-		case <-ctx.Done():
+		case <-runCtx.Done():
 			return
 		case <-time.After(time.Duration(1<<attempt) * time.Second):
 		}
 	}
-	m.update(p.Generation, "error", "engine_failed", p.Model.Size, p.Model.Size, p.Model.SHA256)
+}
+
+// syncInstances publishes the running process count. Caller holds m.mu.
+func (m *ModelManager) syncInstances(run *engineRun, gen string) {
+	if m.report.Generation == gen && m.report.State == "running" {
+		m.report.Instances = run.alive
+	}
+}
+
+// aggregate sums slots and takes the minimum per-slot context over instances that reported props. Caller holds m.mu.
+func (m *ModelManager) aggregate(run *engineRun, gen, planGPU string) {
+	if m.report.Generation != gen || m.report.State != "running" {
+		return
+	}
+	slots, per, ver := 0, 0, ""
+	for _, ip := range run.props {
+		if !ip.ok {
+			continue
+		}
+		slots += ip.slots
+		if per == 0 || ip.per < per {
+			per = ip.per
+		}
+		if ver == "" {
+			ver = ip.version
+		}
+	}
+	m.report.Slots, m.report.CtxPerSlot, m.report.EngineVersion = slots, per, ver
+	if slots == 0 {
+		return
+	}
+	m.report.Backend = backendFor(planGPU, m.report.GPU)
+	if m.report.Backend == engine.BackendCUDA && m.hw.Backend != "" && m.hw.Backend != engine.BackendCPU {
+		m.report.Backend = m.hw.Backend
+	}
+}
+
+// InstanceURLs lists the local URLs of the engine instances of the current run; the configured engine URL when none.
+func (m *ModelManager) InstanceURLs() []*url.URL {
+	base, _ := url.Parse(m.engine)
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	n := 1
+	if m.run != nil && len(m.run.profiles) > 1 {
+		n = len(m.run.profiles)
+	}
+	out := make([]*url.URL, n)
+	for i := range out {
+		out[i] = instanceURL(base, i)
+	}
+	return out
 }
 func fileHash(ctx context.Context, path string) (string, error) {
 	f, err := os.Open(path)

@@ -15,7 +15,6 @@ import (
 	"localaiserver/internal/pki"
 	"net"
 	"net/http"
-	"net/http/httputil"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -164,6 +163,8 @@ type Runner struct {
 	path      string
 	upstream  *url.URL
 	transport *http.Transport
+	insts     sync.Map          // host -> *instState
+	instances func() []*url.URL // test seam; nil uses the manager
 }
 
 func New(path, engineURL string) (*Runner, error) {
@@ -207,66 +208,6 @@ func (r *Runner) TLSConfig() (*tls.Config, error) {
 		}
 		return nil
 	}}, nil
-}
-func (r *Runner) Handler() http.Handler {
-	proxy := &httputil.ReverseProxy{Rewrite: func(pr *httputil.ProxyRequest) {
-		pr.SetURL(r.upstream)
-		pr.Out.Host = r.upstream.Host
-		pr.Out.Header.Del("Authorization")
-		pr.Out.Header.Del("X-User-ID")
-		pr.Out.Header.Del("Forwarded")
-		pr.Out.Header.Del("X-Forwarded-For")
-		pr.Out.Header.Del("X-Forwarded-Host")
-		pr.Out.Header.Del("X-Forwarded-Proto")
-	}, Transport: r.transport, FlushInterval: -1, ErrorHandler: func(w http.ResponseWriter, req *http.Request, err error) {
-		http.Error(w, "local engine unavailable", 502)
-	}}
-	mux := http.NewServeMux()
-	mux.Handle("POST /v1/chat/completions", http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
-		req.Body = http.MaxBytesReader(w, req.Body, 16<<20)
-		proxy.ServeHTTP(w, req)
-	}))
-	return mux
-}
-
-// Ready checks both engine health and the configured model alias; process liveness alone is insufficient.
-func (r *Runner) Ready(ctx context.Context) bool {
-	c := &http.Client{Transport: r.transport, Timeout: 3 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-	req, _ := http.NewRequestWithContext(ctx, "GET", r.upstream.String()+"/health", nil)
-	resp, err := c.Do(req)
-	if err != nil {
-		return false
-	}
-	resp.Body.Close()
-	if resp.StatusCode != 200 {
-		return false
-	}
-	req, _ = http.NewRequestWithContext(ctx, "GET", r.upstream.String()+"/v1/models", nil)
-	resp, err = c.Do(req)
-	if err != nil {
-		return false
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != 200 {
-		return false
-	}
-	var models struct {
-		Data []struct {
-			ID string `json:"id"`
-		} `json:"data"`
-	}
-	if json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&models) != nil {
-		return false
-	}
-	r.mu.RLock()
-	expected := r.state.Identity.Node.UpstreamModel
-	r.mu.RUnlock()
-	for _, m := range models.Data {
-		if m.ID == expected {
-			return true
-		}
-	}
-	return false
 }
 func (r *Runner) Heartbeat(ctx context.Context, ready bool) error {
 	r.mu.RLock()

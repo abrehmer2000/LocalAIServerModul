@@ -5,7 +5,8 @@ type HardwareInfo struct {
 	RAMBytes      uint64 // total system memory; 0 = unknown (RAM checks skipped)
 	VRAMBytes     uint64 // total accelerator memory (unified-memory share on Apple Silicon); 0 = no GPU
 	PhysicalCores int
-	Backend       string // Backend* constant of the detected accelerator; "" or cpu = none
+	Backend       string   // Backend* constant of the detected accelerator; "" or cpu = none
+	GPUVRAM       []uint64 // per-GPU memory in device order; empty when unknown
 }
 
 // Overrides carries operator choices. Zero values mean "decide automatically".
