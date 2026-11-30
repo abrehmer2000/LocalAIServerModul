@@ -198,3 +198,28 @@ und Abweisung einer fremden Identität. Der Browser-Smoke restauriert eine Zentr
 auch grafisch und prüft anschließend die Audit-Kette.
 Ein Systemboot, eine tatsächlich laufende systemd-Installation und echte GPUs
 werden damit nicht simuliert; dafür gilt [TEST-MORGEN.md](TEST-MORGEN.md).
+
+
+## Lasttest
+
+`scripts/load_test.py` (nur Python-Standardbibliothek) misst das Verhalten des
+Gateways unter paralleler Last: Erfolge, Fehler je HTTP-Status, p50/p95 für
+Time-to-first-token (Streaming) und Gesamtlatenz sowie aggregierte Token/s.
+Ohne Modell, z. B. in CI, startet der Mock-Modus ein Gateway mit einem
+simulierten llama-server-Knoten (begrenzte Slots, Verzögerung je Token):
+
+    go build -o /tmp/kib ./cmd/ki-basis
+    python3 scripts/load_test.py --start-gateway /tmp/kib --mock-slots 2 \
+      --concurrency 1,8,32,100 --requests-per-level 50 --json-out lasttest.json
+
+Gegen ein laufendes Gateway (Schlüssel in der Umgebungsvariable):
+
+    KI_BASIS_API_KEY=... python3 scripts/load_test.py --gateway-url http://127.0.0.1:8080 \
+      --model gemma-4-26b-a4b --mix 0.2 --stream
+
+Wichtige Optionen: `--mix` (Anteil langer Prompts), `--stream`/`--no-stream`
+(sonst Mischung über `--stream-share`), `--mock-backend PORT` (nur den Mock
+starten). Ohne Warteschlange liefert das Gateway bei ausgelasteten Slots sofort
+503 `model_busy`; nach Einführung der Warteschlange sollten diese Fehler
+verschwinden und stattdessen die Latenz steigen. Das Skript endet immer mit
+Exit-Code 0, außer es scheitert selbst.
