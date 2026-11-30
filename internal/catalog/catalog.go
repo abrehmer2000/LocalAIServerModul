@@ -10,6 +10,7 @@ import (
 	"io"
 	"os"
 	"regexp"
+	"runtime"
 	"strings"
 	"sync"
 
@@ -119,7 +120,7 @@ func validProfile(p Profile) error {
 		return errors.New("license")
 	case p.MinRAMBytes > 1<<50 || p.MinVRAMBytes > 1<<50:
 		return errors.New("requirements")
-	case p.RecommendedCtxPerSlot != 0 && (p.RecommendedCtxPerSlot < 512 || p.RecommendedCtxPerSlot > 1048576):
+	case p.RecommendedCtxPerSlot != 0 && (p.RecommendedCtxPerSlot < 512 || p.RecommendedCtxPerSlot > 131072):
 		return errors.New("recommended_ctx_per_slot")
 	}
 	return nil
@@ -136,6 +137,9 @@ func LoadLocal(path string) error {
 		return err
 	}
 	defer f.Close()
+	if err := checkNotWritable(f); err != nil {
+		return fmt.Errorf("catalog %s: %w", path, err)
+	}
 	dec := json.NewDecoder(io.LimitReader(f, 1<<20))
 	dec.DisallowUnknownFields()
 	var in []Profile
@@ -168,5 +172,21 @@ func addLocal(in []Profile) error {
 	return nil
 }
 
-// ResetLocal drops all loaded local entries (tests only).
+// checkNotWritable rejects a catalog file that group or others can modify (Unix only): it extends the
+// download allowlist, so it must not be tamperable by other local users.
+func checkNotWritable(f *os.File) error {
+	if runtime.GOOS == "windows" {
+		return nil
+	}
+	info, err := f.Stat()
+	if err != nil {
+		return err
+	}
+	if info.Mode().Perm()&0o022 != 0 {
+		return fmt.Errorf("file is group- or world-writable (mode %04o); run chmod go-w", info.Mode().Perm())
+	}
+	return nil
+}
+
+// ResetLocal drops all loaded local entries (tests only; kept exported because internal/control tests use it).
 func ResetLocal() { mu.Lock(); local = nil; mu.Unlock() }

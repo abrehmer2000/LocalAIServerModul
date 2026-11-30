@@ -20,7 +20,7 @@ func TestResolveRequiresImmutableCommitSizeAndHash(t *testing.T) {
 		if !valid {
 			sha = ""
 		}
-		payload, _ := json.Marshal(map[string]any{"sha": strings.Repeat("b", 40), "siblings": []any{map[string]any{"rfilename": ModelFile, "size": 123, "lfs": map[string]any{"sha256": sha}}}})
+		payload, _ := json.Marshal(map[string]any{"sha": strings.Repeat("b", 40), "siblings": []any{map[string]any{"rfilename": Default().Filename, "size": 123, "lfs": map[string]any{"sha256": sha}}}})
 		c := &http.Client{Transport: roundTrip(func(r *http.Request) (*http.Response, error) {
 			return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(string(payload)))}, nil
 		})}

@@ -3,6 +3,7 @@ package catalog
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -71,5 +72,29 @@ func TestValidModelOnlyAfterLoad(t *testing.T) {
 	m.Repository = "beispiel-org/anderes"
 	if ValidModel(m) {
 		t.Fatal("repository mismatch accepted")
+	}
+}
+
+func TestLoadLocalCtxBoundsAndPermissions(t *testing.T) {
+	defer ResetLocal()
+	for v, ok := range map[string]bool{"511": false, "512": true, "131072": true, "131073": false, "0": true} {
+		ResetLocal()
+		p := filepath.Join(t.TempDir(), "c.json")
+		js := strings.Replace(entry(nil), "}]", `,"recommended_ctx_per_slot":`+v+"}]", 1)
+		_ = os.WriteFile(p, []byte(js), 0600)
+		if err := LoadLocal(p); (err == nil) != ok {
+			t.Fatalf("ctx %s: err=%v", v, err)
+		}
+	}
+	if runtime.GOOS != "windows" {
+		for mode, ok := range map[os.FileMode]bool{0o666: false, 0o664: false, 0o644: true, 0o600: true} {
+			ResetLocal()
+			p := filepath.Join(t.TempDir(), "c.json")
+			_ = os.WriteFile(p, []byte(entry(nil)), 0600)
+			_ = os.Chmod(p, mode)
+			if err := LoadLocal(p); (err == nil) != ok {
+				t.Fatalf("mode %o: err=%v", mode, err)
+			}
+		}
 	}
 }

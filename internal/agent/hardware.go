@@ -28,7 +28,6 @@ type Hardware struct {
 type GPU struct {
 	Name      string
 	VRAMBytes uint64
-	Index     int
 }
 
 // Info converts to the engine's input type.
@@ -124,24 +123,10 @@ func parseNvidiaGPUs(out string) []GPU {
 		if err != nil || mib == 0 || mib > 1<<24 {
 			continue
 		}
-		gpus = append(gpus, GPU{Name: sanitizeGPUName(line[:i]), VRAMBytes: mib << 20, Index: len(gpus)})
+		gpus = append(gpus, GPU{Name: sanitizeGPUName(line[:i]), VRAMBytes: mib << 20})
 	}
 	return gpus
 }
-
-func sumGPUs(gpus []GPU) (string, uint64) {
-	if len(gpus) == 0 {
-		return "", 0
-	}
-	var total uint64
-	for _, g := range gpus {
-		total += g.VRAMBytes
-	}
-	return gpuLabel(gpus[0].Name, len(gpus)), total
-}
-
-// parseNvidiaSMI returns the label and total VRAM of all GPUs.
-func parseNvidiaSMI(out string) (string, uint64) { return sumGPUs(parseNvidiaGPUs(out)) }
 
 // parseRocmGPUs parses `rocm-smi --showmeminfo vram --json` ({"card0":{"VRAM Total Memory (B)":"..."}}) and
 // optionally `--showproductname --json` ({"card0":{"Card Series":"..."}}) for names.
@@ -188,13 +173,10 @@ func parseRocmGPUs(meminfo, products string) []GPU {
 		if name == "" {
 			name = "AMD GPU"
 		}
-		gpus[i] = GPU{Name: name, VRAMBytes: c.vram, Index: i}
+		gpus[i] = GPU{Name: name, VRAMBytes: c.vram}
 	}
 	return gpus
 }
-
-// parseRocmSMI returns the label and total VRAM (names unknown).
-func parseRocmSMI(out string) (string, uint64) { return sumGPUs(parseRocmGPUs(out, "")) }
 
 // parseMeminfo extracts MemTotal (kB) from /proc/meminfo content.
 func parseMeminfo(s string) uint64 {

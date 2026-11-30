@@ -23,7 +23,7 @@ func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { retu
 func TestResumedDownloadVerifiedAndCorruptionRejected(t *testing.T) {
 	body := []byte("test model fixture, not model weights")
 	hash := sha256.Sum256(body)
-	spec := management.Model{ID: catalog.DefaultAlias, Repository: catalog.Default().Repository, Filename: catalog.ModelFile, Commit: strings.Repeat("a", 40), SHA256: hex.EncodeToString(hash[:]), Size: int64(len(body))}
+	spec := management.Model{ID: catalog.DefaultAlias, Repository: catalog.Default().Repository, Filename: catalog.Default().Filename, Commit: strings.Repeat("a", 40), SHA256: hex.EncodeToString(hash[:]), Size: int64(len(body))}
 	dir := t.TempDir()
 	path := filepath.Join(dir, spec.SHA256+".gguf")
 	if e := os.WriteFile(path+".part", body[:5], 0600); e != nil {
@@ -87,7 +87,7 @@ func TestExistingModelIsVerifiedAndReusedWithoutCopy(t *testing.T) {
 	if err := os.WriteFile(existing, body, 0600); err != nil {
 		t.Fatal(err)
 	}
-	spec := management.Model{ID: catalog.DefaultAlias, Repository: catalog.Default().Repository, Filename: catalog.ModelFile, Commit: strings.Repeat("a", 40), SHA256: hex.EncodeToString(hash[:]), Size: int64(len(body))}
+	spec := management.Model{ID: catalog.DefaultAlias, Repository: catalog.Default().Repository, Filename: catalog.Default().Filename, Commit: strings.Repeat("a", 40), SHA256: hex.EncodeToString(hash[:]), Size: int64(len(body))}
 	dir := filepath.Join(root, "managed-models")
 	m := NewModelManager(dir, "", "http://127.0.0.1:8082", spec.ID, 1)
 	m.ExistingModel = existing

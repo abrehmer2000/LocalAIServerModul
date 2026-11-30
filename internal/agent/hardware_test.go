@@ -16,30 +16,38 @@ import (
 	"localaiserver/internal/management"
 )
 
-func TestParseNvidiaSMI(t *testing.T) {
-	name, v := parseNvidiaSMI("NVIDIA GeForce RTX 4090, 24564\nNVIDIA GeForce RTX 4090, 24564\n")
+func detected(gpus []GPU) (string, uint64) {
+	var h Hardware
+	if len(gpus) > 0 {
+		h.setGPUs(gpus, engine.BackendCUDA)
+	}
+	return h.GPU, h.VRAMBytes
+}
+
+func TestParseNvidiaGPUs(t *testing.T) {
+	name, v := detected(parseNvidiaGPUs("NVIDIA GeForce RTX 4090, 24564\nNVIDIA GeForce RTX 4090, 24564\n"))
 	if name != "2x NVIDIA GeForce RTX 4090" || v != 2*24564<<20 {
 		t.Fatal(name, v)
 	}
-	name, v = parseNvidiaSMI("RTX A6000, 49140\n")
+	name, v = detected(parseNvidiaGPUs("RTX A6000, 49140\n"))
 	if name != "RTX A6000" || v != 49140<<20 {
 		t.Fatal(name, v)
 	}
 	long := "A\x1b[31m" + strings.Repeat("x", 100) + ", 1000"
-	if name, _ = parseNvidiaSMI(long); len(name) != 64 || strings.ContainsRune(name, 0x1b) {
+	if name, _ = detected(parseNvidiaGPUs(long)); len(name) != 64 || strings.ContainsRune(name, 0x1b) {
 		t.Fatalf("not sanitized %q", name)
 	}
-	if name, v = parseNvidiaSMI("NVIDIA-SMI has failed\n"); name != "" || v != 0 {
+	if name, v = detected(parseNvidiaGPUs("NVIDIA-SMI has failed\n")); name != "" || v != 0 {
 		t.Fatal("garbage accepted")
 	}
 }
 
-func TestParseRocmSMI(t *testing.T) {
-	name, v := parseRocmSMI(`{"card0":{"VRAM Total Memory (B)":"17163091968","VRAM Total Used Memory (B)":"1"},"card1":{"VRAM Total Memory (B)":"17163091968"},"system":{"Driver version":"6"}}`)
+func TestParseRocmGPUsTotals(t *testing.T) {
+	name, v := detected(parseRocmGPUs(`{"card0":{"VRAM Total Memory (B)":"17163091968","VRAM Total Used Memory (B)":"1"},"card1":{"VRAM Total Memory (B)":"17163091968"},"system":{"Driver version":"6"}}`, ""))
 	if name != "2x AMD GPU" || v != 2*17163091968 {
 		t.Fatal(name, v)
 	}
-	if _, v = parseRocmSMI("not json"); v != 0 {
+	if _, v = detected(parseRocmGPUs("not json", "")); v != 0 {
 		t.Fatal("garbage accepted")
 	}
 }
@@ -85,7 +93,7 @@ func TestRedetectRestartsOnceOnChange(t *testing.T) {
 	defer m.Close()
 	m.ExistingModel = model
 	m.report.Generation = "g"
-	spec := management.Model{ID: catalog.DefaultAlias, Repository: catalog.Default().Repository, Filename: catalog.ModelFile, Commit: strings.Repeat("a", 40), SHA256: hex.EncodeToString(sum[:]), Size: int64(len(body))}
+	spec := management.Model{ID: catalog.DefaultAlias, Repository: catalog.Default().Repository, Filename: catalog.Default().Filename, Commit: strings.Repeat("a", 40), SHA256: hex.EncodeToString(sum[:]), Size: int64(len(body))}
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	go func() {
@@ -98,12 +106,30 @@ func TestRedetectRestartsOnceOnChange(t *testing.T) {
 	if starts() != 1 {
 		t.Fatal("restart without change")
 	}
+	cur = cpu
+	cur.RAMBytes = 32 << 30
+	m.redetect()
+	cur = cpu
+	m.redetect() // observations never repeat consecutively: no restart
+	time.Sleep(200 * time.Millisecond)
+	if starts() != 1 {
+		t.Fatal("restart on single observation")
+	}
 	cur = gpu
+	m.redetect() // first GPU observation: not yet acted on
+	time.Sleep(200 * time.Millisecond)
+	if starts() != 1 {
+		t.Fatal("restart on single GPU observation")
+	}
 	m.redetect()
 	waitStarts(2)
 	if r := m.Report(); r.GPU != "RTX 4090" || r.VRAMBytes != 24<<30 || r.RAMBytes != 64<<30 {
 		t.Fatalf("report not updated %+v", r)
 	}
+	cur = cpu // transient detection failure while a GPU engine runs: ignored
+	m.redetect()
+	m.redetect()
+	cur = gpu
 	m.redetect() // same hardware again: still exactly one restart
 	time.Sleep(300 * time.Millisecond)
 	if starts() != 2 {

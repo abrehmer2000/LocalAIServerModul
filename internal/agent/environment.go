@@ -17,7 +17,10 @@ func RuntimeEnvironment(binary string) []string {
 		key = "DYLD_LIBRARY_PATH"
 	}
 	prefix := filepath.Dir(binary)
-	env := os.Environ()
+	// CUDA enumerates GPUs fastest-first by default; PCI_BUS_ID makes CUDAn match nvidia-smi's index order,
+	// which the instance plan (one engine per GPU, device index = nvidia-smi index) relies on.
+	// ROCm: rocm-smi card order is assumed to match HIP device order (there is no reliable env equivalent).
+	env := append(os.Environ(), "CUDA_DEVICE_ORDER=PCI_BUS_ID")
 	for i, value := range env {
 		parts := strings.SplitN(value, "=", 2)
 		if strings.EqualFold(parts[0], key) {
