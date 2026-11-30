@@ -113,24 +113,6 @@ func (p *Pool) queuedLocked(model string) int {
 	return 0
 }
 
-// SetCapacity changes a node's capacity and wakes waiters.
-func (p *Pool) SetCapacity(id string, capacity int) bool {
-	p.mu.Lock()
-	var model string
-	found := false
-	for _, n := range p.nodes {
-		if n.Config.ID == id {
-			n.Config.Capacity, model, found = capacity, n.Config.Model, true
-			break
-		}
-	}
-	p.mu.Unlock()
-	if found {
-		p.dispatch(model)
-	}
-	return found
-}
-
 // dispatch hands free slots to queued waiters: Interactive first, round-robin across keys.
 func (p *Pool) dispatch(model string) {
 	p.mu.Lock()

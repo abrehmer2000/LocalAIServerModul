@@ -1,0 +1,116 @@
+// Package engine builds llama-server command lines from a hardware-neutral profile.
+// It never executes anything; callers own process lifecycle.
+package engine
+
+import (
+	"runtime"
+	"strconv"
+)
+
+// Backend values reported in management.Report.Backend.
+const (
+	BackendCPU    = "cpu"
+	BackendCUDA   = "cuda"
+	BackendROCm   = "rocm"
+	BackendVulkan = "vulkan"
+	BackendMetal  = "metal"
+)
+
+// Profile describes how one llama-server process should run.
+// Zero values select safe defaults (see Defaults).
+type Profile struct {
+	Slots       int    // parallel request slots (--parallel)
+	CtxPerSlot  int    // context tokens per slot; total --ctx-size = Slots*CtxPerSlot
+	Threads     int    // CPU threads for generation; 0 = physical cores
+	GPU         string // "auto" (fit layers to free VRAM) or "cpu" (no offload)
+	KVCacheType string // "f16", "q8_0" or "q4_0"; default q8_0
+	FlashAttn   bool   // -fa on
+	CPUMoE      int    // optional --n-cpu-moe override; 0 = let --fit decide
+}
+
+// Limits applied by Defaults.
+const (
+	maxSlots      = 64
+	minCtxPerSlot = 512
+	maxCtxPerSlot = 131072
+	maxTotalCtx   = 1048576
+)
+
+// PhysicalCores estimates the physical core count: NumCPU/2 when at least 4
+// logical CPUs exist (assumes SMT), otherwise NumCPU. Always >= 1.
+func PhysicalCores() int {
+	n := runtime.NumCPU()
+	if n >= 4 {
+		n /= 2
+	}
+	if n < 1 {
+		n = 1
+	}
+	return n
+}
+
+// Defaults returns p with defaults applied and values clamped.
+// A completely zero Profile (the caller expressed no preference) additionally
+// enables FlashAttn; a non-zero Profile keeps its FlashAttn value as given,
+// because a bool cannot distinguish "unset" from "disabled".
+func Defaults(p Profile) Profile {
+	if p == (Profile{}) {
+		p.FlashAttn = true
+	}
+	p.Slots = clamp(p.Slots, 1, 1, maxSlots)
+	p.CtxPerSlot = clamp(p.CtxPerSlot, 8192, minCtxPerSlot, maxCtxPerSlot)
+	if p.Threads <= 0 {
+		p.Threads = PhysicalCores()
+	}
+	if p.GPU != "cpu" {
+		p.GPU = "auto"
+	}
+	switch p.KVCacheType {
+	case "f16", "q8_0", "q4_0":
+	default:
+		p.KVCacheType = "q8_0"
+	}
+	if p.CPUMoE < 0 {
+		p.CPUMoE = 0
+	}
+	return p
+}
+
+func clamp(v, def, lo, hi int) int {
+	if v == 0 {
+		v = def
+	}
+	if v < lo {
+		return lo
+	}
+	if v > hi {
+		return hi
+	}
+	return v
+}
+
+// Args returns deterministic llama-server arguments for the given model file,
+// public alias and listen address. Defaults are applied to p first.
+func Args(p Profile, model, alias, host, port string) []string {
+	p = Defaults(p)
+	ctx := p.Slots * p.CtxPerSlot
+	if ctx > maxTotalCtx {
+		ctx = maxTotalCtx
+	}
+	a := []string{"--model", model, "--alias", alias, "--host", host, "--port", port,
+		"--ctx-size", strconv.Itoa(ctx), "--parallel", strconv.Itoa(p.Slots), "--kv-unified"}
+	if p.FlashAttn {
+		a = append(a, "-fa", "on")
+	}
+	a = append(a, "--cache-type-k", p.KVCacheType, "--cache-type-v", p.KVCacheType,
+		"--threads", strconv.Itoa(p.Threads), "--threads-batch", strconv.Itoa(p.Threads))
+	if p.GPU == "cpu" {
+		a = append(a, "--n-gpu-layers", "0", "--fit", "off")
+	} else {
+		a = append(a, "--fit", "on")
+	}
+	if p.CPUMoE > 0 {
+		a = append(a, "--n-cpu-moe", strconv.Itoa(p.CPUMoE))
+	}
+	return append(a, "--jinja", "--metrics")
+}

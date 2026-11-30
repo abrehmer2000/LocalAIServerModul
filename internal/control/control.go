@@ -236,6 +236,21 @@ func (s *Service) heartbeat(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		s.reports[n.ID] = *h.Report
+		if h.Report.State == "running" && h.Report.Slots > 0 {
+			current := 0
+			for _, st := range s.pool.Snapshot() {
+				if st.ID == n.ID {
+					current = st.Capacity
+				}
+			}
+			if current != h.Report.Slots {
+				if s.store.Append(r.Context(), audit.Event{Type: "node.capacity_changed", NodeID: n.ID, Actor: "device:" + n.ID, Outcome: "slots=" + strconv.Itoa(h.Report.Slots)}) != nil {
+					deny(w, 503)
+					return
+				}
+			}
+			s.pool.SetCapacity(n.ID, h.Report.Slots, h.Report.CtxPerSlot)
+		}
 	}
 	if n.Connection == "outbound" {
 		h.Ready = h.Ready && s.broker.Online(n.ID)
