@@ -17,6 +17,7 @@ import (
 	"io/fs"
 	"net"
 	"net/http"
+	"sync/atomic"
 	"time"
 )
 
@@ -29,6 +30,7 @@ type Server struct {
 	token    string
 	session  Session
 	http     *http.Server
+	contact  atomic.Int64 // unix nanoseconds of the last authenticated request
 }
 
 // Listen reserves a random loopback port. Nothing is served until Serve.
@@ -42,6 +44,7 @@ func Listen(session Session) (*Server, error) {
 		return nil, err
 	}
 	s := &Server{listener: listener, token: token, session: session}
+	s.contact.Store(time.Now().UnixNano())
 	s.http = &http.Server{
 		Handler:           s.handler(),
 		ReadHeaderTimeout: 5 * time.Second,
@@ -51,6 +54,12 @@ func Listen(session Session) (*Server, error) {
 		MaxHeaderBytes:    16 << 10,
 	}
 	return s, nil
+}
+
+// LastContact is when the page last talked to the installer; the page asks
+// every second while it is open.
+func (s *Server) LastContact() time.Time {
+	return time.Unix(0, s.contact.Load())
 }
 
 // URL opens the interface. The token travels in the fragment, which browsers

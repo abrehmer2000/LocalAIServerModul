@@ -14,6 +14,14 @@ import (
 // the dialogue.
 const closeGrace = time.Second
 
+// idleLimit ends a dialogue whose page has been closed or never opened, as
+// long as no work is running: otherwise an installer started without a
+// visible window (the uninstall menu entry) would wait forever.
+const (
+	idleLimit = 30 * time.Minute
+	idleCheck = time.Minute
+)
+
 // dialogue is a wizard: a browser session that ends when the user closes it.
 type dialogue interface {
 	webui.Session
@@ -47,8 +55,15 @@ func runDialogue(ctx context.Context, out io.Writer, d dialogue, unattended bool
 	// running is set to nil once work has returned; a nil channel is never
 	// selected again.
 	running, result := finished, error(nil)
+	idle := time.NewTicker(idleCheck)
+	defer idle.Stop()
 	for {
 		select {
+		case <-idle.C:
+			if !d.View().Busy && time.Since(server.LastContact()) > idleLimit {
+				fmt.Fprintln(out, "Die Oberfläche war lange nicht geöffnet; das Programm wird beendet.")
+				return stop(cancel, running, served, result)
+			}
 		case result = <-running:
 			running = nil
 			announce(out, result)

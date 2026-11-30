@@ -175,3 +175,16 @@ func TestServeStopsWhenContextEnds(t *testing.T) {
 		t.Fatal("Serve did not return after cancellation")
 	}
 }
+
+func TestAuthenticatedRequestsCountAsContact(t *testing.T) {
+	s := newTestServer(t)
+	s.contact.Store(0)
+	request(s, "GET", "/api/view", s.listener.Addr().String(), "")
+	if !s.LastContact().Equal(time.Unix(0, 0)) {
+		t.Fatal("a request without token counted as contact")
+	}
+	request(s, "GET", "/api/view", s.listener.Addr().String(), s.token)
+	if time.Since(s.LastContact()) > time.Minute {
+		t.Fatalf("last contact %v", s.LastContact())
+	}
+}

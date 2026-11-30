@@ -4,6 +4,7 @@ import (
 	"crypto/subtle"
 	"net/http"
 	"strings"
+	"time"
 )
 
 // contentSecurityPolicy allows only the installer's own files: no inline
@@ -33,6 +34,7 @@ func (s *Server) requireToken(next http.Handler) http.Handler {
 			http.Error(w, "unauthorized", http.StatusUnauthorized)
 			return
 		}
+		s.contact.Store(time.Now().UnixNano())
 		next.ServeHTTP(w, r)
 	})
 }
