@@ -159,6 +159,10 @@ func (n *Node) EndpointPath(path string) string {
 	return strings.TrimRight(n.Config.URL, "/") + path
 }
 
+// Observe records a completed request on node id for speed-aware routing.
+// Implemented in wave 2 (routing); until then it is a no-op.
+func (p *Pool) Observe(id string, completionTokens int, elapsed time.Duration) {}
+
 // SetCapacity applies the slot count and per-slot context reported by a dynamic node.
 // Non-positive slots are ignored so an unknown report never disables a node.
 // Slots above the node's grant are clamped. It returns the capacity before and after and
@@ -261,6 +265,8 @@ type Status struct {
 	State      string `json:"state"`
 	CtxPerSlot int    `json:"ctx_per_slot,omitempty"`
 	Queued     int    `json:"queued"` // requests waiting for this node's model (same value for all nodes of a model; do not sum)
+	// TokensPerSecond is the node's measured generation speed (moving average), 0 = unknown.
+	TokensPerSecond float64 `json:"tokens_per_second,omitempty"`
 }
 
 // Snapshot intentionally omits private addresses, credentials and certificate material.

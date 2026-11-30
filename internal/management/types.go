@@ -14,6 +14,9 @@ type Plan struct {
 	Action     string `json:"action"` // download, start, stop
 	Model      Model  `json:"model"`
 	GPU        string `json:"gpu"` // auto or cpu
+	// Optional operator overrides; 0 lets the agent choose from its hardware profile.
+	Slots      int `json:"slots,omitempty"`
+	CtxPerSlot int `json:"ctx_per_slot,omitempty"`
 }
 type Report struct {
 	OS         string `json:"os"`
@@ -37,4 +40,5 @@ type Report struct {
 	DecodeTPS     float64 `json:"decode_tps,omitempty"`     // measured generation tokens/s (single stream)
 	PromptTPS     float64 `json:"prompt_tps,omitempty"`     // measured prompt processing tokens/s
 	EngineVersion string  `json:"engine_version,omitempty"` // short version token, e.g. "b7000" or "1.0.0"
+	RAMBytes      uint64  `json:"ram_bytes,omitempty"`      // total system memory, 0 = unknown
 }

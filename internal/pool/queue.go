@@ -18,6 +18,11 @@ const (
 type Request struct {
 	Key   string
 	Class Class
+	// Affinity identifies a conversation prefix (e.g. a hash of system prompt and first
+	// messages). Requests with equal affinity prefer the same node to reuse its prompt cache.
+	Affinity string
+	// PromptTokens is an estimate of the request's context need; 0 = unknown.
+	PromptTokens int
 }
 
 var (
