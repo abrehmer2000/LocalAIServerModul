@@ -1,0 +1,128 @@
+name: Installer
+on: [push, pull_request]
+permissions:
+  contents: read
+
+jobs:
+  checks:
+    name: Go checks (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+        working-directory: installer
+    steps:
+      - uses: actions/checkout@v4
+      # CI tests with exactly the toolchain the bootstrap scripts give users.
+      - name: Read pinned Go version
+        id: go
+        run: echo "version=$(awk '$1 == "version" { sub(/^go/, "", $2); print $2 }' bootstrap/toolchain.txt)" >> "$GITHUB_OUTPUT"
+      - uses: actions/setup-go@v5
+        with:
+          go-version: ${{ steps.go.outputs.version }}
+          cache: false # the installer module has no dependencies to cache
+      - name: Formatting
+        if: runner.os == 'Linux' # Windows checkouts may use CRLF, which gofmt reports
+        run: |
+          unformatted=$(gofmt -l .)
+          if [ -n "$unformatted" ]; then echo "$unformatted"; exit 1; fi
+      - run: go vet ./...
+      - run: go test -race -count=1 -timeout=180s ./...
+      - name: Installer stays independent of the core
+        run: |
+          if go list -deps -test ./... | grep -E '^localaiserver/' | grep -vE '^localaiserver/installer(/|$)'; then
+            echo "The installer must not import the KI-Basis core module." >&2
+            exit 1
+          fi
+
+  shell-scripts:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: ShellCheck (POSIX sh)
+        run: shellcheck -s sh installer/bootstrap/bootstrap-unix.sh installer/*.command installer/*.sh
+
+  powershell-script:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: PSScriptAnalyzer
+        shell: pwsh
+        run: |
+          if (-not (Get-Module -ListAvailable PSScriptAnalyzer)) {
+            Install-Module PSScriptAnalyzer -Scope CurrentUser -Force
+          }
+          $findings = Invoke-ScriptAnalyzer -Path installer/bootstrap/bootstrap-windows.ps1 -Severity Warning, Error
+          $findings | Format-Table -AutoSize
+          if ($findings) { exit 1 }
+
+  # Reproduces what a user does: GitHub's "Download ZIP" (which is git
+  # archive, including line ending and permission handling), unpacking with
+  # the system's own tool into a path with spaces and parentheses, and
+  # starting the double-click file. Downloads the real pinned Go toolchain.
+  bootstrap:
+    name: Download ZIP to built programs (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            start: KI-Basis installieren (Linux).sh
+            staging: .cache/KI-Basis/installer/staging # below $HOME
+          - os: macos-latest
+            start: KI-Basis installieren (Mac).command
+            staging: Library/Caches/KI-Basis/installer/staging # below $HOME
+          - os: windows-latest
+            start: KI-Basis installieren (Windows).cmd
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Create the archive GitHub serves as "Download ZIP"
+        shell: bash
+        run: git archive --format=zip --prefix='KI Basis (Download)/' -o "$RUNNER_TEMP/source.zip" HEAD
+
+      - name: Unpack and start (Linux)
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          unzip -q "$RUNNER_TEMP/source.zip" -d "$RUNNER_TEMP/user"
+          "$RUNNER_TEMP/user/KI Basis (Download)/installer/${{ matrix.start }}" -unattended < /dev/null
+      - name: Unpack and start (macOS)
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          ditto -x -k "$RUNNER_TEMP/source.zip" "$RUNNER_TEMP/user"
+          "$RUNNER_TEMP/user/KI Basis (Download)/installer/${{ matrix.start }}" -unattended < /dev/null
+      - name: Verify built programs (Linux, macOS)
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          staging="$HOME/${{ matrix.staging }}"
+          "$staging/ki-basis" --help
+          test -s "$staging/agents/linux-amd64/ki-basis"
+          test -s "$staging/agents/linux-arm64/ki-basis"
+
+      - name: Unpack (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: Expand-Archive -LiteralPath "$env:RUNNER_TEMP\source.zip" -DestinationPath "$env:RUNNER_TEMP\user"
+      - name: Start (Windows)
+        if: runner.os == 'Windows'
+        shell: cmd
+        run: |
+          call "%RUNNER_TEMP%\user\KI Basis (Download)\installer\${{ matrix.start }}" -unattended < NUL
+          if errorlevel 1 exit /b 1
+      - name: Verify built programs (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $staging = Join-Path $env:LOCALAPPDATA 'KI-Basis\installer\staging'
+          & (Join-Path $staging 'ki-basis.exe') --help
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          foreach ($arch in 'linux-amd64', 'linux-arm64') {
+            if (-not (Test-Path (Join-Path $staging "agents\$arch\ki-basis"))) { exit 1 }
+          }

@@ -1,6 +1,6 @@
 # Implementierungsplan: Installation ohne Terminal
 
-Stand: 30.11.2026 · Status: Plan, noch nicht umgesetzt
+Stand: 30.11.2026 · Status: Paket 1 und 2 umgesetzt, Pakete 3–8 offen
 
 ## 1. Ziel
 
@@ -38,90 +38,96 @@ geöffnet werden darf:
 
 - **macOS:** Systemeinstellungen → Datenschutz & Sicherheit → „Dennoch öffnen“.
 - **Windows:** „Weitere Informationen“ → „Trotzdem ausführen“.
-- **Linux (GNOME):** Rechtsklick → „Start erlauben“.
+- **Linux (GNOME):** Rechtsklick → „Als Programm ausführen“.
 
-Ohne Zertifikat lässt sich diese Nachfrage nicht vermeiden. Sie wird in der
-`LIESMICH` mit Bildern erklärt. Alles danach läuft ohne weitere Warnung.
+Ohne Zertifikat lässt sich diese Nachfrage nicht vermeiden. Sie wird in
+`installer/README.md` erklärt. Alles danach läuft ohne weitere Warnung.
 
-Unter macOS und Windows bleibt außerdem für einige Sekunden ein Fenster mit
-Fortschrittstext sichtbar: das Terminal bzw. ein PowerShell-Fenster. Der
-Nutzer tippt dort nichts ein, und das Fenster schließt sich selbst. Der Grund
-für macOS steht in Abschnitt 4.1.
+Auf allen Systemen ist während der Installation ein Fenster mit
+Fortschrittstext sichtbar (Terminal bzw. Konsole). Der Nutzer tippt dort
+nichts ein. Das Fenster ist zugleich die Lebensader des Installers: Wer es
+schließt, bricht die Installation ab.
 
 ## 3. Ordnerstruktur
 
+Ist-Stand nach Paket 1 und 2. Weitere Ordner kommen mit ihren Paketen dazu;
+die Begründungen stehen in [ARCHITEKTUR.md](ARCHITEKTUR.md).
+
 ```
 installer/
-  LIESMICH.md                      # Bildanleitung: entpacken, doppelklicken, Sicherheitsabfrage
+  README.md                        # Anleitung für Nutzer (GitHub zeigt sie im Ordner an)
   KI-Basis installieren (Mac).command
   KI-Basis installieren (Windows).cmd
-  KI-Basis installieren (Linux).desktop
+  KI-Basis installieren (Linux).sh
   bootstrap/
-    bootstrap-unix.sh              # Mac + Linux: Go holen/prüfen, bauen, Installer starten
+    bootstrap-unix.sh              # Mac + Linux: Go holen/prüfen, Installer bauen und starten
     bootstrap-windows.ps1          # Windows: dasselbe
-    toolchain.json                 # gepinnte Go-Version + SHA-256 je OS/Arch
-  go.mod                           # eigenes Modul "kibasis-installer", unabhängig vom Kern
-  cmd/
-    installer/                     # Installationsassistent (Browser-UI), läuft einmal
-    launcher/                      # installiertes Programm „KI-Basis“: startet, überwacht, öffnet
+    toolchain.txt                  # gepinnte Go-Version + SHA-256 je OS/Arch (zeilenbasiert)
+  go.mod                           # eigenes Modul localaiserver/installer, unabhängig vom Kern
+  cmd/installer/                   # Installationsassistent (Browser-UI)
   internal/
-    platform/                      # Pfade, Verknüpfungen, Autostart, Deinstallation je OS
-    runtime/                       # Laufzeit-Manifest lesen, laden, prüfen, entpacken
-    hardware/                      # RAM, Plattenplatz, Apple Silicon, NVIDIA-Erkennung
-    core/                          # Aufruf der ki-basis-CLI und der Admin-API (einzige Kopplung)
-    ui/                            # eingebettete HTML/CSS/JS-Seiten des Assistenten
-  runtime-manifest.json            # llama.cpp-Build, Assets und SHA-256 je Plattform/Beschleuniger
-  tools/
-    update-manifests.go            # Entwicklerwerkzeug: Manifeste auf neue Go-/llama.cpp-Version heben
+    platform/                      # unterstützte OS/Architektur-Paare
+    toolchainlock/                 # Format von toolchain.txt
+    source/                        # Prüfung des heruntergeladenen Quellbaums
+    gobuild/                       # hermetischer Aufruf der Go-Toolchain
+    bundle/                        # welche Programme gebaut werden, Staging
+    progress/                      # Fortschrittszustand
+    webui/                         # lokale Browseroberfläche (eingebettete Seiten)
+    browser/                       # Standardbrowser öffnen
+  tools/pintoolchain/              # Entwicklerwerkzeug: toolchain.txt aus go.dev erzeugen
+  docs/                            # dieser Plan, Architektur
 ```
 
-Die drei Startdateien liegen ganz oben, damit man sie sofort sieht. Die gesamte
-Logik steckt im Go-Programm. Die Skripte bleiben kurz und dumm.
+Geplant: `cmd/launcher/` (Paket 5) sowie `internal/runtime/`,
+`internal/hardware/` und `runtime-manifest.json` (Paket 3),
+`internal/install/` für Plattformintegration (Paket 4) und `internal/core/`
+als einzige Kopplung an Kern-CLI und Admin-API (Paket 6).
 
 ## 4. Ablauf im Detail
 
 ### 4.1 Startdatei (je Betriebssystem)
 
-Alle drei Startdateien tun dasselbe:
+Die Startdateien sind dünne Einstiegspunkte. Sie rufen nur das passende
+Bootstrap-Skript auf.
 
-1. **Prüfen, ob die ZIP richtig entpackt wurde.** Unter Windows laufen Dateien
-   sonst direkt aus der ZIP-Ansicht in einem Temp-Ordner. Wenn das passiert,
-   erscheint ein verständlicher Dialog: „Bitte zuerst *Alle extrahieren* wählen.“
-2. **Das passende Bootstrap-Skript starten.**
-
-- **Mac:** `.command` (Terminal mit Fortschrittstext).
+- **Mac:** `.command` öffnet sich im Terminal.
   - Eine `.app` würde wegen *App Translocation* aus einem zufälligen,
     schreibgeschützten Pfad starten. Dort fände sie den Quellcode-Ordner nicht.
-    Deshalb kein `.app` als Startdatei.
-  - Das Skript entfernt das Quarantäne-Attribut nur im eigenen
-    entpackten Ordner (`xattr -dr com.apple.quarantine`).
-  - Am Ende schließt es sein Terminalfenster selbst.
-- **Windows:** `.cmd` mit einer einzigen Zeile, die
-  `powershell -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File …`
-  startet. Das Konsolenfenster ist nur kurz zu sehen. PowerShell zeigt den
-  Fortschritt in einem kleinen WinForms-Fenster.
-- **Linux:** `.desktop` mit `Terminal=false`. Fortschritt über `zenity`, falls
-  vorhanden, sonst direkt im Browser.
+  - Quarantäne-Attribute werden **nicht** entfernt. Das ist unnötig, weil alle
+    Programme lokal gebaut werden.
+- **Windows:** `.cmd` startet PowerShell im selben Konsolenfenster.
+  - Vorher prüft sie, ob die ZIP entpackt wurde. Sonst liefe sie aus der
+    ZIP-Ansicht in einem Temp-Ordner. In diesem Fall gibt es einen
+    verständlichen Hinweis auf „Alle extrahieren“.
+  - Bei einem Fehler bleibt das Fenster offen.
+- **Linux:** ausführbares `.sh`.
+  - Aktuelle Dateimanager starten `.desktop`-Dateien außerhalb fester Ordner
+    nicht. Ein ausführbares Skript funktioniert überall.
+  - Ohne Terminal öffnet sich das Skript selbst in einem Terminalfenster
+    (`x-terminal-emulator`, `gnome-terminal`, `konsole`, `xfce4-terminal`,
+    `xterm`).
 
-### 4.2 Bootstrap (ca. 1–3 Minuten, einmalig)
+### 4.2 Bootstrap (ca. 1 Minute, einmalig; danach Sekunden)
 
 1. Betriebssystem und Architektur ermitteln. Unterstützt werden darwin-arm64,
-   darwin-amd64 (Pilot), windows-amd64, linux-amd64 und linux-arm64.
-2. Eine vorhandene Go-Installation mit passender Version direkt verwenden.
-   Sonst das offizielle Go-Archiv laut `toolchain.json` von go.dev laden,
-   **SHA-256 prüfen** und in einen Cache-Ordner entpacken.
-3. Bauen mit `CGO_ENABLED=0 GOTOOLCHAIN=local go build -trimpath`:
-   - Kern: `../cmd/ki-basis` → `ki-basis[.exe]`
-   - Installer: `./cmd/installer`
-   - Launcher: `./cmd/launcher` (Windows: `-H=windowsgui`, also ohne
-     Konsolenfenster)
-   - Linux-Agenten amd64/arm64 für den SSH-Assistenten (wie heute im
-     CI-Paket)
-4. Den Installer starten. Er öffnet den Browser, das Bootstrap-Fenster schließt
-   sich.
-5. Bei Fehlern (kein Internet, zu wenig Platz, Prüfsumme falsch) erscheint ein
-   Klartext-Dialog mit „Erneut versuchen“. Ein Protokoll landet in
-   `installer/installer-log.txt`, ohne Geheimnisse.
+   darwin-amd64 (Pilot), windows-amd64, windows-arm64, linux-amd64 und
+   linux-arm64. Unter Rosetta wird Apple Silicon richtig erkannt.
+2. Immer die in `toolchain.txt` gepinnte Go-Version verwenden, auch wenn Go
+   schon installiert ist. Grund: Reproduzierbarkeit.
+   - Das Archiv kommt von go.dev und wird per **SHA-256** geprüft. Bei
+     Abweichung wird es gelöscht und die Installation bricht ab.
+   - Es wird atomar in den Cache entpackt und bei späteren Läufen
+     wiederverwendet.
+3. Nur den **Installer** bauen, in derselben hermetischen Umgebung, die der
+   Installer später selbst verwendet. Ein Test prüft den Gleichlauf.
+4. Den Installer im Vordergrund starten. Er öffnet den Browser und baut dort
+   mit sichtbarem Fortschritt:
+   - Kern `ki-basis[.exe]`
+   - Linux-Agenten amd64/arm64 für den SSH-Assistenten
+
+   Ziel ist `<Cache>/staging/`. Der Launcher kommt mit Paket 5 hinzu.
+5. Bei Fehlern steht eine Klartextmeldung in Konsole und Browser, im Browser
+   zusätzlich die Compiler-Ausgabe unter „Technische Details“.
 
 Hinweis: Mit Go 1.23 oder neuer signiert der Go-Linker darwin/arm64-Binärdateien
 automatisch ad hoc. Damit laufen sie auf Apple Silicon ohne weitere Schritte.
@@ -246,8 +252,8 @@ Jedes Paket ist für sich lieferbar und testbar.
 
 | # | Paket | Ergebnis / Abnahme |
 |---|---|---|
-| **1** | Gerüst | `installer/` mit eigenem `go.mod`, leere Programme `installer` und `launcher`, CI-Job baut sie auf allen drei Systemen. Kein Import aus `localaiserver/…`, per CI-Prüfung erzwungen. |
-| **2** | Bootstrap + Startdateien | Doppelklick → Go wird geladen und geprüft → alle Binärdateien gebaut → leere Installer-Seite öffnet sich. Getestet mit echter **GitHub-„Download ZIP“** auf macOS, Windows und Ubuntu Desktop: Ausführrechte, Leerzeichen und Umlaute im Pfad, Start direkt aus der ZIP-Ansicht. |
+| **1** ✅ | Gerüst | `installer/` mit eigenem `go.mod`, Programm `installer`, CI auf allen drei Systemen. Kein Import aus dem Kern, per CI-Prüfung erzwungen. Den Launcher gibt es erst mit Paket 5 (kein leeres Programm auf Vorrat). |
+| **2** ✅ | Bootstrap + Startdateien | Doppelklick → Go wird geladen und geprüft → Programme werden mit Fortschritt im Browser gebaut. CI prüft das mit `git archive` (= „Download ZIP“) auf allen drei Systemen. **Offen:** manuelle Abnahme per Doppelklick auf echten Desktops (Gatekeeper/SmartScreen-Abfrage, Linux-Dateimanager). |
 | **3** | Hardware-Prüfung + Laufzeit | `runtime-manifest.json` + `update-manifests`; Download, Prüfung, Entpacken und `--version`-Test; GPU-Erkennung mit CPU-Rückfall. |
 | **4** | Installation & Plattformintegration | Kopieren nach Programmordner, Verknüpfungen, Autostart, `install.json`, Deinstallation (inkl. „Apps & Features“). |
 | **5** | Launcher | `--background` als Wächter, ein Instanz-Schutz, automatisch angemeldete Zentrale per Doppelklick. |
@@ -315,8 +321,8 @@ Installer aber robuster:
 - **Platz:** Die Go-Toolchain und der Build-Cache brauchen vorübergehend ca.
   500 MB und werden danach gelöscht. Das Gemma-Modell braucht zusätzlich
   mehrere GB; die Prüfung in Schritt 3 warnt vorher.
-- **Linux-Desktops** unterscheiden sich darin, wie `.desktop`-Dateien gestartet
-  werden. Unterstützt wird zunächst Ubuntu Desktop LTS (GNOME). Für
+- **Linux-Desktops** unterscheiden sich darin, ob ein Doppelklick ein
+  ausführbares Skript startet. Unterstützt wird zunächst Ubuntu Desktop LTS (GNOME). Für
   Linux-Server ohne Oberfläche bleibt der SSH-Assistent aus dem Manager der
   empfohlene Weg.
 - **macOS Intel** ist Pilotstatus, weil im Kern bisher nur Apple Silicon geprüft

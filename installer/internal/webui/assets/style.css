@@ -1,0 +1,179 @@
+:root {
+  color-scheme: light dark;
+  --background: #f6f7f9;
+  --surface: #ffffff;
+  --text: #16181d;
+  --muted: #5b6270;
+  --border: #dde1e7;
+  --accent: #2856d8;
+  --on-accent: #ffffff;
+  --success: #1d7a46;
+  --danger: #b3261e;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --background: #121418;
+    --surface: #1b1e24;
+    --text: #eceef2;
+    --muted: #a3aab6;
+    --border: #2e333c;
+    --accent: #7c9cff;
+    --on-accent: #10131a;
+    --success: #5cc98a;
+    --danger: #ff8a80;
+  }
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  background: var(--background);
+  color: var(--text);
+  font: 16px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif;
+}
+
+main {
+  max-width: 40rem;
+  margin: 3rem auto;
+  padding: 2rem;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+}
+
+@media (max-width: 40rem) {
+  main {
+    margin: 0;
+    border: 0;
+    border-radius: 0;
+    padding: 1.5rem 1rem;
+  }
+}
+
+.eyebrow {
+  margin: 0;
+  color: var(--muted);
+  font-size: 0.875rem;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+h1 {
+  margin: 0.25rem 0 0.5rem;
+  font-size: 1.75rem;
+  line-height: 1.2;
+}
+
+#summary,
+.hint {
+  color: var(--muted);
+}
+
+.steps {
+  list-style: none;
+  margin: 1.5rem 0;
+  padding: 0;
+}
+
+.step {
+  display: grid;
+  grid-template-columns: 1.5rem 1fr auto;
+  align-items: center;
+  gap: 0.75rem;
+  padding: 0.75rem 0;
+  border-top: 1px solid var(--border);
+}
+
+.step:last-child {
+  border-bottom: 1px solid var(--border);
+}
+
+.marker {
+  width: 0.75rem;
+  height: 0.75rem;
+  border-radius: 50%;
+  border: 2px solid var(--border);
+  justify-self: center;
+}
+
+.state {
+  color: var(--muted);
+  font-size: 0.875rem;
+}
+
+.step[data-status="running"] .marker {
+  border-color: var(--accent);
+  border-top-color: transparent;
+  animation: spin 0.9s linear infinite;
+}
+
+.step[data-status="succeeded"] .marker {
+  background: var(--success);
+  border-color: var(--success);
+}
+
+.step[data-status="failed"] .marker {
+  background: var(--danger);
+  border-color: var(--danger);
+}
+
+.step[data-status="failed"] .state {
+  color: var(--danger);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .step[data-status="running"] .marker {
+    animation: none;
+    background: var(--accent);
+  }
+}
+
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+details {
+  margin: 1rem 0;
+}
+
+pre {
+  max-height: 20rem;
+  overflow: auto;
+  padding: 1rem;
+  background: var(--background);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  font-size: 0.8125rem;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+button {
+  padding: 0.625rem 1.25rem;
+  border: 0;
+  border-radius: 8px;
+  background: var(--accent);
+  color: var(--on-accent);
+  font: inherit;
+  cursor: pointer;
+}
+
+button:focus-visible {
+  outline: 3px solid var(--accent);
+  outline-offset: 2px;
+}
+
+button:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
+[hidden] {
+  display: none !important;
+}

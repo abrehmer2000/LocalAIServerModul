@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="de">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>KI-Basis Installation</title>
+    <link rel="stylesheet" href="style.css" />
+    <script src="app.js" defer></script>
+  </head>
+  <body>
+    <main>
+      <header>
+        <p class="eyebrow">KI-Basis Installation</p>
+        <h1 id="headline">KI-Basis wird vorbereitet</h1>
+        <p id="summary" role="status" aria-live="polite">
+          Verbindung zum Installer wird hergestellt …
+        </p>
+      </header>
+
+      <ol id="steps" class="steps" aria-label="Fortschritt"></ol>
+
+      <p id="keep-open" class="hint">
+        Bitte das Fenster mit dem Fortschrittstext geöffnet lassen, bis die
+        Installation abgeschlossen ist.
+      </p>
+
+      <details id="problem" hidden>
+        <summary>Technische Details für den Support</summary>
+        <pre id="problem-detail"></pre>
+      </details>
+
+      <button type="button" id="quit" hidden>Installer beenden</button>
+    </main>
+    <template id="step-template">
+      <li class="step"><span class="marker" aria-hidden="true"></span><span class="title"></span><span class="state"></span></li>
+    </template>
+  </body>
+</html>

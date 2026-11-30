@@ -1,0 +1,7 @@
+# Installer start files must work straight out of GitHub's "Download ZIP",
+# which applies these attributes (git archive). Shell scripts break with CRLF;
+# cmd.exe and Windows PowerShell expect CRLF.
+installer/**/*.sh       text eol=lf
+installer/*.command     text eol=lf
+installer/*.cmd         text eol=crlf
+installer/**/*.ps1      text eol=crlf
