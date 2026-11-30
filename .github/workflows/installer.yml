@@ -143,15 +143,18 @@ jobs:
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          # Exit codes are checked explicitly: llama-server prints its version
-          # to stderr, which ErrorActionPreference=Stop would turn into an error.
+          # GitHub runs pwsh steps with ErrorActionPreference=Stop. llama-server
+          # prints its version to stderr, which that would turn into an error,
+          # so this step checks exit codes explicitly instead.
+          $ErrorActionPreference = 'Continue'
+          $PSNativeCommandUseErrorActionPreference = $false
           $programs = Join-Path $env:LOCALAPPDATA 'Programs\KI-Basis'
           & "$programs\ki-basis.exe" --help
           if ($LASTEXITCODE -ne 0) { throw "ki-basis.exe exited with $LASTEXITCODE" }
           $version = & "$programs\runtime\llama-server.exe" --version 2>&1 | Out-String
           $code = $LASTEXITCODE
           Write-Output $version
-          if ($code -ne 0) { throw "llama-server.exe exited with $code" }
+          if ($code -ne 0) { throw ('llama-server.exe exited with 0x{0:X8}' -f $code) }
           $expected = @(
             "$programs\KI-Basis.exe", "$programs\ki-basis-installer.exe", "$programs\install.json",
             "$programs\agents\linux-amd64\ki-basis", "$programs\agents\linux-arm64\ki-basis",
