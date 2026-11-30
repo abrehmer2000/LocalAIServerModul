@@ -18,14 +18,15 @@
     This file is saved as UTF-8 with byte order mark: Windows PowerShell 5.1
     would otherwise read the German messages in the ANSI code page.
 
-.PARAMETER Unattended
-    Build without the browser interface; used by the automated tests.
+.NOTES
+    All arguments are passed on to the installer unchanged, as in
+    bootstrap-unix.sh, e.g. "-unattended -role agent" for the automated tests.
+    The script therefore declares no parameters and is no advanced script
+    (no CmdletBinding): only then does PowerShell keep arguments in $args.
 #>
 [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSAvoidUsingWriteHost', '',
     Justification = 'Progress text for a person watching the console window.')]
-param(
-    [switch] $Unattended
-)
+param()
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
@@ -149,7 +150,7 @@ function Invoke-HermeticGo([string] $GoBinary, [string[]] $Arguments, [string] $
 }
 
 # Prepares everything and returns the installer command line.
-function Initialize-Installer([bool] $Unattended) {
+function Initialize-Installer([string[]] $Passed) {
     Write-Host 'KI-Basis Installation'
     Write-Host ''
     Assert-Tool 'curl.exe'
@@ -171,12 +172,12 @@ function Initialize-Installer([bool] $Unattended) {
         'Der Installer konnte nicht gebaut werden.'
 
     $arguments = @('-source', $sourceDir, '-go', $goBinary, '-cache', $cacheDir)
-    if ($Unattended) { $arguments += '-unattended' }
+    $arguments += $Passed
     return @{ Program = $installerBinary; Arguments = $arguments }
 }
 
 try {
-    $installer = Initialize-Installer -Unattended $Unattended.IsPresent
+    $installer = Initialize-Installer -Passed $args
 }
 catch {
     Write-Host ''
