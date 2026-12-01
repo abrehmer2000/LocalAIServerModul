@@ -280,23 +280,6 @@ func (p *Pool) keyLimitLocked() int {
 	return p.maxQueue
 }
 
-// Recheck re-evaluates every queued model (authorization, leases, capacity); callers
-// invoke it after an out-of-band change such as a revocation so affected waiters fail
-// or proceed at once instead of at the next safety tick.
-func (p *Pool) Recheck() {
-	p.mu.Lock()
-	models := make([]string, 0, len(p.queues))
-	for m, q := range p.queues {
-		if q.n > 0 {
-			models = append(models, m)
-		}
-	}
-	p.mu.Unlock()
-	for _, m := range models {
-		p.dispatch(m)
-	}
-}
-
 func (p *Pool) queuedLocked(model string) int {
 	if q := p.queues[model]; q != nil {
 		return q.n

@@ -123,7 +123,7 @@ func TestRevokedReplicaFailsWaitersOnRecheck(t *testing.T) {
 	p.mu.Lock()
 	revoked = true
 	p.mu.Unlock()
-	p.Recheck()
+	p.dispatch("d")
 	if err := <-w; err != ErrUnavailable {
 		t.Fatalf("err=%v", err)
 	}

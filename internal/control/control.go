@@ -303,6 +303,7 @@ func (s *Service) Monitor(ctx context.Context) {
 					cancel()
 					if err == nil {
 						s.states[id] = false
+						s.broker.CancelNode(id) // fail pending/undelivered tunnel jobs now, not at timeout
 					}
 				}
 			}

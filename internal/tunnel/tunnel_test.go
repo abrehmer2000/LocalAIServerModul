@@ -68,3 +68,60 @@ func TestStreamingOwnershipAndCancellation(t *testing.T) {
 		t.Fatal("upload did not stop")
 	}
 }
+
+func roundTripAsync(b *Broker, node string) chan error {
+	res := make(chan error, 1)
+	req, _ := http.NewRequest("POST", "https://agent.invalid/v1/chat/completions", strings.NewReader(`{}`))
+	go func() {
+		r, err := b.Transport(node).RoundTrip(req)
+		if r != nil {
+			r.Body.Close()
+		}
+		res <- err
+	}()
+	return res
+}
+
+func TestCancelNodeFailsPendingAndPickedUpJobs(t *testing.T) {
+	b := New()
+	defer b.Close()
+	pending := roundTripAsync(b, "n")
+	pickedUp := roundTripAsync(b, "n")
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if _, err := b.Poll(ctx, "n"); err != nil { // claims one job, delivers nothing
+		t.Fatal(err)
+	}
+	time.Sleep(20 * time.Millisecond)
+	b.CancelNode("n")
+	for i, c := range []chan error{pending, pickedUp} {
+		select {
+		case err := <-c:
+			if err == nil {
+				t.Fatalf("job %d succeeded", i)
+			}
+		case <-time.After(2 * time.Second):
+			t.Fatalf("job %d still waiting after CancelNode", i)
+		}
+	}
+}
+
+func TestClaimedJobWithoutResultFailsAfterIdleTimeout(t *testing.T) {
+	b := New()
+	defer b.Close()
+	b.idleTimeout = 50 * time.Millisecond
+	res := roundTripAsync(b, "n")
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if _, err := b.Poll(ctx, "n"); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case err := <-res:
+		if err == nil {
+			t.Fatal("expected failure")
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("claimed job without result never failed")
+	}
+}

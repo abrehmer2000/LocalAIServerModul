@@ -109,17 +109,40 @@ func TestUnknownAuthorizationKeepsWaiters(t *testing.T) {
 		default:
 		}
 	}
-	p.Recheck() // lookup still unknown: waiter stays queued
+	p.dispatch("d") // lookup still unknown: waiter stays queued
 	select {
 	case r := <-out:
 		t.Fatalf("waiter finished on unknown authorization: %v", r.err)
 	default:
 	}
 	state.Store(int32(AuthYes))
-	p.Recheck()
+	p.dispatch("d")
 	r := <-out
 	if r.err != nil {
 		t.Fatalf("err=%v", r.err)
 	}
 	r.rel(OutcomeOK)
+}
+
+func TestOldRequestReleaseDoesNotEndProbe(t *testing.T) {
+	p := newStatic(t)
+	_, old := tryAcquire(p, "m") // in flight before the node turned half-open
+	p.mu.Lock()
+	p.nodes[0].consecFails = unhealthyAfter
+	p.mu.Unlock()
+	probe, relProbe := tryAcquire(p, "m")
+	if probe == nil {
+		t.Fatal("no probe")
+	}
+	old(OutcomeNeutral)
+	if n, rel := tryAcquire(p, "m"); n != nil {
+		rel(OutcomeNeutral)
+		t.Fatal("old request release opened the half-open node while the probe runs")
+	}
+	relProbe(OutcomeNeutral)
+	n, rel := tryAcquire(p, "m")
+	if n == nil {
+		t.Fatal("probe release did not free the half-open slot")
+	}
+	rel(OutcomeNeutral)
 }
