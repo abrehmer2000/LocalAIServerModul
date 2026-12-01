@@ -48,10 +48,6 @@ func TestPerKeyQueueLimit(t *testing.T) {
 		t.Fatalf("third waiter of key a: %v", err)
 	}
 	queueWaiter(t, p, Request{Key: "b"}) // other keys are unaffected
-	// Legacy callers pass KeyID\x00UserID in Key and share the same limit.
-	if err := <-queueWaiter(t, p, Request{Key: "a\x00u9"}); err != ErrQueueFull {
-		t.Fatalf("legacy key form: %v", err)
-	}
 }
 
 func TestDefaultKeyLimit(t *testing.T) {

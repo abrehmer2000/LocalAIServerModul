@@ -9,3 +9,7 @@ config.local.json
 
 __pycache__/
 *.pyc
+
+# Build output of `go build ./cmd/ki-basis` in the repository root
+/ki-basis
+/ki-basis.exe

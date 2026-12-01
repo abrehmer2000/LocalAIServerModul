@@ -3,7 +3,6 @@ package pool
 import (
 	"context"
 	"errors"
-	"strings"
 	"time"
 )
 
@@ -451,10 +450,6 @@ func (p *Pool) AcquireWait(ctx context.Context, model string, req Request) (*Nod
 	}
 	if req.Class != Background {
 		req.Class = Interactive
-	}
-	if i := strings.IndexByte(req.Key, 0); i >= 0 && req.User == "" {
-		// Legacy callers pass KeyID+"\x00"+UserID in Key.
-		req.Key, req.User = req.Key[:i], req.Key[i+1:]
 	}
 	allowed := p.authorizedSnapshot()
 	p.mu.Lock()

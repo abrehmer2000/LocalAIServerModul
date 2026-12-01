@@ -114,7 +114,7 @@ func fairnessKey(e event.Event) string { return e.KeyID + "\x00" + e.UserID }
 // capacity that no interactive request is waiting for. The wait is also cancelled when the
 // gateway begins shutting down, and the request then fails with errShuttingDown. A slot, once
 // granted, is not tied to the shutdown signal: in-flight requests may drain.
-func (g *Gateway) acquire(r *http.Request, model, who string, tokens int, affinity string) (*pool.Node, func(bool), error) {
+func (g *Gateway) acquire(r *http.Request, model string, e event.Event, tokens int, affinity string) (*pool.Node, func(bool), error) {
 	if g.shutCtx.Err() != nil {
 		return nil, nil, errShuttingDown
 	}
@@ -127,7 +127,9 @@ func (g *Gateway) acquire(r *http.Request, model, who string, tokens int, affini
 	stop := context.AfterFunc(g.shutCtx, cancel)
 	defer stop()
 	n, rel, err := g.pool.AcquireWait(ctx, model, pool.Request{
-		Key: who, Class: class,
+		Key:          e.KeyID,  // fairness level 1: API key (one application)
+		User:         e.UserID, // fairness level 2: pseudonymous user within that key
+		Class:        class,
 		Affinity:     affinity,
 		PromptTokens: tokens, // conservative text-only estimate, see analyze
 	})
@@ -274,7 +276,7 @@ func (g *Gateway) forward(w http.ResponseWriter, r *http.Request, e event.Event,
 	body := build(model)
 	who := fairnessKey(e)
 	affinity, tokens := analyze(model, who, body)
-	n, release, err := g.acquire(r, model, who, tokens, affinity)
+	n, release, err := g.acquire(r, model, e, tokens, affinity)
 	if err != nil {
 		status, code, msg, retry := acquireFailure(err)
 		if code == "internal_error" {

@@ -47,6 +47,7 @@ func New(c config.Config, a Auditor) (*Gateway, error) {
 		return nil, err
 	}
 	p.SetQueueLimits(c.QueueLimits())
+	p.SetQueueKeyLimit(c.QueueKeyLimit())
 	g := &Gateway{cfg: c, audit: a, pool: p, idleTimeout: defaultIdleTimeout}
 	g.shutCtx, g.shutCancel = context.WithCancel(context.Background())
 	return g, nil
