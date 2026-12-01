@@ -207,8 +207,10 @@ func (p *Pool) pickLocked(model, id string, allowed map[*Node]Auth, req Request,
 	}
 	n := p.nodes[best]
 	n.active++
+	isProbe := false
 	if n.consecFails >= unhealthyAfter {
 		n.probing = true // half-open: exactly one probe request
+		isProbe = true
 	}
 	if id == "" && req.Affinity != "" {
 		p.aff.put(req.Affinity, n.Config.ID)
@@ -219,7 +221,9 @@ func (p *Pool) pickLocked(model, id string, allowed map[*Node]Auth, req Request,
 		once.Do(func() {
 			p.mu.Lock()
 			n.active--
-			n.probing = false
+			if isProbe {
+				n.probing = false // only the probe's release ends the half-open state
+			}
 			switch o {
 			case OutcomeOK:
 				n.consecFails = 0
@@ -454,7 +458,7 @@ type Status struct {
 	Queued     int    `json:"queued"` // requests waiting for this node's model (same value for all nodes of a model; do not sum)
 	// TokensPerSecond is the node's measured generation speed (moving average), 0 = unknown.
 	TokensPerSecond float64 `json:"tokens_per_second,omitempty"`
-	// ConsecutiveFailures counts failed requests in a row of a static node; from 3 on it is
+	// ConsecutiveFailures counts failed requests in a row of a node; from 3 on it is
 	// "unavailable" for 30 s, then "half-open" until one probe request succeeds.
 	ConsecutiveFailures int `json:"consecutive_failures,omitempty"`
 }
