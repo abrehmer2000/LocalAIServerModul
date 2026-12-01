@@ -110,7 +110,7 @@ func (s *Service) add(n config.Node) error {
 		}
 		return nil
 	}
-	err := s.pool.AddDynamic(n, tlsConfig, func() bool { return s.rev.authorized(s.store, n.ID) })
+	err := s.pool.AddDynamic(n, tlsConfig, func() pool.Auth { return s.rev.authorized(s.store, n.ID) })
 	if err == nil && n.Connection == "outbound" {
 		s.pool.SetTransport(n.ID, s.broker.Transport(n.ID))
 	}

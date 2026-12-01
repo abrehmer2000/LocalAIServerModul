@@ -24,7 +24,7 @@ type Node struct {
 	dynamic     bool
 	ready       bool
 	leaseUntil  time.Time
-	authorized  func() bool
+	authorized  func() Auth
 	ctxPerSlot  int     // 0 = unknown
 	grant       int     // administrator-granted capacity of a dynamic node; 0 = no clamp
 	tps         float64 // EWMA of generation tokens/s; 0 = unknown
@@ -53,10 +53,42 @@ const (
 	fallbackMaxWait  = 120 * time.Second
 )
 
+// Outcome is how a finished request reflects on its node.
+//
+// Health policy (single place; the gateway only classifies, it keeps no streak):
+//   - OutcomeOK: the node answered correctly; resets the consecutive-failure counter.
+//   - OutcomeNeutral: nothing is known about the node (client cancel or write error, 4xx,
+//     local capacity/validation errors). It neither resets nor counts, and a half-open probe
+//     that ends neutrally stays half-open instead of healing the node.
+//   - OutcomeFailure: transport/timeout failure, idle stall or upstream 5xx. After
+//     unhealthyAfter consecutive failures a static node is unavailable for
+//     unhealthyCooldown and then half-open (one probe); a dynamic node is skipped for
+//     failBackoff and re-probed the same way. Fewer failures do not back off at all.
+type Outcome int
+
 const (
-	failBackoff       = 5 * time.Second  // skip after any failed request
-	unhealthyAfter    = 3                // consecutive failures that mark a static node unavailable
+	OutcomeOK Outcome = iota
+	OutcomeNeutral
+	OutcomeFailure
+)
+
+// Auth is the answer of a dynamic node's authorization check. The zero value is Unknown so
+// a missing answer never grants.
+type Auth int
+
+const (
+	// AuthUnknown means the lookup failed or timed out: do not grant, but do not fail
+	// queued waiters either (the revocation state is merely not known right now).
+	AuthUnknown Auth = iota
+	AuthYes
+	AuthRevoked
+)
+
+const (
+	failBackoff       = 5 * time.Second  // skip of a dynamic node after unhealthyAfter failures
+	unhealthyAfter    = 3                // consecutive failures that mark a node unavailable
 	unhealthyCooldown = 30 * time.Second // skip time of an unavailable static node before one probe
+	authRetry         = time.Second      // re-check interval while authorization is unknown
 )
 
 func New(configs []config.Node) (*Pool, error) {
@@ -108,21 +140,22 @@ func (p *Pool) Models() []string {
 
 // AcquireID reserves a specific server for a setup test with the same capacity,
 // revocation and health checks used for normal inference.
-func (p *Pool) AcquireID(id string) (*Node, func(bool)) {
-	allowed := p.authorizedSnapshot()
+func (p *Pool) AcquireID(id string) (*Node, func(Outcome)) {
+	allowed := p.authorizedSnapshot("", id)
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	return p.pickLocked("", id, allowed, Request{}, nil)
 }
 
-// authorizedSnapshot evaluates dynamic-node authorization without holding the pool lock.
-func (p *Pool) authorizedSnapshot() map[*Node]bool {
+// authorizedSnapshot evaluates authorization of the dynamic nodes of one model (or of the
+// single node id) without holding the pool lock; other models are never queried.
+func (p *Pool) authorizedSnapshot(model, id string) map[*Node]Auth {
 	p.mu.Lock()
 	snapshot := append([]*Node(nil), p.nodes...)
 	p.mu.Unlock()
-	allowed := map[*Node]bool{}
+	allowed := map[*Node]Auth{}
 	for _, n := range snapshot {
-		if n.dynamic {
+		if n.dynamic && ((id == "" && n.Config.Model == model) || (id != "" && n.Config.ID == id)) {
 			allowed[n] = n.authorized()
 		}
 	}
@@ -133,7 +166,7 @@ func (p *Pool) authorizedSnapshot() map[*Node]bool {
 // that can hold req.PromptTokens it prefers the remembered affinity node, then the node
 // with the highest expected throughput share (tps * free fraction). It never chooses a
 // node in excl (nil = no exclusion).
-func (p *Pool) pickLocked(model, id string, allowed map[*Node]bool, req Request, excl map[*Node]bool) (*Node, func(bool)) {
+func (p *Pool) pickLocked(model, id string, allowed map[*Node]Auth, req Request, excl map[*Node]bool) (*Node, func(Outcome)) {
 	now := time.Now()
 	var cands []int // indexes in cursor order
 	for i := 0; i < len(p.nodes); i++ {
@@ -182,21 +215,22 @@ func (p *Pool) pickLocked(model, id string, allowed map[*Node]bool, req Request,
 	}
 	p.cursor = (best + 1) % len(p.nodes)
 	var once sync.Once
-	return n, func(failed bool) {
+	return n, func(o Outcome) {
 		once.Do(func() {
 			p.mu.Lock()
 			n.active--
 			n.probing = false
-			switch {
-			case !failed:
+			switch o {
+			case OutcomeOK:
 				n.consecFails = 0
-			case n.dynamic:
-				n.failedUntil = time.Now().Add(failBackoff)
-			default:
+			case OutcomeFailure:
 				n.consecFails++
-				n.failedUntil = time.Now().Add(failBackoff)
 				if n.consecFails >= unhealthyAfter {
-					n.failedUntil = time.Now().Add(unhealthyCooldown)
+					if n.dynamic {
+						n.failedUntil = time.Now().Add(failBackoff)
+					} else {
+						n.failedUntil = time.Now().Add(unhealthyCooldown)
+					}
 				}
 			}
 			p.mu.Unlock()
@@ -208,8 +242,8 @@ func (p *Pool) pickLocked(model, id string, allowed map[*Node]bool, req Request,
 // usableLocked reports whether the node may take a request now: dynamic nodes must be
 // ready, leased and authorized; the node needs a free slot, no active failure back-off
 // and, when half-open, no probe already in flight. p.mu must be held.
-func (n *Node) usableLocked(now time.Time, allowed map[*Node]bool) bool {
-	if n.dynamic && (!n.ready || !now.Before(n.leaseUntil) || !allowed[n]) {
+func (n *Node) usableLocked(now time.Time, allowed map[*Node]Auth) bool {
+	if n.dynamic && (!n.ready || !now.Before(n.leaseUntil) || allowed[n] != AuthYes) {
 		return false
 	}
 	return n.active < n.Config.Capacity && !now.Before(n.failedUntil) && !n.probing
@@ -357,7 +391,7 @@ func (p *Pool) Close() {
 }
 
 // AddDynamic registers an authenticated node as unavailable until its first heartbeat.
-func (p *Pool) AddDynamic(c config.Node, clientTLS *tls.Config, authorized func() bool) error {
+func (p *Pool) AddDynamic(c config.Node, clientTLS *tls.Config, authorized func() Auth) error {
 	temporary, err := New([]config.Node{c})
 	if err != nil {
 		return err
@@ -448,7 +482,7 @@ func (p *Pool) Snapshot() []Status {
 	}
 	p.mu.Unlock()
 	for i, n := range nodes {
-		if n.dynamic && !n.authorized() {
+		if n.dynamic && n.authorized() != AuthYes {
 			out[i].State = "unavailable"
 		}
 	}

@@ -2,6 +2,7 @@
 package gateway
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
@@ -17,7 +18,6 @@ import (
 	"log/slog"
 	"net/http"
 	"strings"
-	"sync"
 	"sync/atomic"
 	"time"
 )
@@ -34,7 +34,6 @@ type Gateway struct {
 	// while requests already running may finish.
 	shutCtx     context.Context
 	shutCancel  context.CancelFunc
-	streaks     sync.Map // node ID -> *atomic.Int32: consecutive upstream 5xx, see nodeFailed
 	idleTimeout time.Duration
 	inflight    inflight
 }
@@ -307,9 +306,21 @@ func (g *Gateway) chat(w http.ResponseWriter, r *http.Request) {
 				IncludeUsage bool `json:"include_usage"`
 			}{IncludeUsage: true}
 		}
-		body, _ := json.Marshal(v)
+		body, _ := marshalRaw(v)
 		return body
 	}, g.chatDialect())
+}
+
+// marshalRaw is json.Marshal without HTML escaping: json.Marshal turns <, > and & into \u00XX
+// escapes, which inflates code-heavy request bodies and thus the upstream prompt size.
+func marshalRaw(v any) ([]byte, error) {
+	var b bytes.Buffer
+	enc := json.NewEncoder(&b)
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(v); err != nil {
+		return nil, err
+	}
+	return bytes.TrimSuffix(b.Bytes(), []byte("\n")), nil
 }
 func normalize(data []byte, model string, e *event.Event) ([]byte, error) {
 	var obj map[string]json.RawMessage

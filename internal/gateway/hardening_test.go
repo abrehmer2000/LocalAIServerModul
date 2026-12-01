@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"localaiserver/internal/event"
+	"localaiserver/internal/pool"
 	"localaiserver/internal/tunnel"
 	"net/http"
 	"net/http/httptest"
@@ -109,21 +110,12 @@ func TestSingle5xxDoesNotLockNodeButStreakDoes(t *testing.T) {
 	step(false, 429) // locked: the request waits out the queue and is refused as busy
 }
 
-func TestNodeFailedRules(t *testing.T) {
-	g := &Gateway{}
-	if g.nodeFailed("n", faultTransport) != true || g.nodeFailed("n", faultNone) != false {
-		t.Fatal("transport / neutral")
-	}
-	if g.nodeFailed("n", faultServer) || g.nodeFailed("n", faultServer) {
-		t.Fatal("penalized too early")
-	}
-	g.nodeFailed("n", faultNone) // neutral outcomes do not reset
-	if !g.nodeFailed("n", faultServer) {
-		t.Fatal("third 5xx must penalize")
-	}
-	g.nodeFailed("n", faultOK)
-	if g.nodeFailed("n", faultServer) {
-		t.Fatal("success must reset")
+func TestFaultOutcomes(t *testing.T) {
+	want := map[faultKind]pool.Outcome{faultOK: pool.OutcomeOK, faultNone: pool.OutcomeNeutral, faultTransport: pool.OutcomeFailure, faultServer: pool.OutcomeFailure}
+	for k, o := range want {
+		if k.outcome() != o {
+			t.Fatalf("fault %d -> %v, want %v", k, k.outcome(), o)
+		}
 	}
 }
 
@@ -153,8 +145,11 @@ func TestStreamIdleTimeoutAbortsAndPenalizes(t *testing.T) {
 		t.Fatalf("%d %s", code, body)
 	}
 	waitEvent(t, a, func(e event.Event) bool { return e.Type == "inference.failed" && e.Outcome == "upstream_idle_timeout" })
+	for i := 1; i < 3; i++ { // each stalled stream is one failure; the pool locks the node after three
+		post(t, url, "/v1/chat/completions", strings.Replace(chatBody, `}]}`, `}],"stream":true}`, 1))
+	}
 	if code, _ := post(t, url, "/v1/chat/completions", chatBody); code != 429 {
-		t.Fatalf("idle stall must count as transport failure, got %d", code)
+		t.Fatalf("three idle stalls must lock the node, got %d", code)
 	}
 }
 

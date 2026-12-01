@@ -22,7 +22,7 @@ func newBigSmall(t *testing.T) *Pool {
 
 type grant struct {
 	n   *Node
-	rel func(bool)
+	rel func(Outcome)
 }
 
 func waitFor(t *testing.T, ch <-chan grant) grant {
@@ -72,7 +72,7 @@ func TestSmallPassesWaitingBig(t *testing.T) {
 	waitQueued(t, p, 1)
 	smallW := acquireAsync(p, Request{Key: "b", PromptTokens: 10})
 	waitQueued(t, p, 2)
-	small.rel(false) // frees the small node: the small waiter passes the queued big one
+	small.rel(OutcomeOK) // frees the small node: the small waiter passes the queued big one
 	if g := waitFor(t, smallW); g.n.Config.ID != "small" {
 		t.Fatalf("small waiter got %s", g.n.Config.ID)
 	}
@@ -81,7 +81,7 @@ func TestSmallPassesWaitingBig(t *testing.T) {
 		t.Fatal("big waiter granted too early")
 	default:
 	}
-	big.rel(false)
+	big.rel(OutcomeOK)
 	if g := waitFor(t, bigW); g.n.Config.ID != "big" {
 		t.Fatalf("big waiter got %s", g.n.Config.ID)
 	}
@@ -97,13 +97,13 @@ func TestBigNotStarved(t *testing.T) {
 	for i := 0; i < reserveAfterSkips+2; i++ {
 		w := acquireAsync(p, Request{Key: "s", PromptTokens: 10})
 		waitQueued(t, p, 2)
-		small.rel(false)
+		small.rel(OutcomeOK)
 		small = waitFor(t, w)
 	}
 	// A new small waiter must not take the big node once it frees: the reserved waiter does.
 	w := acquireAsync(p, Request{Key: "s2", PromptTokens: 10})
 	waitQueued(t, p, 2)
-	big.rel(false)
+	big.rel(OutcomeOK)
 	if g := waitFor(t, bigW); g.n.Config.ID != "big" {
 		t.Fatalf("big waiter got %s", g.n.Config.ID)
 	}
@@ -112,7 +112,7 @@ func TestBigNotStarved(t *testing.T) {
 		t.Fatal("small waiter should wait for the small node")
 	default:
 	}
-	small.rel(false)
+	small.rel(OutcomeOK)
 	if g := waitFor(t, w); g.n.Config.ID != "small" {
 		t.Fatalf("small waiter got %s", g.n.Config.ID)
 	}
@@ -137,7 +137,7 @@ func TestNewcomerNotDelayedByBlockedWaiter(t *testing.T) {
 		t.Fatal("big waiter granted too early")
 	default:
 	}
-	big.rel(false)
+	big.rel(OutcomeOK)
 	waitFor(t, bigW)
 }
 
@@ -166,6 +166,6 @@ func TestSetCapacityFailsUnfittableWaiters(t *testing.T) {
 	if left != 0 {
 		t.Fatal("queue not empty")
 	}
-	big.rel(false)
-	small.rel(false)
+	big.rel(OutcomeOK)
+	small.rel(OutcomeOK)
 }

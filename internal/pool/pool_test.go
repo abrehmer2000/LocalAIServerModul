@@ -15,7 +15,7 @@ func TestCapacityConcurrentAcquireAndRelease(t *testing.T) {
 	}
 	defer p.Close()
 	var mu sync.Mutex
-	var releases []func(bool)
+	var releases []func(Outcome)
 	counts := map[string]int{}
 	var wg sync.WaitGroup
 	for i := 0; i < 40; i++ {
@@ -36,8 +36,8 @@ func TestCapacityConcurrentAcquireAndRelease(t *testing.T) {
 		t.Fatalf("capacity violation: %v", counts)
 	}
 	for _, release := range releases {
-		release(false)
-		release(false)
+		release(OutcomeOK)
+		release(OutcomeOK)
 	}
 	// Release must be idempotent; four new slots, never more.
 	for i := 0; i < 4; i++ {
@@ -59,7 +59,11 @@ func TestModelIsolationAndFailedNode(t *testing.T) {
 	if n == nil || n.Config.ID != "a" {
 		t.Fatal("wrong model selected")
 	}
-	release(true)
+	release(OutcomeFailure)
+	for i := 1; i < unhealthyAfter; i++ {
+		_, r := tryAcquire(p, "m1")
+		r(OutcomeFailure)
+	}
 	if n, _ := tryAcquire(p, "m1"); n != nil {
 		t.Fatal("failed node selected or model substituted")
 	}
@@ -76,7 +80,7 @@ func TestDynamicHeartbeatLeaseAndRevocation(t *testing.T) {
 	defer p.Close()
 	allowed := true
 	n := config.Node{ID: "dynamic", URL: "https://127.0.0.1:9999", Model: "m", Revision: "r", Capacity: 1}
-	if err = p.AddDynamic(n, &tls.Config{MinVersion: tls.VersionTLS12}, func() bool { return allowed }); err != nil {
+	if err = p.AddDynamic(n, &tls.Config{MinVersion: tls.VersionTLS12}, func() Auth { return authOf(allowed) }); err != nil {
 		t.Fatal(err)
 	}
 	if got, _ := tryAcquire(p, "m"); got != nil {
@@ -87,7 +91,7 @@ func TestDynamicHeartbeatLeaseAndRevocation(t *testing.T) {
 	if got == nil {
 		t.Fatal("ready node unavailable")
 	}
-	release(false)
+	release(OutcomeOK)
 	p.Heartbeat(n.ID, true, -time.Second)
 	if got, _ = tryAcquire(p, "m"); got != nil {
 		t.Fatal("expired lease still routed")
@@ -100,9 +104,16 @@ func TestDynamicHeartbeatLeaseAndRevocation(t *testing.T) {
 }
 
 // tryAcquire reserves a slot without queueing; nil when none is free.
-func tryAcquire(p *Pool, model string) (*Node, func(bool)) {
-	allowed := p.authorizedSnapshot()
+func tryAcquire(p *Pool, model string) (*Node, func(Outcome)) {
+	allowed := p.authorizedSnapshot(model, "")
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	return p.pickLocked(model, "", allowed, Request{}, nil)
+}
+
+func authOf(ok bool) Auth {
+	if ok {
+		return AuthYes
+	}
+	return AuthRevoked
 }

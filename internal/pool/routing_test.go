@@ -24,7 +24,7 @@ func routePool(t *testing.T, caps ...int) *Pool {
 	return p
 }
 
-func acq(t *testing.T, p *Pool, req Request) (*Node, func(bool)) {
+func acq(t *testing.T, p *Pool, req Request) (*Node, func(Outcome)) {
 	t.Helper()
 	n, rel, err := p.AcquireWait(context.Background(), "m", req)
 	if err != nil {
@@ -42,7 +42,7 @@ func TestContextFitExcludesSmallNode(t *testing.T) {
 		if n.Config.ID != "n1" {
 			t.Fatalf("got %s", n.Config.ID)
 		}
-		rel(false)
+		rel(OutcomeOK)
 	}
 }
 
@@ -56,19 +56,19 @@ func TestContextTooLarge(t *testing.T) {
 	// Unknown context counts as fitting.
 	p2 := routePool(t, 1)
 	_, rel := acq(t, p2, Request{PromptTokens: 1 << 20})
-	rel(false)
+	rel(OutcomeOK)
 }
 
 func TestAffinitySticksAndFallsBack(t *testing.T) {
 	p := routePool(t, 1, 1)
 	first, rel := acq(t, p, Request{Affinity: "conv"})
-	rel(false)
+	rel(OutcomeOK)
 	for i := 0; i < 4; i++ {
 		n, rel := acq(t, p, Request{Affinity: "conv"})
 		if n != first {
 			t.Fatalf("iteration %d moved from %s to %s", i, first.Config.ID, n.Config.ID)
 		}
-		rel(false)
+		rel(OutcomeOK)
 	}
 	// Occupy the affinity node: the request falls back to the other node without waiting.
 	hold, holdRel := acq(t, p, Request{Affinity: "conv"})
@@ -79,8 +79,8 @@ func TestAffinitySticksAndFallsBack(t *testing.T) {
 	if other == first {
 		t.Fatal("busy affinity node reused")
 	}
-	otherRel(false)
-	holdRel(false)
+	otherRel(OutcomeOK)
+	holdRel(OutcomeOK)
 }
 
 func TestFasterNodePreferred(t *testing.T) {
@@ -96,7 +96,7 @@ func TestFasterNodePreferred(t *testing.T) {
 		if n.Config.ID != "n1" {
 			t.Fatalf("got %s", n.Config.ID)
 		}
-		rel(false)
+		rel(OutcomeOK)
 	}
 	st := p.Snapshot()
 	if st[0].TokensPerSecond != 10 || st[1].TokensPerSecond != 100 {
@@ -108,8 +108,8 @@ func TestFasterNodePreferred(t *testing.T) {
 	if n.Config.ID != "n0" {
 		t.Fatalf("got %s", n.Config.ID)
 	}
-	rel(false)
-	hold(false)
+	rel(OutcomeOK)
+	hold(OutcomeOK)
 }
 
 func TestObserveEWMA(t *testing.T) {

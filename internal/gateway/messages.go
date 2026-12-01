@@ -225,7 +225,7 @@ func rebuildContent(raw json.RawMessage, allowed map[string]bool, depth int) (js
 		}
 		blocks[i].Content = c
 	}
-	return json.Marshal(blocks)
+	return marshalRaw(blocks)
 }
 
 func nameOf(raw json.RawMessage) string {
@@ -277,7 +277,7 @@ func decodeAnthropic(w http.ResponseWriter, r *http.Request, c config.Config) (a
 		}
 		msgs[i].Content = c
 	}
-	q.fields["messages"], _ = json.Marshal(msgs)
+	q.fields["messages"], _ = marshalRaw(msgs)
 	if raw, ok := q.fields["system"]; ok {
 		c, err := rebuildContent(raw, map[string]bool{"text": true}, 0)
 		if err != nil {
@@ -319,7 +319,7 @@ func decodeAnthropic(w http.ResponseWriter, r *http.Request, c config.Config) (a
 				return q, errors.New("invalid tool definition")
 			}
 		}
-		q.fields["tools"], _ = json.Marshal(tools)
+		q.fields["tools"], _ = marshalRaw(tools)
 	}
 	if raw, ok := q.fields["tool_choice"]; ok {
 		var tc aToolChoice
@@ -327,7 +327,7 @@ func decodeAnthropic(w http.ResponseWriter, r *http.Request, c config.Config) (a
 			(tc.Type == "tool" && !toolNameRE.MatchString(tc.Name)) {
 			return q, errors.New("invalid tool_choice")
 		}
-		q.fields["tool_choice"], _ = json.Marshal(tc)
+		q.fields["tool_choice"], _ = marshalRaw(tc)
 	}
 	return q, nil
 }
@@ -359,8 +359,8 @@ func (g *Gateway) messages(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	g.forward(w, r, e, start, q.model, q.stream, func(upstream string) []byte {
-		q.fields["model"], _ = json.Marshal(upstream)
-		body, _ := json.Marshal(q.fields)
+		q.fields["model"], _ = marshalRaw(upstream)
+		body, _ := marshalRaw(q.fields)
 		return body
 	}, g.anthropicDialect())
 }

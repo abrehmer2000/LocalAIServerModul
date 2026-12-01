@@ -99,13 +99,16 @@ func (b *Broker) Transport(node string) http.RoundTripper { return &transport{b,
 func (t *transport) RoundTrip(req *http.Request) (*http.Response, error) {
 	body, err := io.ReadAll(io.LimitReader(req.Body, 16<<20+1))
 	req.Body.Close()
-	if err != nil || len(body) > 16<<20 {
-		return nil, errors.New("invalid tunnel request")
+	if err != nil {
+		return nil, ErrInvalidRequest
+	}
+	if len(body) > 16<<20 {
+		return nil, ErrRequestTooLarge
 	}
 	path := req.URL.Path
 	affinity := req.Header.Get(management.AffinityHeader)
 	if !AllowedPath(path) || !ValidAffinity(affinity) {
-		return nil, errors.New("tunnel path or affinity not allowed")
+		return nil, ErrInvalidRequest
 	}
 	var random [16]byte
 	if _, err = rand.Read(random[:]); err != nil {
@@ -262,3 +265,10 @@ func (b *Broker) Online(node string) bool {
 	defer b.mu.Unlock()
 	return time.Since(b.seen[node]) < 20*time.Second
 }
+
+// Client-side request errors of the transport. Like ErrCapacity they say nothing about the
+// node's health; the gateway maps them to 413 / 400 and releases the node neutrally.
+var (
+	ErrRequestTooLarge = errors.New("tunnel request body too large")
+	ErrInvalidRequest  = errors.New("tunnel path or affinity not allowed")
+)

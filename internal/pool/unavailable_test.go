@@ -10,7 +10,7 @@ import (
 
 func dyn(t *testing.T, p *Pool, id string, capacity int, ready bool) {
 	t.Helper()
-	if err := p.AddDynamic(config.Node{ID: id, Model: "d", Revision: "r", Capacity: capacity}, &tls.Config{MinVersion: tls.VersionTLS12}, func() bool { return true }); err != nil {
+	if err := p.AddDynamic(config.Node{ID: id, Model: "d", Revision: "r", Capacity: capacity}, &tls.Config{MinVersion: tls.VersionTLS12}, func() Auth { return authOf(true) }); err != nil {
 		t.Fatal(err)
 	}
 	if ready {
@@ -35,7 +35,7 @@ func TestUnavailableModelFailsImmediately(t *testing.T) {
 func TestBusyIsNotUnavailable(t *testing.T) {
 	p := newQ(t, 1, 10)
 	_, hold, _ := p.AcquireWait(context.Background(), "m", Request{})
-	defer hold(false)
+	defer hold(OutcomeOK)
 	out := make(chan string, 1)
 	enqueue(t, p, out, "w", Request{Key: "a"}, 1) // queues instead of ErrUnavailable
 }

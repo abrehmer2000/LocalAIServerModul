@@ -86,7 +86,7 @@ func Open(path string) (*Store, error) {
 		db.Close()
 		return nil, err
 	}
-	ro, err := sql.Open("sqlite", (&url.URL{Scheme: "file", Path: uriPath, RawQuery: "mode=ro&_pragma=busy_timeout(1000)&_pragma=query_only(1)"}).String())
+	ro, err := sql.Open("sqlite", (&url.URL{Scheme: "file", Path: uriPath, RawQuery: "mode=ro&_pragma=busy_timeout(400)&_pragma=query_only(1)"}).String())
 	if err != nil {
 		db.Close()
 		return nil, err

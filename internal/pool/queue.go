@@ -43,7 +43,7 @@ var (
 type waiter struct {
 	ready   chan struct{} // closed on grant
 	node    *Node
-	release func(bool)
+	release func(Outcome)
 	granted bool
 	err     error     // set instead of a grant when the waiter is failed (ErrContextTooLarge, ErrUnavailable)
 	req     Request   // req.Key / req.User / req.Class (normalised) place it in the queue
@@ -84,6 +84,9 @@ type modelQueue struct {
 	n      int
 	perKey map[string]int // queued waiters per API key (both classes)
 	timer  *time.Timer    // single wake-up per model, armed to the next node state change
+	// unknown is set by dispatch while some replica's authorization could not be determined;
+	// the timer then retries after authRetry.
+	unknown bool
 }
 
 // armLocked (re)arms the model's single wake-up timer while waiters exist. Only a
@@ -99,6 +102,9 @@ func (p *Pool) armLocked(model string, q *modelQueue) {
 	}
 	now := time.Now()
 	d := 5 * time.Second
+	if q.unknown {
+		d = authRetry
+	}
 	for _, n := range p.nodes {
 		if n.Config.Model == model && n.failedUntil.After(now) {
 			if r := n.failedUntil.Sub(now) + time.Millisecond; r < d {
@@ -117,15 +123,16 @@ func (p *Pool) armLocked(model string, q *modelQueue) {
 }
 
 // eligibleLocked reports whether any replica of model could ever serve: static nodes
-// always, dynamic nodes only when ready, leased and authorized. Busy or briefly failed
+// always, dynamic nodes only when ready, leased and not revoked (an unknown answer counts
+// as eligible: the lookup is retried, queued waiters are kept). Busy or briefly failed
 // nodes still count as eligible.
-func (p *Pool) eligibleLocked(model string, allowed map[*Node]bool) bool {
+func (p *Pool) eligibleLocked(model string, allowed map[*Node]Auth) bool {
 	now := time.Now()
 	for _, n := range p.nodes {
 		if n.Config.Model != model {
 			continue
 		}
-		if !n.dynamic || (n.ready && now.Before(n.leaseUntil) && allowed[n]) {
+		if !n.dynamic || (n.ready && now.Before(n.leaseUntil) && allowed[n] != AuthRevoked) {
 			return true
 		}
 	}
@@ -257,7 +264,8 @@ func (p *Pool) SetQueueLimits(maxQueue int, wait time.Duration) {
 }
 
 // SetQueueKeyLimit bounds the waiters one API key may hold per model queue (config
-// queue_max_per_key). Zero derives min(maxQueue, max(4, maxQueue/4)).
+// queue_max_per_key); config.Load owns the default. Zero (never set) means no per-key
+// bound beyond the total queue size.
 func (p *Pool) SetQueueKeyLimit(n int) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -269,7 +277,7 @@ func (p *Pool) keyLimitLocked() int {
 	if p.maxPerKey > 0 {
 		return min(p.maxPerKey, p.maxQueue)
 	}
-	return min(p.maxQueue, max(4, p.maxQueue/4))
+	return p.maxQueue
 }
 
 // Recheck re-evaluates every queued model (authorization, leases, capacity); callers
@@ -349,7 +357,7 @@ func (p *Pool) dispatch(model string) {
 	if empty {
 		return
 	}
-	allowed := p.authorizedSnapshot()
+	allowed := p.authorizedSnapshot(model, "")
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.dispatchLocked(model, allowed)
@@ -370,10 +378,16 @@ func (p *Pool) dispatch(model string) {
 // restricted. The reserved-node sets are built once per call and only rebuilt after a
 // reserved waiter was granted. Grant and removal happen under p.mu, so cancel handoff
 // (abandon checks granted under the same lock) and slot accounting are unchanged.
-func (p *Pool) dispatchLocked(model string, allowed map[*Node]bool) {
+func (p *Pool) dispatchLocked(model string, allowed map[*Node]Auth) {
 	q := p.queues[model]
 	if q == nil {
 		return
+	}
+	q.unknown = false
+	for _, n := range p.nodes {
+		if n.Config.Model == model && n.dynamic && n.ready && allowed[n] == AuthUnknown {
+			q.unknown = true
+		}
 	}
 	defer p.armLocked(model, q)
 	if q.n > 0 && !p.eligibleLocked(model, allowed) {
@@ -393,7 +407,7 @@ func (p *Pool) dispatchLocked(model string, allowed map[*Node]bool) {
 		}
 		granted := -1
 		var node *Node
-		var release func(bool)
+		var release func(Outcome)
 		for i, w := range ws {
 			var excl map[*Node]bool
 			if !isRes[w] {
@@ -444,14 +458,14 @@ func (p *Pool) reservedNodesLocked(model string, ws []*waiter) (reserved [2]map[
 }
 
 // AcquireWait reserves a slot, queueing fairly when the model is at capacity.
-func (p *Pool) AcquireWait(ctx context.Context, model string, req Request) (*Node, func(bool), error) {
+func (p *Pool) AcquireWait(ctx context.Context, model string, req Request) (*Node, func(Outcome), error) {
 	if err := ctx.Err(); err != nil {
 		return nil, nil, err
 	}
 	if req.Class != Background {
 		req.Class = Interactive
 	}
-	allowed := p.authorizedSnapshot()
+	allowed := p.authorizedSnapshot(model, "")
 	p.mu.Lock()
 	q := p.queues[model]
 	if q == nil {
@@ -505,11 +519,11 @@ func (p *Pool) AcquireWait(ctx context.Context, model string, req Request) (*Nod
 }
 
 // abandon removes a waiter; if a slot was already handed to it, the slot is returned.
-func (p *Pool) abandon(model string, w *waiter, cause error) (*Node, func(bool), error) {
+func (p *Pool) abandon(model string, w *waiter, cause error) (*Node, func(Outcome), error) {
 	p.mu.Lock()
 	if w.granted {
 		p.mu.Unlock()
-		w.release(false)
+		w.release(OutcomeNeutral) // the slot was never used: no verdict on the node
 		return nil, nil, cause
 	}
 	if q := p.queues[model]; q != nil && q.remove(w) {
