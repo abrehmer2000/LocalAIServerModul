@@ -2,18 +2,16 @@ package agent
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"errors"
-	"io"
-	"localaiserver/internal/engine"
+	"fmt"
+	"log/slog"
 	"net/url"
-	"os"
-	"os/exec"
-	"time"
+
+	"localaiserver/internal/engine"
 )
 
 // RunEngine uses fixed arguments, never a shell, and stops the owned process tree on cancellation.
+// It supervises the process with the same helper as the managed instances (retry, backoff, diagnostics).
 func (r *Runner) RunEngine(ctx context.Context, binary, model string, contextSize int) error {
 	r.mu.RLock()
 	n := r.state.Identity.Node
@@ -21,17 +19,14 @@ func (r *Runner) RunEngine(ctx context.Context, binary, model string, contextSiz
 	if n.ModelSHA256 == "" {
 		return errors.New("managed engine requires model_sha256 in its join grant")
 	}
-	f, err := os.Open(model)
+	hash, err := fileHash(ctx, model)
 	if err != nil {
+		if ctx.Err() != nil {
+			return nil
+		}
 		return err
 	}
-	h := sha256.New()
-	_, err = io.Copy(h, f)
-	f.Close()
-	if err != nil {
-		return err
-	}
-	if hex.EncodeToString(h.Sum(nil)) != n.ModelSHA256 {
+	if hash != n.ModelSHA256 {
 		return errors.New("model file SHA-256 differs from enrollment grant")
 	}
 	u, _ := url.Parse(r.upstream.String())
@@ -39,27 +34,27 @@ func (r *Runner) RunEngine(ctx context.Context, binary, model string, contextSiz
 	if port == "" || contextSize < 512 || contextSize > 131072 {
 		return errors.New("engine port and valid context size required")
 	}
-	for attempt := 0; attempt < 5; attempt++ {
-		cmd := exec.CommandContext(ctx, binary, engine.Args(engine.Profile{Slots: n.Capacity, CtxPerSlot: contextSize, FlashAttn: true}, model, n.UpstreamModel, u.Hostname(), port)...)
-		cmd.Env = RuntimeEnvironment(binary)
-		configureProcess(cmd)
-		cmd.Cancel = func() error { return killProcessTree(cmd) }
-		cmd.WaitDelay = 3 * time.Second
-		// Engine output can contain customer data. Do not forward it into agent logs.
-		err = cmd.Run()
+	if known, err := checkEngineVersion(ctx, binary); err != nil {
 		if ctx.Err() != nil {
 			return nil
 		}
-		if attempt == 4 {
-			break
-		}
-		timer := time.NewTimer(time.Duration(1<<attempt) * time.Second)
-		select {
-		case <-ctx.Done():
-			timer.Stop()
-			return nil
-		case <-timer.C:
-		}
+		return err
+	} else if !known {
+		slog.Warn("llama-server version not recognised; minimum not enforced")
 	}
-	return errors.New("engine restart limit reached")
+	profile := engine.Profile{Slots: n.Capacity, CtxPerSlot: contextSize, FlashAttn: true}
+	if meta := loadModelMeta(model); meta != nil && !meta.QuantizableKV {
+		profile.KVCacheType = "f16" // head dimension not divisible by 32: q8_0 would make llama-server exit
+	}
+	slog.Info("engine starting", "instances", 1, "slots", profile.Slots, "ctx_per_slot", profile.CtxPerSlot, "kv_type", engine.Defaults(profile).KVCacheType)
+	s := supervisor{
+		binary: binary,
+		args:   engine.Args(profile, model, n.UpstreamModel, u.Hostname(), port),
+		policy: defaultPolicy(),
+		log:    slog.Default(),
+	}
+	if code := s.run(ctx); code != "" {
+		return fmt.Errorf("engine restart limit reached (%s)", code)
+	}
+	return nil
 }

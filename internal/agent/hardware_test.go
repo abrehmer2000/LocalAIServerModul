@@ -86,10 +86,7 @@ func TestRedetectRestartsOnceOnChange(t *testing.T) {
 	cpu := Hardware{RAMBytes: 64 << 30, PhysicalCores: 8, Backend: engine.BackendCPU}
 	gpu := Hardware{RAMBytes: 64 << 30, VRAMBytes: 24 << 30, GPU: "RTX 4090", PhysicalCores: 8, Backend: engine.BackendCUDA}
 	cur := cpu
-	old := detectHardware
-	detectHardware = func() Hardware { return cur }
-	defer func() { detectHardware = old }()
-	m := NewModelManager(dir, bin, "http://127.0.0.1:1", catalog.DefaultAlias, 0)
+	m := NewModelManager(dir, bin, "http://127.0.0.1:1", catalog.DefaultAlias, 0, withDetect(func() Hardware { return cur }))
 	defer m.Close()
 	m.ExistingModel = model
 	m.report.Generation = "g"
