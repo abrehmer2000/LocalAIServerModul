@@ -3,6 +3,7 @@ package agent
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net"
 	"net/http"
@@ -11,6 +12,9 @@ import (
 
 	"localaiserver/internal/engine"
 )
+
+// errInvalidProps marks a /props answer that is not usable (bad status or implausible numbers).
+var errInvalidProps = errors.New("invalid engine props")
 
 type engineProps struct {
 	DefaultGenerationSettings struct {
@@ -47,20 +51,20 @@ func fetchProps(ctx context.Context, client *http.Client, base string) (slots, c
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return 0, 0, "", io.ErrUnexpectedEOF
+		return 0, 0, "", errInvalidProps
 	}
 	var pr engineProps
 	if err = json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&pr); err != nil {
 		return 0, 0, "", err
 	}
 	if pr.TotalSlots < 1 || pr.TotalSlots > 64 || pr.DefaultGenerationSettings.NCtx < 1 {
-		return 0, 0, "", io.ErrUnexpectedEOF
+		return 0, 0, "", errInvalidProps
 	}
 	// With --kv-unified llama-server reports the whole shared KV pool as n_ctx
 	// (llama_n_ctx_seq == n_ctx), so the guaranteed per-slot context is n_ctx / total_slots.
 	per := pr.DefaultGenerationSettings.NCtx / pr.TotalSlots
 	if per < 1 {
-		return 0, 0, "", io.ErrUnexpectedEOF
+		return 0, 0, "", errInvalidProps
 	}
 	return pr.TotalSlots, per, sanitizeVersion(pr.BuildInfo), nil
 }

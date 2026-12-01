@@ -29,14 +29,13 @@ func TestResumedDownloadVerifiedAndCorruptionRejected(t *testing.T) {
 	if e := os.WriteFile(path+".part", body[:5], 0600); e != nil {
 		t.Fatal(e)
 	}
-	m := NewModelManager(dir, "", "http://127.0.0.1:8082", spec.ID, 1)
-	m.report.Generation = "one"
-	m.client = &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+	m := NewModelManager(dir, "", "http://127.0.0.1:8082", spec.ID, 1, withClient(&http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
 		if r.Header.Get("Range") != "bytes=5-" {
 			t.Error("missing resume")
 		}
 		return &http.Response{StatusCode: 206, Header: http.Header{"Content-Range": []string{fmt.Sprintf("bytes 5-%d/%d", len(body)-1, len(body))}}, Body: io.NopCloser(bytes.NewReader(body[5:]))}, nil
-	})}
+	})}))
+	m.report.Generation = "one"
 	p := management.Plan{Generation: "one", Action: "download", Model: spec}
 	if err := m.download(context.Background(), p, path); err != nil {
 		t.Fatal(err)
@@ -89,13 +88,12 @@ func TestExistingModelIsVerifiedAndReusedWithoutCopy(t *testing.T) {
 	}
 	spec := management.Model{ID: catalog.DefaultAlias, Repository: catalog.Default().Repository, Filename: catalog.Default().Filename, Commit: strings.Repeat("a", 40), SHA256: hex.EncodeToString(hash[:]), Size: int64(len(body))}
 	dir := filepath.Join(root, "managed-models")
-	m := NewModelManager(dir, "", "http://127.0.0.1:8082", spec.ID, 1)
-	m.ExistingModel = existing
-	m.report.Generation = "reuse"
-	m.client = &http.Client{Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {
+	m := NewModelManager(dir, "", "http://127.0.0.1:8082", spec.ID, 1, withClient(&http.Client{Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {
 		t.Error("existing model downloaded again")
 		return nil, fmt.Errorf("unexpected download")
-	})}
+	})}))
+	m.ExistingModel = existing
+	m.report.Generation = "reuse"
 	p := management.Plan{Generation: "reuse", Action: "download", Model: spec}
 	m.execute(context.Background(), p)
 	if m.Report().State != "downloaded" {

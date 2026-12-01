@@ -7,9 +7,42 @@ import (
 	"strings"
 )
 
-// RuntimeEnvironment makes bundled shared libraries discoverable without
-// modifying system-wide loader configuration. Preserve accelerator/driver paths.
+// childEnvNames are the variables an engine child may inherit; childEnvPrefixes are inherited by prefix.
+// Everything else (proxy credentials, API keys, cloud tokens ...) is deliberately not passed on.
+var (
+	childEnvNames = []string{
+		"PATH", "HOME", "USERPROFILE", "TMP", "TEMP", "TMPDIR", "LANG", "LC_ALL", "USER", "LOGNAME",
+		"LD_LIBRARY_PATH", "LIBRARY_PATH", "DYLD_LIBRARY_PATH", "DYLD_FALLBACK_LIBRARY_PATH",
+		"SystemRoot", "SystemDrive", "windir", "ComSpec", "ProgramData", "ProgramFiles", "APPDATA", "LOCALAPPDATA",
+		"NUMBER_OF_PROCESSORS", "PROCESSOR_ARCHITECTURE", "XDG_RUNTIME_DIR",
+	}
+	childEnvPrefixes = []string{"CUDA_", "HIP_", "ROCR_", "HSA_", "GGML_", "VK_", "NVIDIA_", "OMP_", "LLAMA_"}
+)
+
+func childEnvAllowed(name string) bool {
+	for _, n := range childEnvNames {
+		if strings.EqualFold(n, name) {
+			return true
+		}
+	}
+	upper := strings.ToUpper(name)
+	for _, p := range childEnvPrefixes {
+		if strings.HasPrefix(upper, p) {
+			return true
+		}
+	}
+	return false
+}
+
+// RuntimeEnvironment builds the environment of an engine child process: a minimal allow-list of the
+// current environment (never the whole of it, so secrets stay out) with the binary's directory prepended to
+// the shared-library path so bundled libraries are found without modifying system-wide loader configuration.
+// Accelerator and driver variables (CUDA_*, HIP_*, ROCR_*, GGML_* ...) are preserved.
 func RuntimeEnvironment(binary string) []string {
+	return runtimeEnvironment(binary, os.Environ())
+}
+
+func runtimeEnvironment(binary string, environ []string) []string {
 	key := "LD_LIBRARY_PATH"
 	if runtime.GOOS == "windows" {
 		key = "PATH"
@@ -17,16 +50,24 @@ func RuntimeEnvironment(binary string) []string {
 		key = "DYLD_LIBRARY_PATH"
 	}
 	prefix := filepath.Dir(binary)
+	var env []string
+	libSet := false
+	for _, value := range environ {
+		name, val, ok := strings.Cut(value, "=")
+		if !ok || name == "" || !childEnvAllowed(name) || strings.EqualFold(name, "CUDA_DEVICE_ORDER") {
+			continue
+		}
+		if strings.EqualFold(name, key) {
+			value = key + "=" + prefix + string(os.PathListSeparator) + val
+			libSet = true
+		}
+		env = append(env, value)
+	}
+	if !libSet {
+		env = append(env, key+"="+prefix)
+	}
 	// CUDA enumerates GPUs fastest-first by default; PCI_BUS_ID makes CUDAn match nvidia-smi's index order,
 	// which the instance plan (one engine per GPU, device index = nvidia-smi index) relies on.
 	// ROCm: rocm-smi card order is assumed to match HIP device order (there is no reliable env equivalent).
-	env := append(os.Environ(), "CUDA_DEVICE_ORDER=PCI_BUS_ID")
-	for i, value := range env {
-		parts := strings.SplitN(value, "=", 2)
-		if strings.EqualFold(parts[0], key) {
-			env[i] = key + "=" + prefix + string(os.PathListSeparator) + parts[1]
-			return env
-		}
-	}
-	return append(env, key+"="+prefix)
+	return append(env, "CUDA_DEVICE_ORDER=PCI_BUS_ID")
 }
