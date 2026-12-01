@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 )
 
 func post(t *testing.T, base, path, body string) (int, string) {
@@ -25,6 +26,13 @@ func post(t *testing.T, base, path, body string) (int, string) {
 
 func setup(t *testing.T, h http.HandlerFunc) (string, *memoryAudit) {
 	t.Helper()
+	url, a, _ := setupG(t, h)
+	return url, a
+}
+
+// setupG is setup that also returns the gateway (for pool snapshots and shutdown).
+func setupG(t *testing.T, h http.HandlerFunc) (string, *memoryAudit, *Gateway) {
+	t.Helper()
 	up := httptest.NewServer(h)
 	t.Cleanup(up.Close)
 	a := &memoryAudit{}
@@ -35,7 +43,19 @@ func setup(t *testing.T, h http.HandlerFunc) (string, *memoryAudit) {
 	t.Cleanup(g.Close)
 	s := httptest.NewServer(g.Handler())
 	t.Cleanup(s.Close)
-	return s.URL, a
+	return s.URL, a, g
+}
+
+// waitQueued blocks until n requests wait in the model queue.
+func waitQueued(t *testing.T, g *Gateway, n int) {
+	t.Helper()
+	for i := 0; i < 600; i++ {
+		if g.pool.Snapshot()[0].Queued == n {
+			return
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	t.Fatalf("queued != %d: %+v", n, g.pool.Snapshot())
 }
 
 func lastEvent(a *memoryAudit) (e struct {
