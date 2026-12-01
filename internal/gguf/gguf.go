@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"io"
 	"math"
+	"math/bits"
 	"os"
 	"strings"
 )
@@ -24,6 +25,14 @@ const (
 	maxArrayLen    = 1 << 24   // elements in an array
 	maxKeptArray   = 1 << 12   // numeric array elements kept (per-layer head counts)
 	maxHeaderBytes = 256 << 20 // total bytes the reader may consume
+	maxKeptTotal   = 64 << 10  // numeric array elements kept across the whole file
+
+	// Plausibility bounds; values outside are treated as unknown (zero).
+	maxLayers  = 4096
+	maxHeads   = 4096
+	maxHeadDim = 65536
+	maxContext = 1 << 24
+	maxEmbed   = 1 << 20
 )
 
 // ErrInvalid is returned for files that are not GGUF, are unsupported, or exceed a limit.
@@ -42,6 +51,7 @@ type Metadata struct {
 
 	// Per-layer KV head counts when the file stores them as an array (rare, e.g. hybrid models).
 	headCountKVLayers []int
+	kvInvalid         bool // a per-layer KV head array was present but unusable
 }
 
 // ReadFile reads the metadata of the GGUF file at path.
@@ -171,7 +181,7 @@ func (r *reader) scalar(t uint32) (n int64, s string, isInt bool) {
 		var b [1]byte
 		r.read(b[:])
 		if t == tI8 {
-			return int64(int8(b[0])), "", true
+			return int64(int8(b[0])), "", b[0] < 0x80
 		}
 		return int64(b[0]), "", true
 	case tU16, tI16:
@@ -179,16 +189,17 @@ func (r *reader) scalar(t uint32) (n int64, s string, isInt bool) {
 		r.read(b[:])
 		v := binary.LittleEndian.Uint16(b[:])
 		if t == tI16 {
-			return int64(int16(v)), "", true
+			return int64(int16(v)), "", v < 0x8000
 		}
 		return int64(v), "", true
 	case tU32:
 		return int64(r.u32()), "", true
 	case tI32:
-		return int64(int32(r.u32())), "", true
+		v := int32(r.u32())
+		return int64(v), "", v >= 0
 	case tU64, tI64:
 		v := r.u64()
-		if v > math.MaxInt32 {
+		if v > math.MaxInt32 { // also catches negative I64
 			return 0, "", false
 		}
 		return int64(v), "", true
@@ -222,6 +233,7 @@ func Read(src io.Reader) (Metadata, error) {
 	ints := map[string]int{}
 	arrays := map[string][]int{}
 	var arch string
+	budget := maxKeptTotal
 	for i := uint64(0); i < kvCount && r.err == nil; i++ {
 		key := r.str(maxKeyLen)
 		t := r.u32()
@@ -229,7 +241,7 @@ func Read(src io.Reader) (Metadata, error) {
 			break
 		}
 		if t == tArray {
-			r.array(key, arrays)
+			r.array(key, arch, arrays, &budget)
 			continue
 		}
 		n, s, isInt := r.scalar(t)
@@ -254,15 +266,51 @@ func Read(src io.Reader) (Metadata, error) {
 	if a := arrays[arch+".attention.head_count"]; md.HeadCount == 0 {
 		md.HeadCount = maxOf(a)
 	}
+	if a, present := arrays[arch+".attention.head_count_kv"]; present && a == nil {
+		md.kvInvalid = true
+	}
 	if a := arrays[arch+".attention.head_count_kv"]; md.HeadCountKV == 0 && len(a) > 0 {
 		md.HeadCountKV = maxOf(a)
 		md.headCountKVLayers = a
 	}
+	md.sanitize()
 	return md, nil
 }
 
-// array consumes one array value; only short numeric arrays of wanted keys are kept.
-func (r *reader) array(key string, kept map[string][]int) {
+// sanitize zeroes (= unknown) every implausible value so later arithmetic cannot overflow.
+func (m *Metadata) sanitize() {
+	in := func(v, hi int) int {
+		if v < 1 || v > hi {
+			return 0
+		}
+		return v
+	}
+	m.BlockCount = in(m.BlockCount, maxLayers)
+	m.HeadCount = in(m.HeadCount, maxHeads)
+	m.HeadCountKV = in(m.HeadCountKV, maxHeads)
+	m.KeyLength = in(m.KeyLength, maxHeadDim)
+	m.ValueLength = in(m.ValueLength, maxHeadDim)
+	m.ContextLength = in(m.ContextLength, maxContext)
+	m.EmbeddingLength = in(m.EmbeddingLength, maxEmbed)
+	if m.HeadCount > 0 && m.HeadCountKV > m.HeadCount {
+		m.HeadCountKV = 0
+	}
+	if m.HeadCountKV == 0 || len(m.headCountKVLayers) != m.BlockCount {
+		m.headCountKVLayers = nil
+	}
+	for _, h := range m.headCountKVLayers {
+		if h < 1 || h > maxHeads {
+			m.headCountKVLayers = nil
+			m.HeadCountKV = 0
+			m.kvInvalid = true
+			break
+		}
+	}
+}
+
+// array consumes one array value; only short, valid numeric arrays of the exact per-layer head-count keys
+// are kept, within a global element budget.
+func (r *reader) array(key, arch string, kept map[string][]int, budget *int) {
 	et := r.u32()
 	cnt := r.u64()
 	if r.err != nil {
@@ -277,14 +325,20 @@ func (r *reader) array(key string, kept map[string][]int) {
 		for j := uint64(0); j < cnt && r.err == nil; j++ {
 			r.skipStr()
 		}
-	case fixedSize(et) > 0 && cnt <= maxKeptArray && wanted(key):
+	case fixedSize(et) > 0 && cnt <= maxKeptArray && int(cnt) <= *budget && arch != "" &&
+		(key == arch+".attention.head_count" || key == arch+".attention.head_count_kv"):
+		*budget -= int(cnt)
 		vals := make([]int, 0, cnt)
+		valid := true
 		for j := uint64(0); j < cnt && r.err == nil; j++ {
-			if n, _, ok := r.scalar(et); ok {
-				vals = append(vals, int(n))
-			}
+			n, _, ok := r.scalar(et)
+			valid = valid && ok
+			vals = append(vals, int(n))
 		}
 		kept[key] = vals
+		if !valid {
+			kept[key] = nil // present but unusable
+		}
 	case fixedSize(et) > 0:
 		r.skip(cnt * fixedSize(et))
 	default:
@@ -344,17 +398,27 @@ func (m Metadata) KVHeads() int {
 // cache type (f16 = 2, q8_0 = 34/32, q4_0 = 18/32) for bytes per token. ok is false when the metadata is incomplete.
 func (m Metadata) KVElementsPerToken() (elems int64, ok bool) {
 	k, v, okDims := m.HeadDims()
-	if !okDims || m.BlockCount <= 0 || m.KVHeads() <= 0 {
+	if !okDims || m.kvInvalid || m.BlockCount <= 0 || m.KVHeads() <= 0 {
+		return 0, false
+	}
+	if k > maxHeadDim || v > maxHeadDim || m.BlockCount > maxLayers || m.KVHeads() > maxHeads {
 		return 0, false
 	}
 	heads := int64(m.KVHeads()) * int64(m.BlockCount)
 	if len(m.headCountKVLayers) == m.BlockCount {
 		heads = 0
 		for _, h := range m.headCountKVLayers {
+			if h < 0 || h > maxHeads {
+				return 0, false
+			}
 			heads += int64(h)
 		}
 	}
-	return heads * int64(k+v), true
+	hi, lo := bits.Mul64(uint64(heads), uint64(k+v))
+	if heads <= 0 || hi != 0 || lo == 0 || lo > math.MaxInt64 {
+		return 0, false
+	}
+	return int64(lo), true
 }
 
 // QuantizableKV reports whether block-quantized KV types (q8_0, q4_0: block size 32) can be used:

@@ -45,15 +45,23 @@ func (m *ModelMeta) KVBytesPerToken(kvType string) int64 {
 	if m == nil || m.KVElemsPerToken <= 0 {
 		return 0
 	}
-	return int64(float64(m.KVElemsPerToken) * kvBytesPerElem(kvType))
+	f := float64(m.KVElemsPerToken) * kvBytesPerElem(kvType)
+	if !(f >= 1) || f > 1<<50 {
+		return 0 // implausible: treat as unknown
+	}
+	return int64(f)
 }
 
 // fitKV chooses slots and per-slot context so that slots*ctx*bytesPerToken fits budget. The wanted values are
 // kept when they fit; otherwise slots are reduced first, then the context of the single remaining slot.
 // ok is false when even minCtx tokens in one slot do not fit (the caller then uses minCtx and flags it).
 func fitKV(budget, bytesPerToken int64, wantSlots, wantCtx, minCtx int) (slots, ctx int, ok bool) {
-	perSlot := bytesPerToken * int64(wantCtx)
-	if budget >= perSlot {
+	if bytesPerToken <= 0 || wantCtx <= 0 {
+		return 1, minCtx, false
+	}
+	// bytesPerToken*wantCtx is never formed unchecked: compare via division.
+	if bytesPerToken <= max(budget, 0)/int64(wantCtx) {
+		perSlot := bytesPerToken * int64(wantCtx) // <= budget, cannot overflow
 		return clamp(int(budget/perSlot), 1, 1, wantSlots), wantCtx, true
 	}
 	fit := int(max(budget, 0) / bytesPerToken)
