@@ -5,8 +5,10 @@ import (
 	"errors"
 	"io"
 	"localaiserver/internal/event"
+	"localaiserver/internal/tunnel"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -301,5 +303,17 @@ func TestShutdownRejectsQueuedWaitersAndLetsRunningFinish(t *testing.T) {
 	close(hold)
 	if code := <-first; code != 200 {
 		t.Fatalf("running request must finish: %d", code)
+	}
+}
+
+// The HTTP client wraps transport errors in *url.Error; a full tunnel must still be
+// recognised as local saturation and never counted as a node failure.
+func TestTunnelCapacityIsNotANodeFailure(t *testing.T) {
+	wrapped := &url.Error{Op: "Post", URL: "https://agent.invalid/v1/messages", Err: tunnel.ErrCapacity}
+	if !isCapacityError(wrapped) {
+		t.Fatal("wrapped tunnel capacity error not recognised")
+	}
+	if isCapacityError(errors.New("connection refused")) {
+		t.Fatal("ordinary transport error treated as capacity")
 	}
 }

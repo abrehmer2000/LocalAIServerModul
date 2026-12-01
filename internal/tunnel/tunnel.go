@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"io"
+	"localaiserver/internal/management"
 	"net/http"
 	"sync"
 	"time"
@@ -19,9 +20,6 @@ var ErrCapacity = errors.New("tunnel capacity exhausted")
 
 // DefaultNodeLimit is the per-node job limit used until SetCapacity is called.
 const DefaultNodeLimit = 128
-
-// AffinityHeader carries the gateway's consistent-routing hash to the agent.
-const AffinityHeader = "X-KI-Affinity"
 
 // Task is one inference request handed to an agent. Path is restricted to AllowedPath.
 type Task struct {
@@ -105,7 +103,7 @@ func (t *transport) RoundTrip(req *http.Request) (*http.Response, error) {
 		return nil, errors.New("invalid tunnel request")
 	}
 	path := req.URL.Path
-	affinity := req.Header.Get(AffinityHeader)
+	affinity := req.Header.Get(management.AffinityHeader)
 	if !AllowedPath(path) || !ValidAffinity(affinity) {
 		return nil, errors.New("tunnel path or affinity not allowed")
 	}

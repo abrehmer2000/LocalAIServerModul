@@ -16,6 +16,7 @@ import (
 	"localaiserver/internal/event"
 	"localaiserver/internal/management"
 	"localaiserver/internal/pool"
+	"localaiserver/internal/tunnel"
 	"log/slog"
 	"net/http"
 	"os"
@@ -100,10 +101,9 @@ func (g *Gateway) nodeFailed(nodeID string, k faultKind) bool {
 	return false
 }
 
-// isCapacityError reports a local tunnel capacity refusal, which says nothing about the
-// node's health. The tunnel package does not export a sentinel for it yet, so nothing is
-// matched here; a sentinel check with errors.Is belongs in this one place when it exists.
-func isCapacityError(error) bool { return false }
+// isCapacityError reports a local tunnel capacity refusal (all job slots for an outbound
+// agent are in use). It says nothing about the node's health, so it must not penalize it.
+func isCapacityError(err error) bool { return errors.Is(err, tunnel.ErrCapacity) }
 
 // fairnessKey identifies the requester for queue fairness and conversation affinity. Several
 // users commonly share one tool key and must round-robin among themselves instead of one heavy

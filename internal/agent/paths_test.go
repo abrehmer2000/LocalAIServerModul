@@ -3,6 +3,7 @@ package agent
 import (
 	"context"
 	"io"
+	"localaiserver/internal/management"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -103,7 +104,7 @@ func TestTunnelAffinityConsistentAcrossInstances(t *testing.T) {
 	}()
 	for i := 0; i < 5; i++ {
 		req, _ := http.NewRequest("POST", "https://agent.invalid/v1/messages", strings.NewReader(`{}`))
-		req.Header.Set(tunnel.AffinityHeader, "abcdef0123")
+		req.Header.Set(management.AffinityHeader, "abcdef0123")
 		resp, err := client.Do(req)
 		if err != nil {
 			t.Fatal(err)

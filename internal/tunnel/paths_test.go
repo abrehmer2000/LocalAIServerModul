@@ -2,6 +2,7 @@ package tunnel
 
 import (
 	"context"
+	"localaiserver/internal/management"
 	"net/http"
 	"strings"
 	"testing"
@@ -13,7 +14,7 @@ func roundTrip(t *testing.T, b *Broker, node, path, affinity string) (Task, erro
 	t.Cleanup(cancel)
 	req, _ := http.NewRequestWithContext(ctx, "POST", "https://agent.invalid"+path, strings.NewReader("{}"))
 	if affinity != "" {
-		req.Header.Set(AffinityHeader, affinity)
+		req.Header.Set(management.AffinityHeader, affinity)
 	}
 	errc := make(chan error, 1)
 	go func() {

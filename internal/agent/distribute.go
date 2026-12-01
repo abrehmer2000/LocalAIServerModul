@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"localaiserver/internal/management"
 	"localaiserver/internal/tunnel"
 	"net/http"
 	"net/http/httputil"
@@ -17,7 +18,7 @@ import (
 )
 
 // affinityHeader carries the gateway's consistent-routing hash; it is consumed here and never forwarded.
-const affinityHeader = "X-KI-Affinity"
+const affinityHeader = management.AffinityHeader
 
 // instState tracks one engine instance: in-flight requests and last health result.
 type instState struct {
