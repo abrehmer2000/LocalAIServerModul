@@ -96,6 +96,7 @@ func run() error {
 	if err != nil {
 		return err
 	}
+	warnLegacyQuickstartLimits(cfg)
 	store, err := audit.Open(cfg.Database)
 	if err != nil {
 		return err

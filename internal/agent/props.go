@@ -77,11 +77,6 @@ func backendFor(planGPU, detectedGPU string) string {
 	return engine.BackendCUDA
 }
 
-// collectProps polls /props of the configured engine until it answers and fills the capacity fields of the report.
-func (m *ModelManager) collectProps(ctx context.Context, gen, planGPU string) {
-	m.collectInstanceProps(ctx, gen, planGPU, m.engine, nil, 0)
-}
-
 // collectInstanceProps polls one instance's /props, then records it and re-aggregates the report.
 // Without a run (single, unmanaged use) the values are written directly.
 func (m *ModelManager) collectInstanceProps(ctx context.Context, gen, planGPU, base string, run *engineRun, idx int) {

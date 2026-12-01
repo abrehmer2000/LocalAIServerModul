@@ -19,11 +19,6 @@ import (
 	"time"
 )
 
-// previewHandler exposes only status reads. Inference and control routes are never forwarded.
-func previewHandler(backend string, caFile string) (http.Handler, error) {
-	return browserHandler(backend, caFile, false)
-}
-
 func browserHandler(backend string, caFile string, management bool) (http.Handler, error) {
 	target, err := url.Parse(backend)
 	if err != nil || !config.IsLoopback(target.Hostname()) || (target.Scheme != "http" && target.Scheme != "https") || target.Path != "" || target.RawQuery != "" || target.User != nil || target.Fragment != "" {

@@ -83,10 +83,3 @@ func (d *diagnostics) result() (code string, deterministic bool) {
 	r := diagRules[d.best]
 	return r.code, r.deterministic
 }
-
-// classify is the single-shot form used by tests: the code for a complete output text.
-func classify(output string) (string, bool) {
-	d := newDiagnostics()
-	d.Write([]byte(output))
-	return d.result()
-}

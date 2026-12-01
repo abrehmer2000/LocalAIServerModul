@@ -33,7 +33,7 @@ func Validate(raw []byte, files map[string]string) (string, error) {
 	if json.Unmarshal(raw, &m) != nil || (m.Version != 1 && m.Version != 2) {
 		return "", errors.New("invalid_backup")
 	}
-	required := []string{}
+	var required []string
 	allowed := map[string]bool{}
 	switch m.Format {
 	case Agent:

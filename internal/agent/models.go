@@ -44,10 +44,6 @@ type ModelManager struct {
 // Option customises a ModelManager at construction (the single test-seam mechanism).
 type Option func(*ModelManager)
 
-func withDetect(f func() Hardware) Option { return func(m *ModelManager) { m.detect = f } }
-func withClient(c *http.Client) Option    { return func(m *ModelManager) { m.client = c } }
-func withPolicy(f func(p *policy)) Option { return func(m *ModelManager) { f(&m.policy) } }
-
 // engineRun describes the engine process set currently owned by execute.
 type engineRun struct {
 	profiles   []engine.Profile // the plan: one per engine instance
