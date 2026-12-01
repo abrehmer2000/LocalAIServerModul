@@ -58,7 +58,6 @@ type job struct {
 	writer    *io.PipeWriter
 	claimed   bool
 	delivered bool
-	idle      *time.Timer // fails a claimed job that never delivers a response
 }
 type Broker struct {
 	mu     sync.Mutex
@@ -66,8 +65,6 @@ type Broker struct {
 	queues map[string]chan *job
 	seen   map[string]time.Time
 	limits map[string]int
-	// idleTimeout bounds how long a claimed job may wait for its response (default 2x PollTimeout).
-	idleTimeout time.Duration
 }
 
 // SetCapacity sets the maximum number of in-flight jobs for a node (n <= 0 restores the default).
@@ -82,7 +79,7 @@ func (b *Broker) SetCapacity(node string, n int) {
 }
 
 func New() *Broker {
-	return &Broker{jobs: map[string]*job{}, queues: map[string]chan *job{}, seen: map[string]time.Time{}, limits: map[string]int{}, idleTimeout: 2 * PollTimeout}
+	return &Broker{jobs: map[string]*job{}, queues: map[string]chan *job{}, seen: map[string]time.Time{}, limits: map[string]int{}}
 }
 func (b *Broker) queue(id string) chan *job {
 	q := b.queues[id]
@@ -188,15 +185,11 @@ func (b *Broker) Poll(ctx context.Context, node string) (Task, error) {
 			valid := j.ctx.Err() == nil && !j.claimed
 			var task Task
 			if valid {
+				// No deadline for the response headers here: llama-server sends them only
+				// after prompt processing (and, without streaming, after the whole answer),
+				// which can take minutes on CPU. A vanished agent is handled by CancelNode
+				// on lease expiry; the request itself is bounded by timeout_seconds.
 				j.claimed = true
-				j.idle = time.AfterFunc(b.idleTimeout, func() {
-					b.mu.Lock()
-					stalled := !j.delivered
-					b.mu.Unlock()
-					if stalled {
-						j.cancel()
-					}
-				})
 				task = j.task
 				j.task.Body = nil
 			}
@@ -229,9 +222,6 @@ func (b *Broker) Deliver(ctx context.Context, node, id string, status int, conte
 		return errors.New("unknown job")
 	}
 	j.delivered = true
-	if j.idle != nil {
-		j.idle.Stop()
-	}
 	b.mu.Unlock()
 	resp := &http.Response{StatusCode: status, Header: http.Header{"Content-Type": []string{contentType}}}
 	select {

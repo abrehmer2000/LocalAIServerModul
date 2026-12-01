@@ -106,22 +106,27 @@ func TestCancelNodeFailsPendingAndPickedUpJobs(t *testing.T) {
 	}
 }
 
-func TestClaimedJobWithoutResultFailsAfterIdleTimeout(t *testing.T) {
+// A claimed job may take long before its response headers arrive (prompt processing on
+// CPU, non-streaming answers); the broker must not give up on it by itself.
+func TestSlowClaimedJobIsNotAbandoned(t *testing.T) {
 	b := New()
 	defer b.Close()
-	b.idleTimeout = 50 * time.Millisecond
 	res := roundTripAsync(b, "n")
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	if _, err := b.Poll(ctx, "n"); err != nil {
+	task, err := b.Poll(ctx, "n")
+	if err != nil {
 		t.Fatal(err)
 	}
 	select {
 	case err := <-res:
-		if err == nil {
-			t.Fatal("expected failure")
-		}
-	case <-time.After(2 * time.Second):
-		t.Fatal("claimed job without result never failed")
+		t.Fatalf("claimed job ended before delivery: %v", err)
+	case <-time.After(200 * time.Millisecond): // stands in for a long prefill
+	}
+	// roundTripAsync closes the body as soon as the headers arrive, so the upload itself may
+	// end early; what matters is that the late response reaches the caller.
+	go b.Deliver(ctx, "n", task.ID, 200, "application/json", strings.NewReader(`{}`))
+	if err = <-res; err != nil {
+		t.Fatal("late response not returned:", err)
 	}
 }

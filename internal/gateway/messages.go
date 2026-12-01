@@ -308,7 +308,9 @@ func decodeAnthropic(w http.ResponseWriter, r *http.Request, c config.Config) (a
 		}
 		c, err := rebuildContent(m.Content, allowed, 0)
 		if errors.Is(err, errEmptyAfterThinking) {
-			continue
+			// Keep the turn with empty text instead of dropping it: removing it would put
+			// two user turns next to each other, which strict chat templates reject.
+			c, err = json.RawMessage(`""`), nil
 		}
 		if err != nil {
 			return q, err
