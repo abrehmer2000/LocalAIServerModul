@@ -1,0 +1,23 @@
+{
+  "outbound_only": false,
+  "dynamic_join": true,
+  "mtls": true,
+  "managed_engines": 2,
+  "join_without_gateway_restart": true,
+  "gateway_restart_recovery_verified": true,
+  "inference_nodes": [
+    "agent-1",
+    "agent-2"
+  ],
+  "revocation_verified": true,
+  "agent_withdrawal_verified": true,
+  "engine_shutdown_verified": true,
+  "audit": {
+    "head_hash": "84fa4e7acd704eaac92d7814a01484b01d3fe15d54cc0727062c7a19098dec87",
+    "sequence": 50,
+    "valid": true
+  },
+  "engine": "llama-server built from llama.cpp master 779b413 (version 1.1.0-dev), CPU",
+  "model": "TinyStories 15M (scripts/prepare_test_model.py), technical fixture only",
+  "date": "2026-12-01"
+}

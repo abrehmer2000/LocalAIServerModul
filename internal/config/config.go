@@ -49,7 +49,7 @@ type Config struct {
 	QueueMax         int    `json:"queue_max,omitempty"`
 	QueueWaitSeconds int    `json:"queue_wait_seconds,omitempty"`
 	// QueueMaxPerKey bounds the waiters one API key may hold in one model queue, so a
-	// single key cannot fill queue_max. Default: min(queue_max, max(4, queue_max/4)).
+	// single key cannot fill queue_max. Default: min(queue_max, max(4, queue_max/2)).
 	QueueMaxPerKey int    `json:"queue_max_per_key,omitempty"`
 	Keys           []Key  `json:"keys"`
 	Nodes          []Node `json:"nodes"`
@@ -89,7 +89,10 @@ func Load(path string) (Config, error) {
 		c.QueueMax = 256
 	}
 	if c.QueueMaxPerKey == 0 {
-		c.QueueMaxPerKey = min(c.QueueMax, max(4, c.QueueMax/4))
+		// Half the queue: one application (often many users behind one key, e.g. a team's
+		// Claude Code) can absorb a large burst, while the other half always stays free
+		// for every other key.
+		c.QueueMaxPerKey = min(c.QueueMax, max(4, c.QueueMax/2))
 	}
 	if c.QueueWaitSeconds == 0 {
 		// Existing configs predate the queue; the default must never exceed their timeout.

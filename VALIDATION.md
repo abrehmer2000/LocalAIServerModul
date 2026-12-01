@@ -248,7 +248,7 @@ Geprüft wurde in jedem Lauf:
 - Geordnete Abmeldung des Agents: Bereitschaft wird zurückgenommen, die eigene Engine wird beendet.
 - Audit-Kette gültig; weder Prompt noch API-Key noch Join-Token im Audit.
 
-Grenzen: Alle Prozesse laufen auf einem Linux-Rechner mit TinyStories, nicht mit Gemma. Getrennte Rechner, GPU, mehrere Instanzen je GPU und Windows sind damit nicht nachgewiesen. Der Lauf ersetzt keine Lasttests mit echter Hardware. Ein Ergebnisprotokoll mit Prüfsummen wurde für diesen Lauf nicht in `validation/` abgelegt; `validation/agent-smoke.json` stammt vom früheren Stand.
+Grenzen: Alle Prozesse laufen auf einem Linux-Rechner mit TinyStories, nicht mit Gemma. Getrennte Rechner, GPU, mehrere Instanzen je GPU und Windows sind damit nicht nachgewiesen. Der Lauf ersetzt keine Lasttests mit echter Hardware. Die Ergebnisprotokolle mit Audit-Kopf-Hash liegen in `validation/agent-smoke-inbound.json` und `validation/agent-smoke-outbound.json` (Lauf nach Integration aller Korrekturen vom 01.12.2026). `validation/agent-smoke.json` stammt vom früheren Stand. Zusätzlich besteht der Go-Test `TestRealEngine` (`internal/agent`, aktiviert über `KIB_REAL_ENGINE` und `KIB_REAL_MODEL`): Start über den Supervisor, Auswahl des KV-Cache-Typs aus den GGUF-Metadaten (f16 bei Kopfdimension 48), `/health`, `/props` und eine Chat-Anfrage.
 
 ### Ausführen
 

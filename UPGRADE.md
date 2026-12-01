@@ -33,7 +33,7 @@ Die neuen Standardwerte gelten nur, wenn der Schlüssel fehlt oder 0 ist. **Ausd
 | `max_body_bytes` | 1 MiB | 8 MiB | 8388608 (Maximum 16777216) |
 | `max_output_tokens` | 2048 | 32768 | 32768 (Maximum 131072) |
 | `queue_max` | – | 256 | nach Bedarf |
-| `queue_max_per_key` | – | `min(queue_max, max(4, queue_max/4))` | bei vielen Nutzern hinter einem Key erhöhen |
+| `queue_max_per_key` | – | `min(queue_max, max(4, queue_max/2))` | bei vielen Nutzern hinter einem Key erhöhen |
 | `queue_wait_seconds` | – | `min(120, timeout_seconds)` | darf `timeout_seconds` nicht überschreiten |
 
 Eine Konfiguration mit `timeout_seconds` unter 120 lädt weiter; die Wartezeit wird dann auf `timeout_seconds` begrenzt. Die Konfiguration darf keine unbekannten Schlüssel enthalten.

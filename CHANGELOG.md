@@ -22,7 +22,7 @@ Verhaltensänderungen seit Commit `84cc728` (Stand 01.12.2026). Das Umstellen ei
 ## Gateway und API
 
 - **Faire Warteschlange** je Modell: Anfragen ohne freien Slot warten, statt sofort abgewiesen zu werden. Reihenfolge reihum über API-Keys, dann über `X-User-ID` des Keys; Anfragen derselben Gruppe FIFO. Anti-Verhungern: Wer mehr als 8-mal übergangen wurde oder länger als `min(10 s, queue_wait_seconds/4)` wartet, bekommt einen frei werdenden Knoten reserviert.
-- Neue Konfiguration: `queue_max` (Standard 256), `queue_max_per_key` (Standard `min(queue_max, max(4, queue_max/4))`), `queue_wait_seconds` (Standard `min(120, timeout_seconds)`, darf `timeout_seconds` nicht überschreiten).
+- Neue Konfiguration: `queue_max` (Standard 256), `queue_max_per_key` (Standard `min(queue_max, max(4, queue_max/2))`: eine Anwendung darf höchstens die halbe Warteschlange belegen), `queue_wait_seconds` (Standard `min(120, timeout_seconds)`, darf `timeout_seconds` nicht überschreiten).
 - Bestehende Konfigurationen mit `timeout_seconds` unter 120 bleiben ladbar: die Standard-Wartezeit wird auf `timeout_seconds` begrenzt.
 - **`X-Priority: background`**: Batch-Anfragen nutzen nur Kapazität, auf die keine interaktive Anfrage wartet.
 - **Neue Fehler**: 429 `model_busy` (+ `Retry-After: 5`), 503 `model_unavailable` (+ `Retry-After: 30`, sofort, ohne Warten, auch für bereits wartende Anfragen, wenn das letzte Replikat ausfällt), 503 `shutting_down` (+ `Retry-After: 10`), 499 `client_cancelled`, 400 `context_too_large`, 400 `invalid_request` bei einer von der Engine abgelehnten Anfrage (vorher generisch 502), 503 `internal_error`.
