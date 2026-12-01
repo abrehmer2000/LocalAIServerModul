@@ -126,12 +126,13 @@ func validProfile(p Profile) error {
 	return nil
 }
 
-// LoadLocal appends operator-approved entries from a JSON array file. A missing file is fine.
-// Entries are validated strictly; any invalid entry rejects the whole file.
+// LoadLocal replaces the operator-approved entries with those in a JSON array file; a missing
+// file means no local entries. Entries are validated strictly; any invalid entry rejects the
+// whole file and keeps the previous entries.
 func LoadLocal(path string) error {
 	f, err := os.Open(path)
 	if errors.Is(err, os.ErrNotExist) {
-		return nil
+		return setLocal(nil)
 	}
 	if err != nil {
 		return err
@@ -146,17 +147,17 @@ func LoadLocal(path string) error {
 	if err = dec.Decode(&in); err != nil {
 		return fmt.Errorf("catalog %s: %w", path, err)
 	}
-	return addLocal(in)
+	return setLocal(in)
 }
 
-func addLocal(in []Profile) error {
+// setLocal replaces the operator entries: the file is the complete local extension, so
+// loading it again (or loading a missing file) never accumulates stale entries. On a
+// validation error the previous entries stay in place.
+func setLocal(in []Profile) error {
 	mu.Lock()
 	defer mu.Unlock()
 	seen := map[string]bool{}
 	for _, p := range builtin {
-		seen[p.Alias] = true
-	}
-	for _, p := range local {
 		seen[p.Alias] = true
 	}
 	for _, p := range in {
@@ -168,7 +169,7 @@ func addLocal(in []Profile) error {
 		}
 		seen[p.Alias] = true
 	}
-	local = append(local, in...)
+	local = in
 	return nil
 }
 
@@ -187,6 +188,3 @@ func checkNotWritable(f *os.File) error {
 	}
 	return nil
 }
-
-// ResetLocal drops all loaded local entries (tests only; kept exported because internal/control tests use it).
-func ResetLocal() { mu.Lock(); local = nil; mu.Unlock() }

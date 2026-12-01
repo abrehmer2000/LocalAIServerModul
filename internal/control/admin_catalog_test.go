@@ -14,8 +14,8 @@ import (
 )
 
 func TestAdminActionUsesCatalogLookup(t *testing.T) {
-	catalog.ResetLocal()
-	defer catalog.ResetLocal()
+	noLocal := filepath.Join(t.TempDir(), "absent.json") // a missing file means no local entries
+	defer catalog.LoadLocal(noLocal)
 	file := filepath.Join(t.TempDir(), "catalog.local.json")
 	entry := `[{"name":"Beispiel","alias":"beispiel-modell","class":"gross","repository":"beispiel-org/beispiel-modell-GGUF","filename":"beispiel-q4.gguf","license":"Apache-2.0"}]`
 	if err := os.WriteFile(file, []byte(entry), 0600); err != nil {

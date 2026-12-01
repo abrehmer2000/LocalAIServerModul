@@ -8,6 +8,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"localaiserver/internal/config"
 	"localaiserver/internal/control"
@@ -117,9 +118,12 @@ func TestLeastActiveAndFailedInstanceSkipped(t *testing.T) {
 	h := r.Handler()
 	done := make(chan struct{})
 	go func() { doPost(h, ""); close(done) }() // first request goes to a (tie -> first) and blocks
-	for a.count() == 0 {
-		a.mu.Lock()
-		a.mu.Unlock()
+	deadline := time.Now().Add(5 * time.Second)
+	for a.count() == 0 { // wait until the blocking request has reached instance a
+		if time.Now().After(deadline) {
+			t.Fatal("first request never reached instance a")
+		}
+		time.Sleep(time.Millisecond)
 	}
 	doPost(h, "")
 	if b.count() != 1 {

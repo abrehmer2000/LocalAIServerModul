@@ -13,8 +13,8 @@
   "agent_withdrawal_verified": true,
   "engine_shutdown_verified": true,
   "audit": {
-    "head_hash": "d82d4281762fcd903ab53cf87203cd06185409d8e8f5877b0b47a37427bc1993",
-    "sequence": 51,
+    "head_hash": "c2e7f39595703e51e9b789f1d4f84550a0dd8d6a1401ef654a278c496fa857e6",
+    "sequence": 50,
     "valid": true
   },
   "engine": "llama-server built from llama.cpp master 779b413 (version 1.1.0-dev), CPU",

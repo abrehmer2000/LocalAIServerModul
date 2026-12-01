@@ -27,6 +27,14 @@ Optional: `catalog.local.json` neben der Konfiguration anlegen ([README.md](READ
 
 Die neuen Standardwerte gelten nur, wenn der Schlüssel fehlt oder 0 ist. **Ausdrücklich gesetzte Werte bleiben unverändert.** Die Beispieldateien `examples/config.json` und `examples/config-agents.json` enthielten bis zu dieser Version die alten Werte (`timeout_seconds` 180, `max_body_bytes` 1048576, `max_output_tokens` 2048) und sind jetzt auf die neuen Empfehlungen aktualisiert. Installationen, die eine ältere Beispieldatei kopiert haben, laufen weiter mit den alten Grenzen, bis die Werte angepasst werden.
 
+**Zentralen aus der geführten Einrichtung (Dashboard, `quickstart`, `Start-Zentrale.sh`):** Frühere Versionen haben beim ersten Start genau diese alten Werte fest in die `config.json` der Zentrale geschrieben. Ab dieser Version bleiben die drei Felder beim Anlegen leer, sodass die neuen Standardwerte gelten. Bestehende Zentralen behalten ihre Datei; beim Start erscheint dann im Log die Warnung, dass die alten Werte gesetzt sind. Für Claude Code die drei Einträge in der `config.json` der Zentrale anpassen (oder entfernen) und die Zentrale neu starten:
+
+```json
+"timeout_seconds": 900,
+"max_body_bytes": 8388608,
+"max_output_tokens": 32768
+```
+
 | Schlüssel | alter Standard | neuer Standard | Empfehlung für Claude Code |
 |---|---|---|---|
 | `timeout_seconds` | 180 | 900 | 900 oder mehr; auf CPU höher (Maximum 3600) |

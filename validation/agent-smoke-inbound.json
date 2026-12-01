@@ -13,7 +13,7 @@
   "agent_withdrawal_verified": true,
   "engine_shutdown_verified": true,
   "audit": {
-    "head_hash": "84fa4e7acd704eaac92d7814a01484b01d3fe15d54cc0727062c7a19098dec87",
+    "head_hash": "5578830da61ec421f1074057796bea794ff0ef3e8460b4e27f0e290f3582b159",
     "sequence": 50,
     "valid": true
   },
