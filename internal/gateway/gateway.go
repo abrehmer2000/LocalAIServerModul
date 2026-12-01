@@ -17,6 +17,7 @@ import (
 	"log/slog"
 	"net/http"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 )
@@ -29,6 +30,12 @@ type Gateway struct {
 	audit       Auditor
 	pool        *pool.Pool
 	auditFailed atomic.Bool
+	// shutCtx is cancelled by BeginShutdown: queued requests then fail with 503 shutting_down
+	// while requests already running may finish.
+	shutCtx     context.Context
+	shutCancel  context.CancelFunc
+	streaks     sync.Map // node ID -> *atomic.Int32: consecutive upstream 5xx, see nodeFailed
+	idleTimeout time.Duration
 }
 
 func New(c config.Config, a Auditor) (*Gateway, error) {
@@ -40,10 +47,16 @@ func New(c config.Config, a Auditor) (*Gateway, error) {
 		return nil, err
 	}
 	p.SetQueueLimits(c.QueueLimits())
-	return &Gateway{cfg: c, audit: a, pool: p}, nil
+	g := &Gateway{cfg: c, audit: a, pool: p, idleTimeout: defaultIdleTimeout}
+	g.shutCtx, g.shutCancel = context.WithCancel(context.Background())
+	return g, nil
 }
+
+// BeginShutdown makes every queued request fail with 503 shutting_down and refuses new
+// ones; requests that already hold a node are not interrupted.
+func (g *Gateway) BeginShutdown()   { g.shutCancel() }
 func (g *Gateway) Pool() *pool.Pool { return g.pool }
-func (g *Gateway) Close()           { g.pool.Close() }
+func (g *Gateway) Close()           { g.shutCancel(); g.pool.Close() }
 func (g *Gateway) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) { writeJSON(w, 200, map[string]string{"status": "ok"}) })
@@ -78,7 +91,7 @@ func (g *Gateway) append(e event.Event) error {
 	if g.auditFailed.Load() {
 		return errors.New("audit unavailable; restart after recovery required")
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), auditAppendTimeout)
 	defer cancel()
 	err := g.audit.Append(ctx, e)
 	if err != nil {
@@ -86,16 +99,27 @@ func (g *Gateway) append(e event.Event) error {
 	}
 	return err
 }
-func (g *Gateway) reject(w http.ResponseWriter, e event.Event, status int, code, msg string) {
+
+const auditAppendTimeout = 5 * time.Second
+
+// errorWriter writes an API error in one wire format (OpenAI or Anthropic).
+type errorWriter func(w http.ResponseWriter, status int, code, msg string)
+
+// rejectWith audits a rejected request and then answers it through write. If the audit
+// write fails the client gets 503 audit_unavailable instead.
+func (g *Gateway) rejectWith(write errorWriter, w http.ResponseWriter, e event.Event, status int, code, msg string) {
 	e.Type = "request.rejected"
 	e.Status = status
 	e.Outcome = code
 	if err := g.append(e); err != nil {
-		slog.Error("audit write failed", "request_id", e.RequestID)
-		apiError(w, 503, "audit_unavailable", "Audit storage unavailable")
+		slog.Error("audit write failed", "request_id", e.RequestID, "err", err)
+		write(w, 503, "audit_unavailable", "Audit storage unavailable")
 		return
 	}
-	apiError(w, status, code, msg)
+	write(w, status, code, msg)
+}
+func (g *Gateway) reject(w http.ResponseWriter, e event.Event, status int, code, msg string) {
+	g.rejectWith(apiError, w, e, status, code, msg)
 }
 func (g *Gateway) identify(w http.ResponseWriter, r *http.Request) (event.Event, bool) {
 	e := event.Event{RequestID: newID()}

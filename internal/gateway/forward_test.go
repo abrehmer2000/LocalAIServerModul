@@ -5,6 +5,7 @@ import (
 	"crypto/tls"
 	"io"
 	"localaiserver/internal/config"
+	"localaiserver/internal/management"
 	"localaiserver/internal/pool"
 	"net/http"
 	"strings"
@@ -15,7 +16,7 @@ import (
 func TestCancelWhileQueuedIsAudited(t *testing.T) {
 	hold := make(chan struct{})
 	started := make(chan struct{}, 4)
-	url, a := setup(t, func(w http.ResponseWriter, r *http.Request) {
+	url, a, g := setupG(t, func(w http.ResponseWriter, r *http.Request) {
 		started <- struct{}{}
 		select {
 		case <-hold:
@@ -44,7 +45,7 @@ func TestCancelWhileQueuedIsAudited(t *testing.T) {
 			resp.Body.Close()
 		}
 	}()
-	time.Sleep(100 * time.Millisecond) // let the request queue up
+	waitQueued(t, g, 1)
 	cancel()
 	<-done
 	deadline := time.Now().Add(2 * time.Second)
@@ -65,7 +66,7 @@ func TestCancelWhileQueuedIsAudited(t *testing.T) {
 func TestAffinityHeaderNotSentToStaticNode(t *testing.T) {
 	got := make(chan string, 1)
 	url, _ := setup(t, func(w http.ResponseWriter, r *http.Request) {
-		got <- r.Header.Get(AffinityHeader)
+		got <- r.Header.Get(management.AffinityHeader)
 		w.Header().Set("Content-Type", "application/json")
 		io.WriteString(w, `{"choices":[]}`)
 	})
@@ -78,7 +79,7 @@ func TestAffinityHeaderNotSentToStaticNode(t *testing.T) {
 	if h := <-got; h != "" {
 		t.Fatalf("static node received affinity header %q", h)
 	}
-	if h := upstreamHeaders(&pool.Node{}, "abc"); h.Get(AffinityHeader) != "" {
+	if h := upstreamHeaders(&pool.Node{}, "abc"); h.Get(management.AffinityHeader) != "" {
 		t.Fatalf("non-agent node got header")
 	}
 }
@@ -134,7 +135,7 @@ func TestAcquireFailureMapping(t *testing.T) {
 func TestBackgroundYieldsToInteractive(t *testing.T) {
 	hold := make(chan struct{})
 	order := make(chan string, 4)
-	url, _ := setup(t, func(w http.ResponseWriter, r *http.Request) {
+	url, _, g := setupG(t, func(w http.ResponseWriter, r *http.Request) {
 		b, _ := io.ReadAll(r.Body)
 		order <- string(b)
 		if strings.Contains(string(b), "HOLD") {
@@ -160,9 +161,9 @@ func TestBackgroundYieldsToInteractive(t *testing.T) {
 		t.Fatal(m)
 	}
 	go send("BG", "background")
-	time.Sleep(100 * time.Millisecond)
+	waitQueued(t, g, 1)
 	go send("INTERACTIVE", "")
-	time.Sleep(100 * time.Millisecond)
+	waitQueued(t, g, 2)
 	close(hold)
 	if m := <-order; !strings.Contains(m, "INTERACTIVE") {
 		t.Fatalf("background served first: %s", m)
@@ -239,7 +240,7 @@ func TestUpstreamHeadersAffinityOnlyForAgents(t *testing.T) {
 		if n == nil {
 			t.Fatalf("node %s not acquirable", id)
 		}
-		got := upstreamHeaders(n, "hash").Get(AffinityHeader)
+		got := upstreamHeaders(n, "hash").Get(management.AffinityHeader)
 		release(false)
 		if got != want {
 			t.Errorf("%s: header %q, want %q", id, got, want)
@@ -247,7 +248,7 @@ func TestUpstreamHeadersAffinityOnlyForAgents(t *testing.T) {
 	}
 	n, release := p.AcquireID("agent")
 	defer release(false)
-	if upstreamHeaders(n, "").Get(AffinityHeader) != "" {
+	if upstreamHeaders(n, "").Get(management.AffinityHeader) != "" {
 		t.Error("empty affinity must not set the header")
 	}
 }

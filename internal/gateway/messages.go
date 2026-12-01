@@ -11,7 +11,6 @@ import (
 	"io"
 	"localaiserver/internal/config"
 	"localaiserver/internal/event"
-	"log/slog"
 	"net/http"
 	"slices"
 	"strings"
@@ -72,14 +71,10 @@ func (a *anthropicWriter) Write(b []byte) (int, error) {
 }
 
 func (g *Gateway) rejectA(w http.ResponseWriter, e event.Event, status int, code, msg string) {
-	e.Type = "request.rejected"
-	e.Status = status
-	e.Outcome = code
-	if err := g.append(e); err != nil {
-		slog.Error("audit write failed", "request_id", e.RequestID)
-		anthropicError(w, 503, "Audit storage unavailable")
-		return
-	}
+	g.rejectWith(anthropicCodeless, w, e, status, code, msg)
+}
+
+func anthropicCodeless(w http.ResponseWriter, status int, _, msg string) {
 	anthropicError(w, status, msg)
 }
 
@@ -153,6 +148,86 @@ func validAnthropicContent(raw json.RawMessage, allowed map[string]bool, depth i
 	return nil
 }
 
+// Typed shapes of the forwarded Anthropic request. Everything is decoded with
+// DisallowUnknownFields and re-marshalled, so only these keys can reach the engine.
+type aMessage struct {
+	Role    string          `json:"role"`
+	Content json.RawMessage `json:"content"`
+}
+
+type aCache struct {
+	Type string `json:"type"`
+	TTL  string `json:"ttl,omitempty"`
+}
+
+// aBlock is the union of the allowed content blocks; validAnthropicContent has already
+// checked which keys belong to which block type.
+type aBlock struct {
+	Type         string          `json:"type"`
+	Text         *string         `json:"text,omitempty"`
+	ID           string          `json:"id,omitempty"`
+	Name         string          `json:"name,omitempty"`
+	Input        json.RawMessage `json:"input,omitempty"`
+	ToolUseID    string          `json:"tool_use_id,omitempty"`
+	Content      json.RawMessage `json:"content,omitempty"`
+	IsError      *bool           `json:"is_error,omitempty"`
+	CacheControl *aCache         `json:"cache_control,omitempty"`
+}
+
+type aTool struct {
+	Name         string          `json:"name"`
+	Description  string          `json:"description,omitempty"`
+	InputSchema  json.RawMessage `json:"input_schema"`
+	Type         string          `json:"type,omitempty"`
+	CacheControl *aCache         `json:"cache_control,omitempty"`
+}
+
+type aToolChoice struct {
+	Type                   string `json:"type"`
+	Name                   string `json:"name,omitempty"`
+	DisableParallelToolUse *bool  `json:"disable_parallel_tool_use,omitempty"`
+}
+
+// strictDecode unmarshals exactly one JSON value and rejects unknown fields at every level.
+func strictDecode(raw []byte, v any) error {
+	d := json.NewDecoder(bytes.NewReader(raw))
+	d.DisallowUnknownFields()
+	if err := d.Decode(v); err != nil {
+		return err
+	}
+	if d.More() {
+		return errors.New("trailing JSON")
+	}
+	return nil
+}
+
+// rebuildContent validates a message/system/tool_result content value and returns it rebuilt
+// from typed structs (a string is returned as is).
+func rebuildContent(raw json.RawMessage, allowed map[string]bool, depth int) (json.RawMessage, error) {
+	if err := validAnthropicContent(raw, allowed, depth); err != nil {
+		return nil, err
+	}
+	t := bytes.TrimSpace(raw)
+	if t[0] == '"' {
+		return t, nil
+	}
+	var blocks []aBlock
+	if err := strictDecode(t, &blocks); err != nil {
+		return nil, err
+	}
+	for i := range blocks {
+		if blocks[i].Type != "tool_result" || len(blocks[i].Content) == 0 || isNull(blocks[i].Content) || string(bytes.TrimSpace(blocks[i].Content)) == "[]" {
+			continue
+		}
+		c, err := rebuildContent(blocks[i].Content, map[string]bool{"text": true}, depth+1)
+		if err != nil {
+			return nil, err
+		}
+		blocks[i].Content = c
+	}
+	return json.Marshal(blocks)
+}
+
 func nameOf(raw json.RawMessage) string {
 	var s string
 	_ = json.Unmarshal(raw, &s)
@@ -188,25 +263,27 @@ func decodeAnthropic(w http.ResponseWriter, r *http.Request, c config.Config) (a
 	if json.Unmarshal(q.fields["model"], &q.model) != nil || !config.ValidID(q.model) {
 		return q, errors.New("invalid model")
 	}
-	var msgs []struct {
-		Role    string          `json:"role"`
-		Content json.RawMessage `json:"content"`
-	}
-	if json.Unmarshal(q.fields["messages"], &msgs) != nil || len(msgs) == 0 || len(msgs) > 1024 {
+	var msgs []aMessage
+	if strictDecode(q.fields["messages"], &msgs) != nil || len(msgs) == 0 || len(msgs) > 1024 {
 		return q, errors.New("1-1024 messages required")
 	}
-	for _, m := range msgs {
+	for i, m := range msgs {
 		if m.Role != "user" && m.Role != "assistant" {
 			return q, errors.New("role must be user or assistant")
 		}
-		if err := validAnthropicContent(m.Content, map[string]bool{"text": true, "tool_use": true, "tool_result": true}, 0); err != nil {
+		c, err := rebuildContent(m.Content, map[string]bool{"text": true, "tool_use": true, "tool_result": true}, 0)
+		if err != nil {
 			return q, err
 		}
+		msgs[i].Content = c
 	}
+	q.fields["messages"], _ = json.Marshal(msgs)
 	if raw, ok := q.fields["system"]; ok {
-		if err := validAnthropicContent(raw, map[string]bool{"text": true}, 0); err != nil {
+		c, err := rebuildContent(raw, map[string]bool{"text": true}, 0)
+		if err != nil {
 			return q, err
 		}
+		q.fields["system"] = c
 	}
 	var mt int
 	if json.Unmarshal(q.fields["max_tokens"], &mt) != nil || mt < 1 || mt > c.MaxOutputTokens {
@@ -233,13 +310,8 @@ func decodeAnthropic(w http.ResponseWriter, r *http.Request, c config.Config) (a
 		}
 	}
 	if raw, ok := q.fields["tools"]; ok {
-		var tools []struct {
-			Name        string          `json:"name"`
-			Description string          `json:"description"`
-			InputSchema json.RawMessage `json:"input_schema"`
-			Type        string          `json:"type"`
-		}
-		if json.Unmarshal(raw, &tools) != nil || len(tools) > 128 {
+		var tools []aTool
+		if strictDecode(raw, &tools) != nil || len(tools) > 128 {
 			return q, errors.New("invalid tools")
 		}
 		for _, t := range tools {
@@ -247,16 +319,15 @@ func decodeAnthropic(w http.ResponseWriter, r *http.Request, c config.Config) (a
 				return q, errors.New("invalid tool definition")
 			}
 		}
+		q.fields["tools"], _ = json.Marshal(tools)
 	}
 	if raw, ok := q.fields["tool_choice"]; ok {
-		var tc struct {
-			Type string `json:"type"`
-			Name string `json:"name"`
-		}
-		if json.Unmarshal(raw, &tc) != nil || (tc.Type != "auto" && tc.Type != "any" && tc.Type != "none" && tc.Type != "tool") ||
+		var tc aToolChoice
+		if strictDecode(raw, &tc) != nil || (tc.Type != "auto" && tc.Type != "any" && tc.Type != "none" && tc.Type != "tool") ||
 			(tc.Type == "tool" && !toolNameRE.MatchString(tc.Name)) {
 			return q, errors.New("invalid tool_choice")
 		}
+		q.fields["tool_choice"], _ = json.Marshal(tc)
 	}
 	return q, nil
 }
@@ -297,11 +368,13 @@ func (g *Gateway) messages(w http.ResponseWriter, r *http.Request) {
 func (g *Gateway) anthropicDialect() dialect {
 	return dialect{
 		path:      "/v1/messages",
-		writeErr:  func(w http.ResponseWriter, status int, _, msg string) { anthropicError(w, status, msg) },
-		reject:    g.rejectA,
+		writeErr:  anthropicCodeless,
 		normalize: normalizeMessage,
 		event: func(name, data, model string, e *event.Event) (string, string, bool, error) {
 			out, typ, err := normalizeEvent(data, model, e)
+			if name == "" && sseNameRE.MatchString(typ) {
+				name = typ // upstream name missing or invalid: the data's own type is authoritative
+			}
 			return name, out, typ == "message_stop", err
 		},
 		streamErr: "event: error\ndata: {\"type\":\"error\",\"error\":{\"type\":\"api_error\",\"message\":\"Inference stream interrupted\"}}\n\n",

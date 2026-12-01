@@ -160,7 +160,10 @@ func run() error {
 		}
 		return err
 	case <-ctx.Done():
-		shutdown, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		// Stop accepting, fail queued waiters with 503 shutting_down and let running
+		// requests finish within the drain window; whatever is left is cut off.
+		g.BeginShutdown()
+		shutdown, cancel := context.WithTimeout(context.Background(), drainTimeout(cfg))
 		defer cancel()
 		err = server.Shutdown(shutdown)
 		if err != nil {
@@ -169,3 +172,9 @@ func run() error {
 		return err
 	}
 }
+
+// maxDrain caps how long shutdown waits for running requests.
+const maxDrain = 10 * time.Minute
+
+// drainTimeout is the per-request timeout (running requests cannot outlive it) capped at maxDrain.
+func drainTimeout(cfg config.Config) time.Duration { return min(cfg.Timeout(), maxDrain) }

@@ -61,3 +61,7 @@ const (
 	ErrInvalidModel          = "invalid_model"
 	ErrModelNotDownloaded    = "model_not_downloaded"
 )
+
+// AffinityHeader carries the conversation affinity hash (never content) from the gateway to
+// the node agent, which uses it to keep a conversation on the same engine instance.
+const AffinityHeader = "X-KI-Affinity"
