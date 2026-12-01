@@ -36,6 +36,7 @@ type Gateway struct {
 	shutCancel  context.CancelFunc
 	streaks     sync.Map // node ID -> *atomic.Int32: consecutive upstream 5xx, see nodeFailed
 	idleTimeout time.Duration
+	inflight    inflight
 }
 
 func New(c config.Config, a Auditor) (*Gateway, error) {
@@ -67,8 +68,8 @@ func (g *Gateway) Handler() http.Handler {
 	for _, path := range []string{"/{$}", "/app.js", "/style.css", "/model-profile"} {
 		mux.Handle(path, ui)
 	}
-	mux.HandleFunc("POST /v1/chat/completions", g.chat)
-	mux.HandleFunc("POST /v1/messages", g.messages)
+	mux.HandleFunc("POST /v1/chat/completions", g.track(g.chat))
+	mux.HandleFunc("POST /v1/messages", g.track(g.messages))
 	mux.HandleFunc("POST /v1/messages/count_tokens", g.countTokens)
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) { apiError(w, 404, "not_found", "Endpoint not supported") })
 	return mux
