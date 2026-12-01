@@ -25,7 +25,7 @@ Optional: `catalog.local.json` neben der Konfiguration anlegen ([README.md](READ
 
 ### 3. Konfiguration prüfen
 
-Die neuen Standardwerte gelten nur, wenn der Schlüssel fehlt oder 0 ist. **Ausdrücklich gesetzte Werte bleiben unverändert.** Die Beispieldateien `examples/config.json` und `examples/config-agents.json` enthalten die alten Werte (`timeout_seconds` 180, `max_body_bytes` 1048576, `max_output_tokens` 2048); Installationen, die sie kopiert haben, laufen weiter mit diesen Grenzen.
+Die neuen Standardwerte gelten nur, wenn der Schlüssel fehlt oder 0 ist. **Ausdrücklich gesetzte Werte bleiben unverändert.** Die Beispieldateien `examples/config.json` und `examples/config-agents.json` enthielten bis zu dieser Version die alten Werte (`timeout_seconds` 180, `max_body_bytes` 1048576, `max_output_tokens` 2048) und sind jetzt auf die neuen Empfehlungen aktualisiert. Installationen, die eine ältere Beispieldatei kopiert haben, laufen weiter mit den alten Grenzen, bis die Werte angepasst werden.
 
 | Schlüssel | alter Standard | neuer Standard | Empfehlung für Claude Code |
 |---|---|---|---|

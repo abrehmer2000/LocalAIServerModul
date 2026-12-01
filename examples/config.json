@@ -1,9 +1,9 @@
 {
   "listen": "127.0.0.1:8080",
   "database": "data/gateway.db",
-  "timeout_seconds": 180,
-  "max_body_bytes": 1048576,
-  "max_output_tokens": 2048,
+  "timeout_seconds": 900,
+  "max_body_bytes": 8388608,
+  "max_output_tokens": 32768,
   "keys": [
     {
       "id": "first-app",

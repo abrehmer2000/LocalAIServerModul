@@ -461,6 +461,14 @@ function scalingUpdate(streaks, nodes) {
       "Der Modellserver-Port ist bereits belegt. Vorhandenen Prozess zunächst lokal beenden.",
     invalid_model: "Modellauftrag ungültig.",
     model_not_downloaded: "Modell ist noch nicht heruntergeladen.",
+    download_stalled:
+      "Download kommt nicht voran. Der Agent versucht es erneut; Netzwerkverbindung zu Hugging Face prüfen.",
+    engine_too_old:
+      "llama-server ist zu alt für die Startparameter. Laufzeit auf die Mindestversion aktualisieren (siehe FEHLERCODES.md).",
+    engine_out_of_memory:
+      "Modell oder Kontext passt nicht in den Speicher. Kontext pro Slot oder Slots verringern oder kleineres Modell wählen.",
+    model_load_failed:
+      "llama-server konnte die Modelldatei nicht laden. Modell neu herunterladen oder Laufzeitversion prüfen.",
   };
   async function loadAdmin(currentSession) {
     let data;
