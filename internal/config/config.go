@@ -70,6 +70,13 @@ func Load(path string) (Config, error) {
 	if err = d.Decode(new(any)); err != io.EOF {
 		return c, errors.New("configuration contains trailing data")
 	}
+	c.ApplyDefaults()
+	return c, c.Validate()
+}
+
+// ApplyDefaults fills unset (zero) fields with the gateway defaults. Load and the local
+// quickstart both use it, so a freshly generated config behaves like one read from disk.
+func (c *Config) ApplyDefaults() {
 	if c.Listen == "" {
 		c.Listen = "127.0.0.1:8080"
 	}
@@ -98,7 +105,6 @@ func Load(path string) (Config, error) {
 		// Existing configs predate the queue; the default must never exceed their timeout.
 		c.QueueWaitSeconds = min(120, c.TimeoutSeconds)
 	}
-	return c, c.Validate()
 }
 func IsLoopback(host string) bool { ip := net.ParseIP(host); return ip != nil && ip.IsLoopback() }
 func (c Config) Validate() error {

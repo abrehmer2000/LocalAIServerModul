@@ -15,6 +15,7 @@ import (
 	"localaiserver/internal/control"
 	"localaiserver/internal/gateway"
 	"localaiserver/internal/pki"
+	"log/slog"
 	"net"
 	"net/http"
 	"os"
@@ -41,6 +42,7 @@ func localConfiguration(dir string, port int) (config.Config, string, error) {
 		if e != nil {
 			return c, "", e
 		}
+		warnLegacyQuickstartLimits(existing)
 		for _, name := range []string{"admin-access.json", "access.json", "new-api-key.json"} {
 			var access struct {
 				Key string `json:"key"`
@@ -98,12 +100,15 @@ func localConfiguration(dir string, port int) (config.Config, string, error) {
 		}
 	}
 	h := sha256.Sum256([]byte(access.Key))
-	c = config.Config{Listen: net.JoinHostPort("127.0.0.1", fmt.Sprint(port)), Database: filepath.Join(absolute, "gateway.db"), TLSCert: filepath.Join(pkiDir, "gateway.crt"), TLSKey: filepath.Join(pkiDir, "gateway.key"), ControlCACert: filepath.Join(pkiDir, "ca.crt"), ControlCAKey: filepath.Join(pkiDir, "ca.key"), Keys: []config.Key{{ID: "local-preview", Admin: true, SHA256: hex.EncodeToString(h[:])}}, TimeoutSeconds: 180, MaxBodyBytes: 1 << 20, MaxOutputTokens: 2048, Nodes: []config.Node{}}
-	if err = c.Validate(); err != nil {
-		return c, "", err
-	}
+	c = config.Config{Listen: net.JoinHostPort("127.0.0.1", fmt.Sprint(port)), Database: filepath.Join(absolute, "gateway.db"), TLSCert: filepath.Join(pkiDir, "gateway.crt"), TLSKey: filepath.Join(pkiDir, "gateway.key"), ControlCACert: filepath.Join(pkiDir, "ca.crt"), ControlCAKey: filepath.Join(pkiDir, "ca.key"), Keys: []config.Key{{ID: "local-preview", Admin: true, SHA256: hex.EncodeToString(h[:])}}, Nodes: []config.Node{}}
+	// Limits stay 0 in the written file so config.Load applies the current defaults on every
+	// start (future default changes reach this installation); validate the defaulted copy.
 	configData, err := json.MarshalIndent(c, "", "  ")
 	if err != nil {
+		return c, "", err
+	}
+	c.ApplyDefaults()
+	if err = c.Validate(); err != nil {
 		return c, "", err
 	}
 	if err = os.WriteFile(filepath.Join(absolute, "config.json"), configData, 0600); err != nil {
@@ -192,12 +197,24 @@ func quickstartCommand(args []string) error {
 	case result = <-results:
 	case <-ctx.Done():
 	}
-	shutdown, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	_ = frontend.Shutdown(shutdown)
-	_ = backend.Shutdown(shutdown)
-	if errors.Is(result, http.ErrServerClosed) {
-		return nil
+	// Same sequence as serve: refuse new work, drain, audit gateway.stopped; only then stop
+	// the browser frontend. The deferred store/controller closes run after this returns.
+	_, stopErr := g.Stop(backend, drainTimeout(c), stopGrace)
+	fctx, fcancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer fcancel()
+	if frontend.Shutdown(fctx) != nil {
+		_ = frontend.Close()
+	}
+	if result == nil || errors.Is(result, http.ErrServerClosed) {
+		return stopErr
 	}
 	return result
+}
+
+// warnLegacyQuickstartLimits flags configs written by older quickstart versions, which
+// pinned limits too small for Claude Code. The operator's file is never changed silently.
+func warnLegacyQuickstartLimits(c config.Config) {
+	if c.TimeoutSeconds == 180 && c.MaxBodyBytes == 1<<20 && c.MaxOutputTokens == 2048 {
+		slog.Warn("config.json enthält die alten Quickstart-Limits (timeout_seconds 180, max_body_bytes 1048576, max_output_tokens 2048); Claude-Code-Anfragen können scheitern. Setzen Sie die drei Felder auf 0 (Standard 900 / 8 MiB / 32768). / Old quickstart limits found; set the three fields to 0 to use the current defaults.")
+	}
 }
