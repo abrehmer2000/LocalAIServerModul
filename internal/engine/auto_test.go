@@ -39,3 +39,48 @@ func TestAuto(t *testing.T) {
 		})
 	}
 }
+
+func TestAutoWithModelMeta(t *testing.T) {
+	G := uint64(1) << 30
+	g := int64(G)
+	// 32 layers * 8 kv heads * (128+128) = 65536 elements/token: 128 KiB f16, 68 KB q8_0.
+	llama := &ModelMeta{KVElemsPerToken: 32 * 8 * 256, QuantizableKV: true, TrainCtx: 131072}
+	if got := llama.KVBytesPerToken("f16"); got != 131072 {
+		t.Fatal(got)
+	}
+	if got := llama.KVBytesPerToken("q8_0"); got != 69632 {
+		t.Fatal(got)
+	}
+	// 24 GiB GPU, 10 GiB model: free 12.5 GiB; one 32768 ctx slot is 2.125 GiB -> 5 slots (heuristic said 6).
+	gpu := HardwareInfo{VRAMBytes: 24 * G, PhysicalCores: 8, Backend: BackendCUDA}
+	p := Auto(gpu, 10*g, Overrides{Model: llama})
+	if p.Slots != 5 || p.CtxPerSlot != 32768 || p.KVCacheType != "q8_0" {
+		t.Fatalf("%+v", p)
+	}
+	// Head dim 48: q8_0 is impossible, f16 is chosen and costs more memory.
+	odd := &ModelMeta{KVElemsPerToken: llama.KVElemsPerToken, QuantizableKV: false}
+	p = Auto(gpu, 10*g, Overrides{Model: odd})
+	if p.KVCacheType != "f16" || p.Slots != 3 {
+		t.Fatalf("%+v", p)
+	}
+	// Little free VRAM: one slot with the context that fits instead of the fixed 32768.
+	p = Auto(HardwareInfo{VRAMBytes: 13 * G, Backend: BackendCUDA}, 10*g, Overrides{Model: llama})
+	if p.Slots != 1 || p.CtxPerSlot >= 32768 || p.CtxPerSlot < 8192 {
+		t.Fatalf("%+v", p)
+	}
+	// Context never exceeds the training context.
+	small := &ModelMeta{KVElemsPerToken: 6 * 6 * 96, QuantizableKV: false, TrainCtx: 4096}
+	p = Auto(HardwareInfo{PhysicalCores: 8, RAMBytes: 16 * G}, g/10, Overrides{Model: small})
+	if p.CtxPerSlot != 4096 || p.KVCacheType != "f16" {
+		t.Fatalf("%+v", p)
+	}
+	// CPU: RAM bounds the KV cache.
+	p = Auto(HardwareInfo{PhysicalCores: 16, RAMBytes: 14 * G}, 10*g, Overrides{Model: llama})
+	if p.Slots != 1 || p.CtxPerSlot < 8192 {
+		t.Fatalf("%+v", p)
+	}
+	// nil metadata keeps the heuristic.
+	if a, b := Auto(gpu, 10*g, Overrides{}), Auto(gpu, 10*g, Overrides{Model: nil}); a != b || a.Slots != 6 {
+		t.Fatal(a, b)
+	}
+}
