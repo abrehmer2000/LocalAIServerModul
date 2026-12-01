@@ -35,7 +35,6 @@ const (
 	streamWriteDeadline    = 15 * time.Second
 	streamErrWriteDeadline = 2 * time.Second
 	defaultIdleTimeout     = 60 * time.Second // no upstream bytes for this long aborts a stream
-	nodeFailureThreshold   = 3                // consecutive upstream 5xx before a node is penalized
 
 	retryAfterBusy        = "5"
 	retryAfterUnavailable = "30"
@@ -74,35 +73,30 @@ func (g *Gateway) chatDialect() dialect {
 	}
 }
 
-// faultKind says how an upstream outcome is held against the node.
+// faultKind classifies an upstream outcome; the pool alone decides what it means for the node
+// (see pool.Outcome for the health policy; the gateway keeps no streak of its own).
 type faultKind int
 
 const (
-	faultNone      faultKind = iota // neutral: client problems, 4xx, cancellations, timeouts of the overall request
-	faultOK                         // the node answered correctly; resets its 5xx streak
-	faultTransport                  // connection error or idle stall: penalize immediately
-	faultServer                     // upstream 5xx or invalid content: penalize after a streak
+	faultNone      faultKind = iota // neutral: client problems, 4xx, cancellations, local capacity/validation errors
+	faultOK                         // the node answered correctly
+	faultTransport                  // connection error, timeout or idle stall
+	faultServer                     // upstream 5xx or invalid content
 )
 
-// nodeFailed converts a fault into the pool's failure flag. A single 5xx can be caused by one
-// request (for example a template error) and must not lock a node out, so it is only
-// penalized after nodeFailureThreshold consecutive 5xx; any correct answer resets the streak.
-func (g *Gateway) nodeFailed(nodeID string, k faultKind) bool {
-	v, _ := g.streaks.LoadOrStore(nodeID, new(atomic.Int32))
-	c := v.(*atomic.Int32)
+// outcome maps a fault to the pool's tri-state release.
+func (k faultKind) outcome() pool.Outcome {
 	switch k {
 	case faultOK:
-		c.Store(0)
-	case faultTransport:
-		return true
-	case faultServer:
-		return c.Add(1) >= nodeFailureThreshold
+		return pool.OutcomeOK
+	case faultTransport, faultServer:
+		return pool.OutcomeFailure
 	}
-	return false
+	return pool.OutcomeNeutral
 }
 
 // isCapacityError reports a local tunnel capacity refusal (all job slots for an outbound
-// agent are in use). It says nothing about the node's health, so it must not penalize it.
+// agent are in use). It says nothing about the node's health, so it is neutral.
 func isCapacityError(err error) bool { return errors.Is(err, tunnel.ErrCapacity) }
 
 // fairnessKey identifies the requester for queue fairness and conversation affinity. Several
@@ -114,7 +108,7 @@ func fairnessKey(e event.Event) string { return e.KeyID + "\x00" + e.UserID }
 // capacity that no interactive request is waiting for. The wait is also cancelled when the
 // gateway begins shutting down, and the request then fails with errShuttingDown. A slot, once
 // granted, is not tied to the shutdown signal: in-flight requests may drain.
-func (g *Gateway) acquire(r *http.Request, model string, e event.Event, tokens int, affinity string) (*pool.Node, func(bool), error) {
+func (g *Gateway) acquire(r *http.Request, model string, e event.Event, tokens int, affinity string) (*pool.Node, func(pool.Outcome), error) {
 	if g.shutCtx.Err() != nil {
 		return nil, nil, errShuttingDown
 	}
@@ -289,7 +283,7 @@ func (g *Gateway) forward(w http.ResponseWriter, r *http.Request, e event.Event,
 		return
 	}
 	fault := faultNone
-	defer func() { release(g.nodeFailed(n.Config.ID, fault)) }()
+	defer func() { release(fault.outcome()) }()
 	e.NodeID = n.Config.ID
 	e.Revision = n.Config.Revision
 	e.Type = "inference.accepted"
@@ -341,6 +335,10 @@ func (g *Gateway) forward(w http.ResponseWriter, r *http.Request, e event.Event,
 		case ctx.Err() != nil:
 			e.Status = 504
 			e.Outcome = "timeout_or_cancelled"
+		case errors.Is(err, tunnel.ErrRequestTooLarge):
+			e.Status, e.Outcome = 413, "request_too_large" // client-side: neutral for the node
+		case errors.Is(err, tunnel.ErrInvalidRequest):
+			e.Status, e.Outcome = 400, "invalid_request"
 		case !isCapacityError(err):
 			fault = faultTransport
 		}
@@ -453,6 +451,8 @@ func (g *Gateway) relayStream(ctx context.Context, cancel context.CancelFunc, w 
 	w.Header().Set("Content-Type", "text/event-stream")
 	w.Header().Set("X-Accel-Buffering", "no")
 	rc := http.NewResponseController(w)
+	// llama-server streams tokens continuously, so 60 s without any byte is a real stall, not
+	// a slow model. It counts as one failure per stalled stream (one release per request).
 	idle := newIdleWatch(g.idleTimeout, cancel)
 	defer idle.t.Stop()
 	scanner := bufio.NewScanner(idleReader{resp.Body, idle})

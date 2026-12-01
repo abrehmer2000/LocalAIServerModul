@@ -54,7 +54,7 @@ func TestAcquireWaitManyWaiters(t *testing.T) {
 			cur--
 			done++
 			mu.Unlock()
-			rel(false)
+			rel(OutcomeOK)
 		}(i)
 	}
 	wg.Wait()
@@ -69,7 +69,7 @@ func TestAcquireWaitManyWaiters(t *testing.T) {
 func TestQueueFullAndTimeout(t *testing.T) {
 	p := newQ(t, 1, 1)
 	_, rel, _ := p.AcquireWait(context.Background(), "m", Request{})
-	defer rel(false)
+	defer rel(OutcomeOK)
 	p.SetQueueLimits(1, 100*time.Millisecond)
 	errc := make(chan error, 1)
 	go func() { _, _, err := p.AcquireWait(context.Background(), "m", Request{Key: "x"}); errc <- err }()
@@ -91,7 +91,7 @@ func enqueue(t *testing.T, p *Pool, out chan<- string, name string, r Request, w
 			return
 		}
 		out <- name
-		rel(false)
+		rel(OutcomeOK)
 	}()
 	waitQueued(t, p, want)
 }
@@ -105,7 +105,7 @@ func TestInteractiveBeatsBackgroundAndRoundRobin(t *testing.T) {
 	enqueue(t, p, out, "a2", Request{Key: "a"}, 3)
 	enqueue(t, p, out, "a3", Request{Key: "a"}, 4)
 	enqueue(t, p, out, "b1", Request{Key: "b"}, 5)
-	hold(false)
+	hold(OutcomeOK)
 	want := []string{"a1", "b1", "a2", "a3", "bg1"}
 	for i := range want {
 		select {
@@ -131,7 +131,7 @@ func TestCancelledWaiterLeaksNothing(t *testing.T) {
 		t.Fatal(err)
 	}
 	waitQueued(t, p, 0)
-	hold(false)
+	hold(OutcomeOK)
 	if s := p.Snapshot()[0]; s.Active != 0 {
 		t.Fatalf("slot leaked: %+v", s)
 	}
@@ -139,7 +139,7 @@ func TestCancelledWaiterLeaksNothing(t *testing.T) {
 	for i := 0; i < 200; i++ {
 		_, h, _ := p.AcquireWait(context.Background(), "m", Request{})
 		c, cc := context.WithCancel(context.Background())
-		done := make(chan func(bool), 1)
+		done := make(chan func(Outcome), 1)
 		go func() {
 			_, rel, err := p.AcquireWait(c, "m", Request{Key: "r"})
 			if err != nil {
@@ -149,9 +149,9 @@ func TestCancelledWaiterLeaksNothing(t *testing.T) {
 		}()
 		waitQueued(t, p, 1)
 		go cc()
-		go h(false)
+		go h(OutcomeOK)
 		if rel := <-done; rel != nil {
-			rel(false)
+			rel(OutcomeOK)
 		}
 		cc()
 		deadline := time.Now().Add(2 * time.Second)
@@ -167,7 +167,7 @@ func TestCancelledWaiterLeaksNothing(t *testing.T) {
 func TestCapacityIncreaseWakesWaiters(t *testing.T) {
 	p := newQ(t, 1, 100)
 	_, hold, _ := p.AcquireWait(context.Background(), "m", Request{})
-	defer hold(false)
+	defer hold(OutcomeOK)
 	out := make(chan string, 2)
 	enqueue(t, p, out, "w1", Request{Key: "a"}, 1)
 	p.SetCapacity("a", 2, 0)

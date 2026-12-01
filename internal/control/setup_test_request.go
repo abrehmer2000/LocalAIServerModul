@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"localaiserver/internal/event"
+	"localaiserver/internal/pool"
 )
 
 // testNode requires an admin, reserves this exact node and accepts no operator
@@ -26,7 +27,13 @@ func (s *Service) testNode(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	failed := true
-	defer func() { release(failed) }()
+	defer func() {
+		if failed {
+			release(pool.OutcomeFailure)
+		} else {
+			release(pool.OutcomeOK)
+		}
+	}()
 	e := event.FromContext(r.Context())
 	e.NodeID = node.Config.ID
 	e.Type = "admin.node_test_requested"

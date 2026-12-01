@@ -16,7 +16,7 @@ func queueWaiter(t *testing.T, p *Pool, req Request) chan error {
 	go func() {
 		_, rel, err := p.AcquireWait(context.Background(), "m", req)
 		if rel != nil {
-			rel(false)
+			rel(OutcomeOK)
 		}
 		done <- err
 	}()
@@ -40,7 +40,7 @@ func TestPerKeyQueueLimit(t *testing.T) {
 	p := newQ(t, 1, 8)
 	p.SetQueueKeyLimit(2)
 	_, hold, _ := p.AcquireWait(context.Background(), "m", Request{Key: "k"})
-	defer hold(false)
+	defer hold(OutcomeOK)
 	queueWaiter(t, p, Request{Key: "a", User: "u1"})
 	queueWaiter(t, p, Request{Key: "a", User: "u2"})
 	// Rotating users must not buy a key extra queue room.
@@ -51,15 +51,12 @@ func TestPerKeyQueueLimit(t *testing.T) {
 }
 
 func TestDefaultKeyLimit(t *testing.T) {
+	// config.Load owns the default; an unset limit only falls back to the total bound.
 	p := newQ(t, 1, 100)
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	if got := p.keyLimitLocked(); got != 25 {
-		t.Fatalf("default per-key limit %d", got)
-	}
-	p.maxQueue = 6
-	if got := p.keyLimitLocked(); got != 4 {
-		t.Fatalf("default per-key limit %d", got)
+	if got := p.keyLimitLocked(); got != 100 {
+		t.Fatalf("fallback per-key limit %d", got)
 	}
 }
 
@@ -72,7 +69,7 @@ func TestRoundRobinKeysThenUsers(t *testing.T) {
 	} {
 		enqueue(t, p, out, r.name, Request{Key: r.key, User: r.user}, i+1)
 	}
-	hold(false)
+	hold(OutcomeOK)
 	var got []string
 	for i := 0; i < 4; i++ {
 		got = append(got, <-out)
@@ -91,7 +88,7 @@ func TestLastReplicaGoneFailsWaiters(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer hold(false)
+	defer hold(OutcomeOK)
 	w := make(chan error, 1)
 	go func() { _, _, err := p.AcquireWait(context.Background(), "d", Request{Key: "a"}); w <- err }()
 	for p.Snapshot()[0].Queued != 1 {
@@ -112,12 +109,12 @@ func TestRevokedReplicaFailsWaitersOnRecheck(t *testing.T) {
 	p, _ := New(nil)
 	t.Cleanup(p.Close)
 	revoked := false
-	if err := p.AddDynamic(config.Node{ID: "x", Model: "d", Revision: "r", Capacity: 1}, &tls.Config{MinVersion: tls.VersionTLS12}, func() bool { return !revoked }); err != nil {
+	if err := p.AddDynamic(config.Node{ID: "x", Model: "d", Revision: "r", Capacity: 1}, &tls.Config{MinVersion: tls.VersionTLS12}, func() Auth { return authOf(!revoked) }); err != nil {
 		t.Fatal(err)
 	}
 	p.Heartbeat("x", true, time.Minute)
 	_, hold, _ := p.AcquireWait(context.Background(), "d", Request{})
-	defer hold(false)
+	defer hold(OutcomeOK)
 	w := make(chan error, 1)
 	go func() { _, _, err := p.AcquireWait(context.Background(), "d", Request{}); w <- err }()
 	for p.Snapshot()[0].Queued != 1 {
@@ -140,7 +137,7 @@ func TestStaticNodeHealthHalfOpen(t *testing.T) {
 		if n == nil {
 			t.Fatal("node unexpectedly unusable")
 		}
-		rel(true)
+		rel(OutcomeFailure)
 		p.mu.Lock()
 		p.nodes[0].failedUntil = time.Time{} // skip the 5 s back-off, keep the failure count
 		p.mu.Unlock()
@@ -154,7 +151,7 @@ func TestStaticNodeHealthHalfOpen(t *testing.T) {
 	if n == nil {
 		t.Fatal("unusable")
 	}
-	rel(true) // third failure
+	rel(OutcomeFailure) // third failure
 	if st := p.Snapshot()[0]; st.State != "unavailable" {
 		t.Fatalf("%+v", st)
 	}
@@ -177,7 +174,7 @@ func TestStaticNodeHealthHalfOpen(t *testing.T) {
 	if n, _ := tryAcquire(p, "m"); n != nil {
 		t.Fatal("second concurrent probe allowed")
 	}
-	relProbe(true) // failed probe: back to unavailable for another cooldown
+	relProbe(OutcomeFailure) // failed probe: back to unavailable for another cooldown
 	if st := p.Snapshot()[0]; st.State != "unavailable" {
 		t.Fatalf("%+v", st)
 	}
@@ -188,7 +185,7 @@ func TestStaticNodeHealthHalfOpen(t *testing.T) {
 	if probe == nil {
 		t.Fatal("no probe allowed")
 	}
-	relProbe(false)
+	relProbe(OutcomeOK)
 	if st := p.Snapshot()[0]; st.State != "configured" || st.ConsecutiveFailures != 0 {
 		t.Fatalf("%+v", st)
 	}

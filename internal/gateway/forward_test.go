@@ -231,7 +231,7 @@ func TestUpstreamHeadersAffinityOnlyForAgents(t *testing.T) {
 	}
 	defer p.Close()
 	agent := config.Node{ID: "agent", URL: "https://agent.invalid", Model: "m", UpstreamModel: "m", Revision: "r", Capacity: 1, Connection: "outbound"}
-	if err = p.AddDynamic(agent, &tls.Config{MinVersion: tls.VersionTLS12}, func() bool { return true }); err != nil {
+	if err = p.AddDynamic(agent, &tls.Config{MinVersion: tls.VersionTLS12}, func() pool.Auth { return pool.AuthYes }); err != nil {
 		t.Fatal(err)
 	}
 	p.Heartbeat("agent", true, time.Minute)
@@ -241,13 +241,13 @@ func TestUpstreamHeadersAffinityOnlyForAgents(t *testing.T) {
 			t.Fatalf("node %s not acquirable", id)
 		}
 		got := upstreamHeaders(n, "hash").Get(management.AffinityHeader)
-		release(false)
+		release(pool.OutcomeOK)
 		if got != want {
 			t.Errorf("%s: header %q, want %q", id, got, want)
 		}
 	}
 	n, release := p.AcquireID("agent")
-	defer release(false)
+	defer release(pool.OutcomeOK)
 	if upstreamHeaders(n, "").Get(management.AffinityHeader) != "" {
 		t.Error("empty affinity must not set the header")
 	}
