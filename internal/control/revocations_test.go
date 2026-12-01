@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"testing"
-	"time"
 )
 
 type fakeStore struct {
@@ -18,29 +17,31 @@ func (f *fakeStore) Active(_ context.Context, id string) (bool, error) {
 	return f.active[id], f.err
 }
 
-func TestRevocationsCheckStoreAndStaySticky(t *testing.T) {
+func TestRevocationIsImmediateStickyAndFailsClosed(t *testing.T) {
 	st := &fakeStore{active: map[string]bool{"n": true}}
-	now := time.Unix(1000, 0)
-	r := revocations{now: func() time.Time { return now }}
+	var r revocations
 	if !r.authorized(st, "n") {
-		t.Fatal("expected authorized")
+		t.Fatal("active device denied")
 	}
-	now = now.Add(2 * revocationCacheTTL)
-	st.active["n"] = false // revoked out of process: applies once the cache entry expires
+	// Revoked by another process (the CLI): the very next check must deny.
+	st.active["n"] = false
 	if r.authorized(st, "n") {
-		t.Fatal("out-of-process revocation not applied immediately")
+		t.Fatal("out-of-process revocation not applied on the next check")
 	}
-	st.active["n"], st.err = true, nil
+	// Sticky: even if the store later claims the device is active, it stays denied
+	// and the store is not consulted again.
+	st.active["n"] = true
 	calls := st.calls
 	if r.authorized(st, "n") || st.calls != calls {
-		t.Fatal("revoked device became authorized again or store was re-read")
+		t.Fatal("revoked device authorized again or store re-read")
 	}
 	r.markRevoked("m")
 	if r.authorized(st, "m") {
 		t.Fatal("admin revocation not applied")
 	}
 	st.err = errors.New("db down")
+	st.active["x"] = true
 	if r.authorized(st, "x") {
-		t.Fatal("read failure must deny")
+		t.Fatal("a failed lookup must deny")
 	}
 }

@@ -246,8 +246,7 @@ func TestEnrollmentTLSReadinessRevocationAndRestart(t *testing.T) {
 	if err = f.store.Revoke(context.Background(), n.ID, "local-os:test"); err != nil {
 		t.Fatal(err)
 	}
-	time.Sleep(1100 * time.Millisecond) // out-of-process revocation applies after the 1 s positive cache
-	f.chat(503)                         // no replica ready: unavailable (gateway maps pool.ErrUnavailable to 503)
+	f.chat(503) // no replica ready: unavailable (gateway maps pool.ErrUnavailable to 503)
 	if err = runner.Heartbeat(context.Background(), true); err == nil {
 		t.Fatal("revoked device accepted")
 	}

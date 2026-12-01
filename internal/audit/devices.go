@@ -110,7 +110,7 @@ func (s *Store) Devices(ctx context.Context) ([]Device, error) {
 // (for example by the CLI) take effect immediately.
 func (s *Store) Active(ctx context.Context, id string) (bool, error) {
 	var one int
-	err := s.db.QueryRowContext(ctx, `SELECT 1 FROM devices WHERE id=? AND revoked=0`, id).Scan(&one)
+	err := s.ro.QueryRowContext(ctx, `SELECT 1 FROM devices WHERE id=? AND revoked=0`, id).Scan(&one)
 	if errors.Is(err, sql.ErrNoRows) {
 		return false, nil
 	}

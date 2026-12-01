@@ -30,6 +30,10 @@ type Record struct {
 }
 type Store struct {
 	db *sql.DB
+	// ro is a separate read-only connection pool for hot-path lookups (Active). In WAL
+	// mode readers are not blocked by the writer connection, so a long backup or append
+	// on db never stalls request routing.
+	ro *sql.DB
 	mu sync.Mutex
 }
 
@@ -82,8 +86,15 @@ func Open(path string) (*Store, error) {
 		db.Close()
 		return nil, err
 	}
-	s := &Store{db: db}
+	ro, err := sql.Open("sqlite", (&url.URL{Scheme: "file", Path: uriPath, RawQuery: "mode=ro&_pragma=busy_timeout(1000)&_pragma=query_only(1)"}).String())
+	if err != nil {
+		db.Close()
+		return nil, err
+	}
+	ro.SetMaxOpenConns(4)
+	s := &Store{db: db, ro: ro}
 	if _, err = s.Verify(context.Background(), nil); err != nil {
+		ro.Close()
 		db.Close()
 		return nil, err
 	}
@@ -97,14 +108,15 @@ func Open(path string) (*Store, error) {
 func (s *Store) Close() error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	roErr := s.ro.Close()
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	conn, err := s.db.Conn(ctx)
 	if err != nil {
-		return errors.Join(ctx.Err(), s.db.Close())
+		return errors.Join(roErr, ctx.Err(), s.db.Close())
 	}
 	closeErr := s.db.Close()
-	return errors.Join(closeErr, conn.Close())
+	return errors.Join(roErr, closeErr, conn.Close())
 }
 func digest(payload []byte) string { v := sha256.Sum256(payload); return hex.EncodeToString(v[:]) }
 func (s *Store) Append(ctx context.Context, e Event) error {
