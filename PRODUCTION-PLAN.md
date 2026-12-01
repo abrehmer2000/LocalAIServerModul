@@ -1,13 +1,23 @@
 # Kleiner, belastbarer Produktivumfang
 
+> **Umfang erweitert am 01.12.2026.** Der ursprünglich eingefrorene Kern ist um folgende Punkte gewachsen; die Abnahmekriterien unten gelten unverändert auch für sie:
+>
+> - Tool-Calling in `/v1/chat/completions` und die Anthropic Messages API `/v1/messages` (für Claude Code), ohne `count_tokens`.
+> - Faire Warteschlange mit `429`/`503`-Antworten, `queue_max`, `queue_max_per_key`, `queue_wait_seconds` und `X-Priority: background`.
+> - Automatische Engine-Profile (Slots, Kontext pro Slot, KV-Typ aus GGUF-Metadaten), mehrere GPUs mit einer Instanz je GPU und Neuerkennung der Hardware.
+> - Gemma-4-Familie im Katalog, Modellklassen und eigene Einträge über `catalog.local.json`.
+> - Diagnosecodes für Engine- und Download-Fehler, geordnetes Beenden der Zentrale, sofort wirksamer Widerruf.
+>
+> Weiterhin außerhalb des Umfangs: Embeddings, Bild- und Dokumenteingaben, Benutzerkontenplattform, Cloud-Verträge, Kubernetes-Steuerung, automatische Treiberinstallation. Verhaltensänderungen im Einzelnen: [CHANGELOG.md](CHANGELOG.md).
+
 ## Produktgrenze
 
 Eine getrennte Installation pro Kunde: eine Zentrale, mehrere Modell-Agenten,
-ein OpenAI-kompatibler Texteinstieg, API-Schlüssel und pseudonyme Benutzer-ID,
+ein OpenAI- und Anthropic-kompatibler Texteinstieg (inklusive Tool-Calling), API-Schlüssel und pseudonyme Benutzer-ID,
 Metadaten-Audit, ein gepflegter Modellkatalog sowie Sicherung/Wiederherstellung.
 Keine Cloud-Verträge, VM-Erstellung, Kubernetes-Steuerung, Benutzerkontenplattform,
-Embeddings, Tool-Calling oder beliebige automatische Treiberinstallation im ersten
-Produktivumfang. Keine neuen Funktionen bis zur Abnahme dieses Kerns.
+Embeddings oder beliebige automatische Treiberinstallation im Produktivumfang.
+Keine weiteren Funktionen bis zur Abnahme dieses Kerns.
 
 Die Einrichtung bleibt anbieterneutral. Unterstützt wird eine konkret getestete
 Kombination aus Betriebssystem, Architektur und Laufzeit; ein Anbietername ist
@@ -71,6 +81,8 @@ Kombination vorliegen:
 ## Bereits verfügbare technische Prüfungen
 
 - Go-Tests mit Race Detector und `go vet`.
+- `scripts/agent_smoke.py` (direkt und `--outbound`) mit echtem `llama-server`: Ergebnis vom 01.12.2026 in [VALIDATION.md](VALIDATION.md#wiederholbarer-test-mit-echten-modellprozessen).
+- `scripts/load_test.py` und `node scripts/dashboard_scaling_test.cjs`: Warteschlange unter Last (nur Mock-Backend) und Skalierungshinweis des Dashboards.
 - `node scripts/dashboard_stream_test.cjs`: Stream-Zeilenenden, UTF-8 über
   Paketgrenzen, leere Ausgabe, Tokenlimit und fehlender Abschluss.
 - `scripts/dashboard_smoke.py`: Browser-Schritte, echte TLS-Anmeldung,

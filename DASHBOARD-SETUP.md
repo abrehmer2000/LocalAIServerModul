@@ -16,9 +16,12 @@ von Rechnern erfolgt beim Anbieter oder in der eigenen Infrastruktur.
 - Einen Serverzugang sperren, Audit-Metadaten ansehen und die Streaming-API testen.
 - Den Agenten lokal für den automatischen Start nach Benutzeranmeldung eintragen.
 
-Der Modellkatalog enthält zunächst Gemma 4 26B A4B QAT Q4_0. Andere API-Modelle
-können für bestehende lokale Engines angemeldet werden; deren automatischer Download
-ist noch nicht Bestandteil dieses kleinen Katalogs.
+Der Modellkatalog enthält die Gemma-4-Familie (QAT Q4_0): E2B, E4B, 12B und 26B A4B
+(Klasse „Standard“) sowie 31B (Klasse „Groß“). Eigene Modelle trägt der Betreiber in
+`catalog.local.json` ein (siehe [README.md](README.md#weitere-modelle-modellklassen)).
+Andere API-Modelle können für bestehende lokale Engines angemeldet werden; ein
+automatischer Download ist nur für Katalogeinträge möglich.
+Begriffe wie Zentrale, Knoten, Slot und Freigabe: [GLOSSAR.md](GLOSSAR.md).
 
 ## Zentrale starten
 
@@ -104,7 +107,23 @@ TLS muss bis zur Zentrale durchgereicht werden.
 - Ein Modellauftrag bleibt gespeichert, wenn der Agent vorübergehend offline ist.
   Nach einem Neustart wird der gewünschte Zustand erneut hergestellt.
 - „Herunterladen und starten“ verwendet eine vorhandene passende Datei wieder.
-  Standard: 2048 Kontext-Tokens und Kapazität 1; CPU ist explizit auswählbar.
+  Ohne Angabe wählt der Agent **Slots und Kontext pro Slot automatisch** aus Hardware und
+  Modell; CPU ist explizit auswählbar. Die Start-Einstellungen „Slots“ (Automatisch, 1, 2, 4, 8, 16)
+  und „Kontext pro Slot“ (Automatisch, 8k, 32k, 64k, 128k) überschreiben die Automatik.
+  Mehr Kontext oder Slots brauchen mehr Speicher; Claude Code braucht mindestens 32k pro Slot.
+  Die Slots werden auf die **Freigabe** („Gleichzeitige Anfragen auf diesem Server“ beim
+  Anmelden, Standard 1) gekappt; für mehrere Slots dort einen höheren Wert eintragen.
+
+  | Hardware | Slots | Kontext pro Slot |
+  |---|---|---|
+  | Nur CPU | Kerne / 4, 1 bis 4 | 16384 |
+  | GPU, Modell passt | je nach freiem VRAM 1 bis 16 | bis 32768 |
+  | GPU, Modell größer als VRAM | 2 | 16384 |
+  | Zu wenig RAM für das Modell | 1 | 8192 („Speicher knapp“) |
+
+  Die genauen Regeln (Reserve, KV-Cache aus den GGUF-Metadaten, mehrere GPUs mit einer Instanz je GPU,
+  Neuerkennung der Hardware) stehen in [BETRIEB.md](BETRIEB.md#automatische-profile). Der Engine-Port des
+  Agentenfensters ist standardmäßig 8082; Instanz *i* nutzt Port + *i*.
 - GPU-Treiber und die passende CPU-/CUDA-/Vulkan-Laufzeit müssen bereits installiert
   sein. Diese Version installiert keine fremden ausführbaren Dateien oder Treiber.
 - „Stoppen“ beendet nur einen vom Agenten gestarteten Prozess und bricht einen
@@ -155,11 +174,13 @@ noch nicht enthalten.
 
 Die Datenbank wird kompatibel um Management-Tabellen auf Schema 3 erweitert.
 Vor einem Update Datenbank und PKI sichern, laufende Anfragen abschließen und die
-Zentrale inklusive zugehöriger CLI aktualisieren. Alte Zentrale-Binaries mit
+Zentrale inklusive zugehöriger CLI aktualisieren, danach die Agenten ([UPGRADE.md](UPGRADE.md)). Alte Zentrale-Binaries mit
 Schema-Unterstützung bis 2 können die aktualisierte Datenbank nicht mehr öffnen.
 Bestehende direkte Agenten bleiben unterstützt. Neue Dashboard-Anmeldungen nutzen
 den ausgehenden Modus. Direkte Agenten werden nicht stillschweigend migriert.
 
-## Modellkatalog im Dashboard
+## Modellkatalog und Kennzahlen im Dashboard
 
-Bei „Server hinzufügen“ zeigt das Dashboard alle Katalogeinträge nach Klasse (Standard / Groß) mit Mindestanforderungen. Meldet der Server weniger RAM/VRAM, erscheint „Dieser Server erfüllt die Mindestanforderungen für <Modell> nicht“. Zusätzlich: Abzeichen „Speicher knapp – Profil reduziert“ und „N Instanzen (pro GPU)“. Eigene Modelle: siehe README, Abschnitt „Weitere Modelle (Modellklassen)“.
+Bei „Server hinzufügen“ zeigt das Dashboard alle Katalogeinträge nach Klasse (Standard / Groß) mit Mindestanforderungen. Meldet der Server weniger RAM/VRAM, erscheint „Dieser Server erfüllt die Mindestanforderungen für <Modell> nicht“. Eigene Modelle: siehe [README.md](README.md#weitere-modelle-modellklassen).
+
+Je Server zeigt die Serveransicht Backend, GPU, RAM, VRAM, Slots × Kontext, Aktiv/Kapazität, Wartend, Tempo (Token/s) und Engine-Version sowie die Abzeichen „Speicher knapp – Profil reduziert“ und „N Instanzen (pro GPU)“. Ein Skalierungshinweis je Modell erscheint, wenn über etwa 30 Sekunden Anfragen warten oder die Auslastung mindestens 80 % beträgt (Details: [BETRIEB.md](BETRIEB.md#überwachung)). Fehler beim Modellstart erscheinen als fester Code, siehe [FEHLERCODES.md](FEHLERCODES.md).

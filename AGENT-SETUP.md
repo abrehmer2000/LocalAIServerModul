@@ -2,9 +2,15 @@
 
 Für die Anmeldung und Modellverwaltung über den Browser siehe [DASHBOARD-SETUP.md](DASHBOARD-SETUP.md). Die folgenden Schritte beschreiben weiterhin den direkten CLI-Modus.
 
-Die Registrierung funktioniert im laufenden Gateway. Jeder Knoten hat eine eigene Geräteidentität.
+Die Registrierung funktioniert in der laufenden Zentrale. Jeder Knoten hat eine eigene Geräteidentität.
 Ein Join-Token ist zehn Minuten gültig und einmal verwendbar. Die Registrierung ist an Adresse,
-Modell, Revision und Kapazität gebunden; der Agent kann diese Angaben nicht selbst erweitern.
+Modell, Revision und Kapazität (Freigabe) gebunden; der Agent kann diese Angaben nicht selbst erweitern.
+Begriffe: [GLOSSAR.md](GLOSSAR.md). Betrieb und Wachstum: [BETRIEB.md](BETRIEB.md).
+
+Es gibt zwei Verbindungsmodi:
+
+- **direkt** (Standard von `join-token`): Die Zentrale verbindet sich per mTLS mit dem Agent-Port (`--listen`). Beide Rechner müssen sich erreichen.
+- **ausgehend** (`join-token --connection outbound`, Standard im Dashboard): Der Agent baut die Verbindung zur Zentrale selbst auf. Auf dem Agent-Rechner ist kein eingehender Port nötig, `--url` entfällt (Platzhalter `https://agent.invalid`) und `--listen` wird ignoriert. Anfragen werden über authentifizierte Verbindungen des Agents zugestellt.
 
 ## 1. Gateway einmalig vorbereiten
 
@@ -47,12 +53,15 @@ der Betriebssystemzugang und die Dateirechte schützen die Berechtigung.
   --capacity 1
 ```
 
+`--capacity` ist die **Freigabe**, also die Obergrenze der Slots (1 bis 128; Standard 1). Setzen Sie sie mindestens auf die Zahl der Slots, die der Knoten nutzen soll: Der Agent meldet seine tatsächlichen Slots, die Zentrale kappt sie auf die Freigabe. Im direkten CLI-Betrieb startet der Agent genau so viele Slots, wie die Freigabe vorgibt.
+
 Modell-Prüfsumme unter Linux: `sha256sum modell.gguf`.
 Unter PowerShell: `(Get-FileHash .\modell.gguf -Algorithm SHA256).Hash.ToLower()`.
 
 Die JSON-Ausgabe enthält den einmaligen Token. Nicht in Git, gemeinsam genutzte Logs oder Tickets übernehmen.
 Jeder Knoten bekommt eine eindeutige ID; eine widerrufene ID wird nicht wiederverwendet.
 Replikate desselben öffentlichen Modells müssen dieselbe deklarierte Revision verwenden.
+Für einen Agenten im Modus „ausgehend“ zusätzlich `--connection outbound` angeben und `--url` weglassen.
 `--model-sha256` ist für eine vom Agent gestartete Engine verpflichtend.
 
 ## 3. Modellserver registrieren
@@ -99,27 +108,31 @@ den Knoten widerrufen und mit neuer ID sowie neuem Token registrieren.
   --context-size 32768
 ```
 
-`--context-size` gilt **pro Slot** (Minimum 512). Der Gesamt-Kontext der Engine ist Slots x Wert
-(Slots = Kapazität aus der Freigabe), z. B. 2 Slots x 32768 = 65536. Mehr Kontext braucht
+`--context-size` gilt **pro Slot** (Standard 4096, erlaubt 512 bis 131072). Der Gesamt-Kontext der Engine ist Slots x Wert
+(Slots = Freigabe aus dem Join-Token), z. B. 2 Slots x 32768 = 65536. Mehr Kontext braucht
 entsprechend mehr RAM/VRAM für den KV-Cache. Claude Code benötigt mindestens 32768 pro Slot.
+Beim Umstieg von älteren Versionen siehe das Rechenbeispiel in [UPGRADE.md](UPGRADE.md#--context-size-gilt-jetzt-pro-slot).
 
-Die Engine wird mit festen Parametern gestartet: `--fit on` (GPU-Aufteilung automatisch; im CPU-Modus
-`--n-gpu-layers 0 --fit off`), `-fa on` (Flash Attention), KV-Cache `q8_0` (`--cache-type-k/v`),
-`--kv-unified` (gemeinsamer KV-Pool), `--parallel <Slots>`, `--threads`/`--threads-batch` (physische Kerne)
-und `--ctx-size` = Slots x Kontext pro Slot. Mit `--kv-unified` meldet llama-server in `/props` den gesamten
+Die Engine wird mit festen Parametern gestartet: `--fit on` (GPU-Aufteilung automatisch), `-fa on` (Flash Attention),
+KV-Cache `q8_0` (`--cache-type-k/v`; `f16`, wenn die Kopfdimension des Modells nicht durch 32 teilbar ist),
+`--kv-unified` (gemeinsamer KV-Pool), `--parallel <Slots>`, `--threads`/`--threads-batch` (physische Kerne),
+`--ctx-size` = Slots x Kontext pro Slot sowie `--jinja` und `--metrics`. Mit `--kv-unified` meldet llama-server in `/props` den gesamten
 Pool als `n_ctx`; der Agent teilt ihn durch die Slot-Zahl und meldet den garantierten Kontext pro Slot.
 Ein einzelner Slot darf bei freiem Pool mehr als diesen Wert nutzen.
 
-Im Dashboard-Modus (verwalteter Pfad) gilt ohne Angabe 8192 pro Slot. Das reicht nicht für Claude Code;
-dort muss der Kontext pro Slot auf mindestens 32768 erhöht werden. Der Wert wird nicht automatisch an den
-verfügbaren Speicher angepasst: Slots x Kontext pro Slot muss samt KV-Cache zu RAM/VRAM passen.
+Im direkten CLI-Modus ist der Wert fest: Slots x Kontext pro Slot muss samt KV-Cache zu RAM/VRAM passen, eine
+automatische Anpassung gibt es nicht. Im Dashboard-Modus (verwalteter Pfad) wählt der Agent Slots, Kontext und
+GPU-Aufteilung dagegen automatisch aus Hardware und Modell; die Tabelle steht in
+[BETRIEB.md](BETRIEB.md#automatische-profile). Claude Code braucht dort mindestens 32768 pro Slot; die Automatik
+wählt auf einer GPU, auf der das Modell Platz hat, bis zu 32768, auf CPU 16384. Reicht das nicht, den Kontext pro Slot in den
+Start-Einstellungen des Dashboards auf 32k erhöhen.
 
 
 Unter Windows entsprechend `ki-basis.exe` und einen Pfad zu `llama-server.exe` verwenden.
 Der Agent prüft die Modell-Prüfsumme und startet die Engine mit festen Argumenten ohne Shell.
-Der Engine-Port muss frei sein. Im hier beschriebenen direkten CLI-Modus gibt es keine GPU-Offload-Auswahl. Der Dashboard-Modus unterstützt CPU beziehungsweise GPU-Offload über den neuen Modellmanager.
+Der Engine-Port muss frei sein. Im hier beschriebenen direkten CLI-Modus gibt es genau eine Instanz und keine CPU/GPU-Auswahl (`--fit on`). Der Dashboard-Modus unterstützt CPU beziehungsweise GPU, mehrere GPUs mit einer Instanz je GPU (Ports Engine-Port + i) und eine automatische Neuerkennung der Hardware.
 Engine-Standardausgabe wird aus Datenschutzgründen nicht in Agent-Logs übernommen.
-Nach fünf erfolglosen Starts endet der Agent mit Fehler. Bei regulärem Beenden wird der eigene Prozessbaum gestoppt.
+Nach fünf erfolglosen Starts in Folge endet der Agent mit Fehler (Wartezeit 1, 2, 4, 8 Sekunden; ein Lauf über 10 Minuten setzt den Zähler zurück). Die Ursache erscheint als fester Code, siehe [FEHLERCODES.md](FEHLERCODES.md). Bei regulärem Beenden wird der eigene Prozessbaum gestoppt.
 
 Alternativ eine vorhandene lokale Engine verwenden: `--engine-binary` und `--model-file` weglassen.
 Dann muss der Betreiber die korrekte Modellversion sicherstellen; eine Prüfung der Gewichtsdatei ist dem Agent nicht möglich.
@@ -127,8 +140,9 @@ Die vorhandene Engine wird beim Agent-Stopp nicht beendet.
 
 ## Netz und Bereitschaft
 
-- Gateway und Agent benötigen direkten Netzwerkzugriff aufeinander. Noch kein ausgehender Tunnel/NAT-Durchstich.
-- Agent-Port nur für das Gateway freigeben. Die Engine selbst bleibt auf einer Loopback-IP.
+- **Direkter Modus**: Zentrale und Agent benötigen Netzwerkzugriff aufeinander. Den Agent-Port nur für die Zentrale freigeben.
+- **Ausgehender Modus** (`--connection outbound`): Der Agent benötigt nur ausgehendes HTTPS zur Zentrale und keinen offenen Port. Auch hier muss die Zentrale mit passendem Zertifikat erreichbar sein; ein HTTP-Proxy davor muss TLS durchreichen.
+- Die Engine selbst bleibt auf einer Loopback-IP.
 - Gegenseitige TLS-Authentifizierung ist verpflichtend, auch beim lokalen Agent-Test.
 - Nur die Gateway-Geräteidentität darf die Agent-API ansprechen; andere gültige Gerätezertifikate reichen nicht aus.
 - Alle fünf Sekunden prüft der Agent `/health` und den erwarteten Modellnamen aus `/v1/models` der Engine.
@@ -148,7 +162,7 @@ Die Trennung von kundeneigenem öffentlichem API-Zertifikat und internem Geräte
 ./bin/ki-basis audit-verify --config config.local.json
 ```
 
-Widerruf wirkt ohne Neustart auf neue Zuweisungen; bereits laufende Antworten dürfen zu Ende laufen.
+Widerruf wirkt ohne Neustart bei der nächsten Zuweisung, auch wenn `node-revoke` in einem anderen Prozess läuft (kein Zwischenspeicher); bereits laufende Antworten dürfen zu Ende laufen.
 Join-Token-Ausgabe, Anmeldung und Widerruf werden gemeinsam mit der jeweiligen Datenänderung atomar gespeichert.
 Der Audit enthält zusätzlich Bereitschaftswechsel, erkannte Heartbeat-Ausfälle und Zertifikatserneuerungen.
 CLI-Verwaltungsaktionen enthalten den vom lokalen Betriebssystem gemeldeten Benutzernamen;
@@ -170,32 +184,9 @@ python scripts/agent_smoke.py \
 ```
 
 Der Test registriert zwei Agenten nacheinander im laufenden Gateway. Beide starten echte Modellprozesse.
-Er prüft Inferenz, mTLS, Verteilung, Wiederanlauf nach Gateway-Neustart, Widerruf, Abmeldung, Prozessbeendigung und die Audit-Kette.
-Alle Prozesse laufen dabei auf einem Rechner; getrennte Rechner und Windows-Laufzeit bleiben Pilotprüfungen.
+Er prüft Inferenz auf `/v1/chat/completions` und `/v1/messages` (streamend und nicht streamend), mTLS, Verteilung, Wiederanlauf nach Gateway-Neustart, Widerruf, Abmeldung, Prozessbeendigung und die Audit-Kette. Mit `--outbound` läuft derselbe Ablauf im ausgehenden Modus ohne Agent-Listener.
+Alle Prozesse laufen dabei auf einem Rechner; getrennte Rechner und Windows-Laufzeit bleiben Pilotprüfungen. Ergebnisse und Voraussetzungen: [VALIDATION.md](VALIDATION.md#wiederholbarer-test-mit-echten-modellprozessen).
 
 ## Weitere Modelle (Modellklassen)
 
-Der Downloadkatalog ist eine feste Allowlist. Eingebaut ist nur Gemma (Klasse `standard`). Weitere Modelle trägt der Betreiber in eine lokale Datei `catalog.local.json` ein – ein JSON-Array. Pro Eintrag sind Name, Alias, Klasse (`standard` oder `gross`), Repository, Dateiname und Lizenz Pflicht; `min_ram_bytes`, `min_vram_bytes` (0 = keine Vorgabe) und `recommended_ctx_per_slot` sind optional. Das Beispiel enthält bewusst nur Platzhalterwerte:
-
-```json
-[
-  {
-    "name": "Beispielmodell 70B",
-    "alias": "beispiel-modell-70b",
-    "class": "gross",
-    "repository": "beispiel-org/beispiel-modell-GGUF",
-    "filename": "beispiel-modell-q4.gguf",
-    "quantization": "Q4 · GGUF",
-    "source": "https://huggingface.co/beispiel-org/beispiel-modell-GGUF",
-    "license": "Beispiel-Lizenz",
-    "min_ram_bytes": 68719476736,
-    "min_vram_bytes": 0,
-    "recommended_ctx_per_slot": 32768
-  }
-]
-```
-
-- Der Betreiber prüft Lizenz und Quelle selbst, bevor er einen Eintrag aufnimmt. KI-Basis verifiziert sie nicht; heruntergeladen wird nur, was auf einen festen Commit und SHA-256 aufgelöst werden kann.
-- Gateway und Agent müssen dieselbe Datei laden (`--catalog <Pfad>`; Standard: `catalog.local.json` neben der Konfiguration bzw. neben dem Agent-Zustand, eine fehlende Datei ist in Ordnung). Die Allowlist des Agenten bleibt lokal und ist damit eine Sicherheitseigenschaft: Das Gateway kann dem Agenten kein Modell aufzwingen, das dort nicht freigegeben wurde.
-- Ungültige Einträge (Repository ohne `owner/name`, Dateiname mit Pfadtrennern oder ohne `.gguf`, doppelter Alias, unbekannte Klasse, fehlende Lizenz) lassen den Start mit Fehler abbrechen.
-- Das Dashboard zeigt den Katalog nach Klasse (Standard / Groß) mit Mindestanforderungen und warnt, wenn ein Server weniger RAM/VRAM meldet.
+Der Downloadkatalog und die Datei `catalog.local.json` sind in der [README.md](README.md#weitere-modelle-modellklassen) beschrieben. Gateway und Agent müssen dieselbe Katalogdatei laden (`--catalog <Pfad>`; Standard neben der Konfiguration beziehungsweise neben `--state`).
