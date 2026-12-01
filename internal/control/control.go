@@ -227,7 +227,11 @@ func (s *Service) heartbeat(w http.ResponseWriter, r *http.Request) {
 		}
 		s.reports[n.ID] = *h.Report
 		if h.Report.State == "running" && h.Report.Slots > 0 {
-			if old, now, ok := s.pool.SetCapacity(n.ID, h.Report.Slots, h.Report.CtxPerSlot); ok && old != now {
+			old, now, ok := s.pool.SetCapacity(n.ID, h.Report.Slots, h.Report.CtxPerSlot)
+			if ok {
+				s.broker.SetCapacity(n.ID, now)
+			}
+			if ok && old != now {
 				if s.store.Append(r.Context(), audit.Event{Type: "node.capacity_changed", NodeID: n.ID, Actor: "device:" + n.ID, Outcome: "slots=" + strconv.Itoa(now)}) != nil {
 					deny(w, 503)
 					return

@@ -13,10 +13,43 @@ import (
 	"time"
 )
 
+// ErrCapacity is returned by the transport when a node already has its maximum number of in-flight jobs.
+// It signals local saturation, not a node failure; callers should not count it against the node's health.
+var ErrCapacity = errors.New("tunnel capacity exhausted")
+
+// DefaultNodeLimit is the per-node job limit used until SetCapacity is called.
+const DefaultNodeLimit = 128
+
+// AffinityHeader carries the gateway's consistent-routing hash to the agent.
+const AffinityHeader = "X-KI-Affinity"
+
+// Task is one inference request handed to an agent. Path is restricted to AllowedPath.
 type Task struct {
-	ID   string `json:"id"`
-	Body []byte `json:"body"`
+	ID       string `json:"id"`
+	Path     string `json:"path"`
+	Affinity string `json:"affinity,omitempty"`
+	Body     []byte `json:"body"`
 }
+
+// AllowedPath reports whether p is an endpoint an agent may serve.
+func AllowedPath(p string) bool { return p == "/v1/chat/completions" || p == "/v1/messages" }
+
+// ValidAffinity accepts an empty key or at most 64 hex characters.
+func ValidAffinity(a string) bool {
+	if len(a) > 64 {
+		return false
+	}
+	for _, c := range a {
+		if !(c >= '0' && c <= '9' || c >= 'a' && c <= 'f' || c >= 'A' && c <= 'F') {
+			return false
+		}
+	}
+	return true
+}
+
+// Valid checks the fields an agent or broker must not accept unvalidated.
+func (t Task) Valid() bool { return AllowedPath(t.Path) && ValidAffinity(t.Affinity) }
+
 type job struct {
 	task      Task
 	node      string
@@ -33,15 +66,27 @@ type Broker struct {
 	jobs   map[string]*job
 	queues map[string]chan *job
 	seen   map[string]time.Time
+	limits map[string]int
+}
+
+// SetCapacity sets the maximum number of in-flight jobs for a node (n <= 0 restores the default).
+func (b *Broker) SetCapacity(node string, n int) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if n <= 0 {
+		delete(b.limits, node)
+		return
+	}
+	b.limits[node] = n
 }
 
 func New() *Broker {
-	return &Broker{jobs: map[string]*job{}, queues: map[string]chan *job{}, seen: map[string]time.Time{}}
+	return &Broker{jobs: map[string]*job{}, queues: map[string]chan *job{}, seen: map[string]time.Time{}, limits: map[string]int{}}
 }
 func (b *Broker) queue(id string) chan *job {
 	q := b.queues[id]
 	if q == nil {
-		q = make(chan *job, 128)
+		q = make(chan *job, 4096)
 		b.queues[id] = q
 	}
 	return q
@@ -59,19 +104,34 @@ func (t *transport) RoundTrip(req *http.Request) (*http.Response, error) {
 	if err != nil || len(body) > 16<<20 {
 		return nil, errors.New("invalid tunnel request")
 	}
+	path := req.URL.Path
+	affinity := req.Header.Get(AffinityHeader)
+	if !AllowedPath(path) || !ValidAffinity(affinity) {
+		return nil, errors.New("tunnel path or affinity not allowed")
+	}
 	var random [16]byte
 	if _, err = rand.Read(random[:]); err != nil {
 		return nil, err
 	}
 	ctx, cancel := context.WithCancel(req.Context())
-	j := &job{task: Task{hex.EncodeToString(random[:]), body}, node: t.node, ctx: ctx, cancel: cancel, response: make(chan *http.Response, 1)}
+	j := &job{task: Task{ID: hex.EncodeToString(random[:]), Path: path, Affinity: affinity, Body: body}, node: t.node, ctx: ctx, cancel: cancel, response: make(chan *http.Response, 1)}
 	j.reader, j.writer = io.Pipe()
 	b := t.broker
 	b.mu.Lock()
-	if len(b.jobs) >= 128 {
+	limit := DefaultNodeLimit
+	if l := b.limits[t.node]; l > 0 {
+		limit = l
+	}
+	inflight := 0
+	for _, o := range b.jobs {
+		if o.node == t.node {
+			inflight++
+		}
+	}
+	if inflight >= limit {
 		b.mu.Unlock()
 		cancel()
-		return nil, errors.New("tunnel capacity exhausted")
+		return nil, ErrCapacity
 	}
 	q := b.queue(t.node)
 	b.jobs[j.task.ID] = j
@@ -82,7 +142,7 @@ func (t *transport) RoundTrip(req *http.Request) (*http.Response, error) {
 		j.task.Body = nil
 		b.mu.Unlock()
 		cancel()
-		return nil, errors.New("tunnel capacity exhausted")
+		return nil, ErrCapacity
 	}
 	b.mu.Unlock()
 	go func() {

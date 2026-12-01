@@ -58,6 +58,10 @@ func distRunner(t *testing.T, fs ...*fakeEngine) *Runner {
 		u, _ := url.Parse(f.srv.URL)
 		urls = append(urls, u)
 	}
+	return distRunner2(urls)
+}
+
+func distRunner2(urls []*url.URL) *Runner {
 	return &Runner{state: State{Identity: control.Identity{Node: config.Node{UpstreamModel: "m"}}}, upstream: urls[0], transport: &http.Transport{}, instances: func() []*url.URL { return urls }}
 }
 
@@ -76,7 +80,7 @@ func TestAffinitySticksAndHeaderStripped(t *testing.T) {
 	r := distRunner(t, a, b, c)
 	h := r.Handler()
 	for i := 0; i < 6; i++ {
-		doPost(h, "session-42")
+		doPost(h, "5e55a42")
 	}
 	hits := []int{a.count(), b.count(), c.count()}
 	nonzero := 0
@@ -133,7 +137,7 @@ func TestLeastActiveAndFailedInstanceSkipped(t *testing.T) {
 	before := a.count()
 	for i := 0; i < 4; i++ {
 		doPost(h, "")
-		doPost(h, "any-key")
+		doPost(h, "a11e")
 	}
 	if b.count() != 1 || a.count() != before+8 {
 		t.Fatal("failed instance not skipped", a.count(), b.count())
