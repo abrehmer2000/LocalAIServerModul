@@ -15,6 +15,8 @@ import (
 
 var idPattern = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,127}$`)
 
+var sha256Pattern = regexp.MustCompile(`^[a-f0-9]{64}$`)
+
 func ValidID(s string) bool { return idPattern.MatchString(s) }
 
 type Key struct {
@@ -46,8 +48,11 @@ type Config struct {
 	MaxOutputTokens  int    `json:"max_output_tokens"`
 	QueueMax         int    `json:"queue_max,omitempty"`
 	QueueWaitSeconds int    `json:"queue_wait_seconds,omitempty"`
-	Keys             []Key  `json:"keys"`
-	Nodes            []Node `json:"nodes"`
+	// QueueMaxPerKey bounds the waiters one API key may hold in one model queue, so a
+	// single key cannot fill queue_max. Default: min(queue_max, max(4, queue_max/4)).
+	QueueMaxPerKey int    `json:"queue_max_per_key,omitempty"`
+	Keys           []Key  `json:"keys"`
+	Nodes          []Node `json:"nodes"`
 }
 
 func Load(path string) (Config, error) {
@@ -83,6 +88,9 @@ func Load(path string) (Config, error) {
 	if c.QueueMax == 0 {
 		c.QueueMax = 256
 	}
+	if c.QueueMaxPerKey == 0 {
+		c.QueueMaxPerKey = min(c.QueueMax, max(4, c.QueueMax/4))
+	}
 	if c.QueueWaitSeconds == 0 {
 		// Existing configs predate the queue; the default must never exceed their timeout.
 		c.QueueWaitSeconds = min(120, c.TimeoutSeconds)
@@ -104,8 +112,8 @@ func (c Config) Validate() error {
 	if c.TimeoutSeconds < 1 || c.TimeoutSeconds > 3600 || c.MaxBodyBytes < 1 || c.MaxBodyBytes > 16<<20 || c.MaxOutputTokens < 1 || c.MaxOutputTokens > 131072 {
 		return errors.New("invalid resource limits")
 	}
-	if c.QueueMax < 0 || c.QueueMax > 100000 || c.QueueWaitSeconds < 0 || c.QueueWaitSeconds > c.TimeoutSeconds {
-		return errors.New("invalid queue limits; queue_wait_seconds must not exceed timeout_seconds")
+	if c.QueueMax < 0 || c.QueueMax > 100000 || c.QueueWaitSeconds < 0 || c.QueueWaitSeconds > c.TimeoutSeconds || c.QueueMaxPerKey < 0 || (c.QueueMax > 0 && c.QueueMaxPerKey > c.QueueMax) {
+		return errors.New("invalid queue limits; queue_wait_seconds must not exceed timeout_seconds and queue_max_per_key must not exceed queue_max")
 	}
 	if len(c.Keys) == 0 || len(c.Nodes) == 0 && c.ControlCACert == "" {
 		return errors.New("keys and either nodes or control CA required")
@@ -120,7 +128,7 @@ func (c Config) Validate() error {
 	seen := map[string]bool{}
 	hashes := map[string]bool{}
 	for _, k := range c.Keys {
-		if !ValidID(k.ID) || seen[k.ID] || !regexp.MustCompile(`^[a-f0-9]{64}$`).MatchString(k.SHA256) || hashes[k.SHA256] {
+		if !ValidID(k.ID) || seen[k.ID] || !sha256Pattern.MatchString(k.SHA256) || hashes[k.SHA256] {
 			return errors.New("invalid or duplicate key ID/hash")
 		}
 		seen[k.ID] = true
@@ -132,7 +140,7 @@ func (c Config) Validate() error {
 		if n.Connection != "" && n.Connection != "direct" && n.Connection != "outbound" {
 			return errors.New("invalid connection mode")
 		}
-		if n.ModelSHA256 != "" && !regexp.MustCompile(`^[a-f0-9]{64}$`).MatchString(n.ModelSHA256) {
+		if n.ModelSHA256 != "" && !sha256Pattern.MatchString(n.ModelSHA256) {
 			return errors.New("invalid model SHA-256")
 		}
 		if !ValidID(n.ID) || seen[n.ID] || !ValidID(n.Model) || n.UpstreamModel == "" || len(n.UpstreamModel) > 256 || n.Revision == "" || len(n.Revision) > 256 || n.Capacity < 1 || n.Capacity > 128 {
@@ -163,6 +171,9 @@ func (c Config) Timeout() time.Duration { return time.Duration(c.TimeoutSeconds)
 func (c Config) QueueLimits() (int, time.Duration) {
 	return c.QueueMax, time.Duration(c.QueueWaitSeconds) * time.Second
 }
+
+// QueueKeyLimit returns the per-API-key waiter bound; 0 means unset (the pool derives it).
+func (c Config) QueueKeyLimit() int { return c.QueueMaxPerKey }
 
 // ValidateNode applies the same transport and model checks to administrator-issued join grants.
 func ValidateNode(n Node) error {

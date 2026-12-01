@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"time"
 )
 
 type fakeStore struct {
@@ -19,11 +20,13 @@ func (f *fakeStore) Active(_ context.Context, id string) (bool, error) {
 
 func TestRevocationsCheckStoreAndStaySticky(t *testing.T) {
 	st := &fakeStore{active: map[string]bool{"n": true}}
-	var r revocations
+	now := time.Unix(1000, 0)
+	r := revocations{now: func() time.Time { return now }}
 	if !r.authorized(st, "n") {
 		t.Fatal("expected authorized")
 	}
-	st.active["n"] = false // revoked out of process: must apply on the next check
+	now = now.Add(2 * revocationCacheTTL)
+	st.active["n"] = false // revoked out of process: applies once the cache entry expires
 	if r.authorized(st, "n") {
 		t.Fatal("out-of-process revocation not applied immediately")
 	}

@@ -183,6 +183,8 @@ Eine Engine nur im privaten Netz bereitstellen und auf Gateway-Zugriff begrenzen
 Anfragen, für die gerade kein Slot frei ist, warten im Gateway statt sofort abgewiesen zu werden.
 
 - `queue_max` (Standard 256): maximale Zahl wartender Anfragen.
+- `queue_max_per_key` (Standard `max(4, queue_max/4)`, höchstens `queue_max`): maximale Zahl wartender Anfragen je API-Key und Modell; weitere Anfragen dieses Keys erhalten 429, andere Keys sind nicht betroffen. Die Warteschlange ist fair in zwei Stufen: reihum über API-Keys, dann über Benutzer (`X-User-ID`) eines Keys.
+- Fällt das letzte bereite Replikat eines Modells aus (Lease abgelaufen, nicht bereit, widerrufen), erhalten wartende Anfragen sofort 503. Ein statischer Knoten mit 3 Fehlern in Folge gilt 30 s als `unavailable`, danach darf eine Testanfrage (`half-open`) ihn wieder verwenden.
 - `queue_wait_seconds` (Standard `min(120, timeout_seconds)`): maximale Wartezeit je Anfrage.
 - Batch-Werkzeuge (z. B. der Prozesslog) senden den Header `X-Priority: background`; interaktive Anfragen werden bevorzugt.
 - 429 mit `Retry-After`: Warteschlange voll oder Wartezeit überschritten. Der Client soll später erneut versuchen.

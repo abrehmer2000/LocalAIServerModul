@@ -28,6 +28,11 @@ type Node struct {
 	ctxPerSlot  int     // 0 = unknown
 	grant       int     // administrator-granted capacity of a dynamic node; 0 = no clamp
 	tps         float64 // EWMA of generation tokens/s; 0 = unknown
+	// Health of statically configured nodes: after unhealthyAfter consecutive failures the
+	// node is skipped for unhealthyCooldown (failedUntil), then one probe request may use
+	// it (half-open); a success resets the counter.
+	consecFails int
+	probing     bool
 }
 type Pool struct {
 	mu       sync.Mutex
@@ -35,8 +40,10 @@ type Pool struct {
 	cursor   int
 	queues   map[string]*modelQueue
 	maxQueue int
-	maxWait  time.Duration
-	aff      *affinityLRU
+	// maxPerKey is the per-API-key waiter bound; 0 = derived from maxQueue (keyLimitLocked).
+	maxPerKey int
+	maxWait   time.Duration
+	aff       *affinityLRU
 }
 
 // Fallback queue limits used only when SetQueueLimits is given zero values; the real
@@ -44,6 +51,12 @@ type Pool struct {
 const (
 	fallbackMaxQueue = 256
 	fallbackMaxWait  = 120 * time.Second
+)
+
+const (
+	failBackoff       = 5 * time.Second  // skip after any failed request
+	unhealthyAfter    = 3                // consecutive failures that mark a static node unavailable
+	unhealthyCooldown = 30 * time.Second // skip time of an unavailable static node before one probe
 )
 
 func New(configs []config.Node) (*Pool, error) {
@@ -92,20 +105,14 @@ func (p *Pool) Models() []string {
 	}
 	return out
 }
-func (p *Pool) Acquire(model string) (*Node, func(bool)) {
-	return p.acquire(model, "")
-}
 
 // AcquireID reserves a specific server for a setup test with the same capacity,
 // revocation and health checks used for normal inference.
 func (p *Pool) AcquireID(id string) (*Node, func(bool)) {
-	return p.acquire("", id)
-}
-func (p *Pool) acquire(model, id string) (*Node, func(bool)) {
 	allowed := p.authorizedSnapshot()
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	return p.pickLocked(model, id, allowed, Request{}, nil)
+	return p.pickLocked("", id, allowed, Request{}, nil)
 }
 
 // authorizedSnapshot evaluates dynamic-node authorization without holding the pool lock.
@@ -132,7 +139,7 @@ func (p *Pool) pickLocked(model, id string, allowed map[*Node]bool, req Request,
 	for i := 0; i < len(p.nodes); i++ {
 		j := (p.cursor + i) % len(p.nodes)
 		n := p.nodes[j]
-		if (id == "" && n.Config.Model != model) || (id != "" && n.Config.ID != id) || (n.dynamic && (!n.ready || !now.Before(n.leaseUntil) || !allowed[n])) || n.active >= n.Config.Capacity || now.Before(n.failedUntil) || !n.fits(req.PromptTokens) || excl[n] {
+		if (id == "" && n.Config.Model != model) || (id != "" && n.Config.ID != id) || !n.usableLocked(now, allowed) || !n.fits(req.PromptTokens) || excl[n] {
 			continue
 		}
 		cands = append(cands, j)
@@ -167,6 +174,9 @@ func (p *Pool) pickLocked(model, id string, allowed map[*Node]bool, req Request,
 	}
 	n := p.nodes[best]
 	n.active++
+	if n.consecFails >= unhealthyAfter {
+		n.probing = true // half-open: exactly one probe request
+	}
 	if id == "" && req.Affinity != "" {
 		p.aff.put(req.Affinity, n.Config.ID)
 	}
@@ -176,14 +186,37 @@ func (p *Pool) pickLocked(model, id string, allowed map[*Node]bool, req Request,
 		once.Do(func() {
 			p.mu.Lock()
 			n.active--
-			if failed {
-				n.failedUntil = time.Now().Add(5 * time.Second)
+			n.probing = false
+			switch {
+			case !failed:
+				n.consecFails = 0
+			case n.dynamic:
+				n.failedUntil = time.Now().Add(failBackoff)
+			default:
+				n.consecFails++
+				n.failedUntil = time.Now().Add(failBackoff)
+				if n.consecFails >= unhealthyAfter {
+					n.failedUntil = time.Now().Add(unhealthyCooldown)
+				}
 			}
 			p.mu.Unlock()
 			p.dispatch(n.Config.Model)
 		})
 	}
 }
+
+// usableLocked reports whether the node may take a request now: dynamic nodes must be
+// ready, leased and authorized; the node needs a free slot, no active failure back-off
+// and, when half-open, no probe already in flight. p.mu must be held.
+func (n *Node) usableLocked(now time.Time, allowed map[*Node]bool) bool {
+	if n.dynamic && (!n.ready || !now.Before(n.leaseUntil) || !allowed[n]) {
+		return false
+	}
+	return n.active < n.Config.Capacity && !now.Before(n.failedUntil) && !n.probing
+}
+
+// unhealthyLocked reports whether a static node has failed unhealthyAfter times in a row.
+func (n *Node) unhealthyLocked() bool { return !n.dynamic && n.consecFails >= unhealthyAfter }
 
 // Agent reports whether the node is an enrolled KI-Basis agent (as opposed to a statically
 // configured or external engine). Agent-only headers must not be sent to other nodes.
@@ -336,15 +369,9 @@ func (p *Pool) AddDynamic(c config.Node, clientTLS *tls.Config, authorized func(
 	n.authorized = authorized
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	for _, other := range p.nodes {
-		if other.Config.ID == c.ID {
-			n.Client.CloseIdleConnections()
-			return errors.New("node ID already registered")
-		}
-		if other.Config.Model == c.Model && other.Config.Revision != c.Revision {
-			n.Client.CloseIdleConnections()
-			return errors.New("model revision conflict")
-		}
+	if err := p.checkDescriptorLocked(c); err != nil {
+		n.Client.CloseIdleConnections()
+		return err
 	}
 	p.nodes = append(p.nodes, n)
 	return nil
@@ -352,6 +379,10 @@ func (p *Pool) AddDynamic(c config.Node, clientTLS *tls.Config, authorized func(
 func (p *Pool) CheckDescriptor(c config.Node) error {
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	return p.checkDescriptorLocked(c)
+}
+
+func (p *Pool) checkDescriptorLocked(c config.Node) error {
 	for _, n := range p.nodes {
 		if n.Config.ID == c.ID {
 			return errors.New("node ID already registered")
@@ -374,8 +405,8 @@ func (p *Pool) Heartbeat(id string, ready bool, ttl time.Duration) {
 		}
 	}
 	p.mu.Unlock()
-	if ready && model != "" {
-		p.dispatch(model)
+	if model != "" {
+		p.dispatch(model) // ready: grant slots; not ready: fail waiters if no replica is left
 	}
 }
 
@@ -389,6 +420,9 @@ type Status struct {
 	Queued     int    `json:"queued"` // requests waiting for this node's model (same value for all nodes of a model; do not sum)
 	// TokensPerSecond is the node's measured generation speed (moving average), 0 = unknown.
 	TokensPerSecond float64 `json:"tokens_per_second,omitempty"`
+	// ConsecutiveFailures counts failed requests in a row of a static node; from 3 on it is
+	// "unavailable" for 30 s, then "half-open" until one probe request succeeds.
+	ConsecutiveFailures int `json:"consecutive_failures,omitempty"`
 }
 
 // Snapshot intentionally omits private addresses, credentials and certificate material.
@@ -398,13 +432,19 @@ func (p *Pool) Snapshot() []Status {
 	nodes := append([]*Node(nil), p.nodes...)
 	for _, n := range nodes {
 		state := "configured"
+		if n.unhealthyLocked() {
+			state = "half-open"
+			if now := time.Now(); now.Before(n.failedUntil) || n.probing {
+				state = "unavailable"
+			}
+		}
 		if n.dynamic {
 			state = "unavailable"
 			if n.ready && time.Now().Before(n.leaseUntil) && !time.Now().Before(n.failedUntil) {
 				state = "ready"
 			}
 		}
-		out = append(out, Status{ID: n.Config.ID, Model: n.Config.Model, Capacity: n.Config.Capacity, Active: n.active, State: state, CtxPerSlot: n.ctxPerSlot, Queued: p.queuedLocked(n.Config.Model), TokensPerSecond: n.tps})
+		out = append(out, Status{ID: n.Config.ID, Model: n.Config.Model, Capacity: n.Config.Capacity, Active: n.active, State: state, CtxPerSlot: n.ctxPerSlot, Queued: p.queuedLocked(n.Config.Model), TokensPerSecond: n.tps, ConsecutiveFailures: n.consecFails})
 	}
 	p.mu.Unlock()
 	for i, n := range nodes {

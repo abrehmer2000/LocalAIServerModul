@@ -18,6 +18,7 @@ import (
 	"localaiserver/internal/control"
 	"localaiserver/internal/gateway"
 	"localaiserver/internal/pki"
+	"localaiserver/internal/pool"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -238,14 +239,15 @@ func TestEnrollmentTLSReadinessRevocationAndRestart(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if chosen, _ := f.g.Pool().Acquire("chat"); chosen != nil {
+	if chosen, _, err := f.g.Pool().AcquireWait(context.Background(), "chat", pool.Request{}); chosen != nil || err != pool.ErrUnavailable {
 		t.Fatal("persisted node ready without heartbeat")
 	}
 	_ = fresh
 	if err = f.store.Revoke(context.Background(), n.ID, "local-os:test"); err != nil {
 		t.Fatal(err)
 	}
-	f.chat(503) // no replica ready: unavailable (gateway maps pool.ErrUnavailable to 503)
+	time.Sleep(1100 * time.Millisecond) // out-of-process revocation applies after the 1 s positive cache
+	f.chat(503)                         // no replica ready: unavailable (gateway maps pool.ErrUnavailable to 503)
 	if err = runner.Heartbeat(context.Background(), true); err == nil {
 		t.Fatal("revoked device accepted")
 	}
