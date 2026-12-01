@@ -162,16 +162,16 @@ func run() error {
 	case <-ctx.Done():
 		// Stop accepting, fail queued waiters with 503 shutting_down and let running
 		// requests finish within the drain window; whatever is left is cut off.
-		g.BeginShutdown()
-		shutdown, cancel := context.WithTimeout(context.Background(), drainTimeout(cfg))
-		defer cancel()
-		err = server.Shutdown(shutdown)
-		if err != nil {
-			_ = server.Close()
-		}
+		// Stop also waits for handlers' terminal audit events and records gateway.stopped;
+		// the deferred controller and store closes run only after it returns.
+		_, err = g.Stop(server, drainTimeout(cfg), stopGrace)
 		return err
 	}
 }
+
+// stopGrace is how long shutdown waits, after cutting off connections, for handlers to
+// write their terminal audit events before the store is closed.
+const stopGrace = 10 * time.Second
 
 // maxDrain caps how long shutdown waits for running requests.
 const maxDrain = 10 * time.Minute
