@@ -99,9 +99,8 @@ func (k faultKind) outcome() pool.Outcome {
 // agent are in use). It says nothing about the node's health, so it is neutral.
 func isCapacityError(err error) bool { return errors.Is(err, tunnel.ErrCapacity) }
 
-// fairnessKey identifies the requester for queue fairness and conversation affinity. Several
-// users commonly share one tool key and must round-robin among themselves instead of one heavy
-// user starving the others, so the key is key+user. It is built once per request.
+// fairnessKey only feeds the conversation-affinity hash (key+user, so users sharing one tool
+// key keep separate affinity). Queue fairness itself uses the event's Key and User.
 func fairnessKey(e event.Event) string { return e.KeyID + "\x00" + e.UserID }
 
 // acquire waits in the fair model queue. Requests marked "X-Priority: background" only use
@@ -339,7 +338,12 @@ func (g *Gateway) forward(w http.ResponseWriter, r *http.Request, e event.Event,
 			e.Status, e.Outcome = 413, "request_too_large" // client-side: neutral for the node
 		case errors.Is(err, tunnel.ErrInvalidRequest):
 			e.Status, e.Outcome = 400, "invalid_request"
-		case !isCapacityError(err):
+		case isCapacityError(err):
+			e.Status, e.Outcome = 429, "tunnel_capacity" // local saturation: neutral for the node
+			w.Header().Set("Retry-After", retryAfterBusy)
+			d.writeErr(w, 429, "model_busy", "No model capacity available; retry later")
+			return
+		default:
 			fault = faultTransport
 		}
 		d.writeErr(w, e.Status, e.Outcome, "Inference unavailable")

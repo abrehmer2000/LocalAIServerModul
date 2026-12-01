@@ -91,9 +91,16 @@ var anthropicBlockKeys = map[string][]string{
 	"text":        {"type", "text", "cache_control"},
 	"tool_use":    {"type", "id", "name", "input", "cache_control"},
 	"tool_result": {"type", "tool_use_id", "content", "is_error", "cache_control"},
+	// Accepted in assistant messages only (Claude Code echoes them back on later turns) and
+	// dropped before forwarding: the engine does not need earlier reasoning.
+	"thinking":          {"type", "thinking", "signature"},
+	"redacted_thinking": {"type", "data"},
 }
 
 const maxContentDepth = 3
+
+// errEmptyAfterThinking marks a message that held only thinking blocks; the caller drops it.
+var errEmptyAfterThinking = errors.New("message holds only thinking blocks")
 
 // validAnthropicContent validates a string or block array recursively. tool_result.content is
 // limited to text blocks; image/document blocks are rejected at every level.
@@ -124,6 +131,16 @@ func validAnthropicContent(raw json.RawMessage, allowed map[string]bool, depth i
 			var s string
 			if json.Unmarshal(b["text"], &s) != nil {
 				return errors.New("text block needs string text")
+			}
+		case "thinking":
+			var s string
+			if json.Unmarshal(b["thinking"], &s) != nil {
+				return errors.New("thinking block needs string thinking")
+			}
+		case "redacted_thinking":
+			var s string
+			if json.Unmarshal(b["data"], &s) != nil {
+				return errors.New("redacted_thinking block needs string data")
 			}
 		case "tool_use":
 			var s string
@@ -172,6 +189,9 @@ type aBlock struct {
 	Content      json.RawMessage `json:"content,omitempty"`
 	IsError      *bool           `json:"is_error,omitempty"`
 	CacheControl *aCache         `json:"cache_control,omitempty"`
+	Thinking     *string         `json:"thinking,omitempty"`
+	Signature    *string         `json:"signature,omitempty"`
+	Data         *string         `json:"data,omitempty"`
 }
 
 type aTool struct {
@@ -214,6 +234,16 @@ func rebuildContent(raw json.RawMessage, allowed map[string]bool, depth int) (js
 	var blocks []aBlock
 	if err := strictDecode(t, &blocks); err != nil {
 		return nil, err
+	}
+	kept := blocks[:0]
+	for _, b := range blocks { // thinking blocks are validated, then dropped
+		if b.Type != "thinking" && b.Type != "redacted_thinking" {
+			kept = append(kept, b)
+		}
+	}
+	blocks = kept
+	if len(blocks) == 0 {
+		return nil, errEmptyAfterThinking
 	}
 	for i := range blocks {
 		if blocks[i].Type != "tool_result" || len(blocks[i].Content) == 0 || isNull(blocks[i].Content) || string(bytes.TrimSpace(blocks[i].Content)) == "[]" {
@@ -267,15 +297,28 @@ func decodeAnthropic(w http.ResponseWriter, r *http.Request, c config.Config) (a
 	if strictDecode(q.fields["messages"], &msgs) != nil || len(msgs) == 0 || len(msgs) > 1024 {
 		return q, errors.New("1-1024 messages required")
 	}
-	for i, m := range msgs {
+	out := msgs[:0]
+	for _, m := range msgs {
 		if m.Role != "user" && m.Role != "assistant" {
 			return q, errors.New("role must be user or assistant")
 		}
-		c, err := rebuildContent(m.Content, map[string]bool{"text": true, "tool_use": true, "tool_result": true}, 0)
+		allowed := map[string]bool{"text": true, "tool_use": true, "tool_result": true}
+		if m.Role == "assistant" {
+			allowed["thinking"], allowed["redacted_thinking"] = true, true
+		}
+		c, err := rebuildContent(m.Content, allowed, 0)
+		if errors.Is(err, errEmptyAfterThinking) {
+			continue
+		}
 		if err != nil {
 			return q, err
 		}
-		msgs[i].Content = c
+		m.Content = c
+		out = append(out, m)
+	}
+	msgs = out
+	if len(msgs) == 0 {
+		return q, errors.New("1-1024 messages required")
 	}
 	q.fields["messages"], _ = marshalRaw(msgs)
 	if raw, ok := q.fields["system"]; ok {

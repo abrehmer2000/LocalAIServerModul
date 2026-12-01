@@ -63,17 +63,25 @@ func (g *Gateway) Wait(ctx context.Context) error {
 	}
 }
 
-// Stop runs the whole shutdown sequence: refuse new work, drain within drain, cut off what
-// is left, wait up to grace for handlers to write their terminal audit events, then record
-// gateway.stopped. The caller closes the audit store afterwards. forced reports that the
-// drain window expired or handlers did not finish within grace.
+// Stop runs the whole shutdown sequence: refuse new inference work (503 shutting_down), keep
+// the listener open for up to drain so running requests, and outbound agents delivering their
+// results, can finish, then close the server (short grace), wait up to grace for handlers to
+// write their terminal audit events and record gateway.stopped. The caller closes the audit
+// store afterwards. forced reports that the drain window expired or handlers did not finish.
 func (g *Gateway) Stop(server *http.Server, drain, grace time.Duration) (forced bool, err error) {
 	g.BeginShutdown()
 	dctx, cancel := context.WithTimeout(context.Background(), drain)
 	defer cancel()
-	err = server.Shutdown(dctx)
-	if err != nil {
+	if werr := g.Wait(dctx); werr != nil {
+		forced, err = true, werr
+	}
+	sctx, scancel := context.WithTimeout(context.Background(), grace)
+	defer scancel()
+	if serr := server.Shutdown(sctx); serr != nil {
 		forced = true
+		if err == nil {
+			err = serr
+		}
 		_ = server.Close()
 	}
 	gctx, gcancel := context.WithTimeout(context.Background(), grace)
