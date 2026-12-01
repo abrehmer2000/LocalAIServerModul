@@ -1,5 +1,7 @@
 # Geführte Einrichtung für Cloud und On-Premises
 
+Begriffe: [GLOSSAR.md](GLOSSAR.md). Betrieb nach der Einrichtung: [BETRIEB.md](BETRIEB.md).
+
 Der Assistent benötigt keine Anbieter-API. Hostinger-VPS, Hetzner-VMs,
 dedizierte Server und eigene Linux-Rechner verwenden denselben SSH-Ablauf.
 Windows- und macOS-Rechner werden mit dem lokalen Agent-Paket verbunden.
@@ -30,8 +32,9 @@ Die Zentrale führt durch fünf Schritte:
 1. **Verbindung:** Verbindungsweg, Servername und vom Agenten erreichbare
    HTTPS-Adresse der Zentrale. Loopback-Adressen müssen ausdrücklich als lokale
    Verbindung bzw. bereits eingerichteter Tunnel bestätigt werden.
-2. **Modell:** Gemma als vorhandener Katalogeintrag, CPU/GPU-Modus und bei Bedarf
-   erweiterte Einstellungen. Replikate übernehmen die vorhandene Modellrevision.
+2. **Modell:** Ein Katalogeintrag (Gemma 4 oder lokale Ergänzung), CPU/GPU-Modus und bei Bedarf
+   erweiterte Einstellungen (Freigabe, Slots, Kontext pro Slot; siehe [BETRIEB.md](BETRIEB.md)).
+   Replikate übernehmen die vorhandene Modellrevision.
 3. **Anmeldung:** Eine einmalige Verbindungsdatei erzeugen und herunterladen.
    Die Datei ist zehn Minuten gültig; eine Erneuerung ist möglich.
 4. **Einrichtung:** Auf die erste Agent-Meldung warten, Download und Modellstart
@@ -221,7 +224,8 @@ Firewalländerung, VPN-Verteilung oder Treiberinstallation.
 ## Grenzen dieses Piloten
 
 Der Ablauf ist anbieterneutral, aber nicht jede Hardware ist getestet. Der
-Downloadkatalog enthält derzeit nur Gemma. Der allgemeine Gateway-Konfigurationsweg
+Downloadkatalog enthält die Gemma-4-Familie und lokale Ergänzungen aus `catalog.local.json`
+([README.md](README.md#weitere-modelle-modellklassen)). Der allgemeine Gateway-Konfigurationsweg
 für bereits vorhandene Modell-APIs bleibt bestehen; ein grafischer Import solcher
 APIs ist noch nicht enthalten. Automatische Auswahl/Downloads signierter
 Laufzeitpakete, vollständige Windows-Systemdienste, native macOS-Intel-Pakete,

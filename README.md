@@ -1,6 +1,6 @@
 # KI-Basis – lokaler LLM-Zugang
 
-Erste Implementierung eines OpenAI-kompatiblen Gateways für getrennte Kundeninstallationen.
+OpenAI- und Anthropic-kompatibles Gateway (inklusive Claude Code) für getrennte Kundeninstallationen.
 Go, SQLite und vorhandene Inferenz-Engines; keine Usecase-Bewertung, keine Software-Lizenzprüfung, keine Telemetrie.
 
 ## Geführte Einrichtung
@@ -12,9 +12,24 @@ verwaltete SSH-Tunnel sowie Sicherung und Agent-Wiederherstellung.
 Die Unterstützung und noch vorhandenen Grenzen sind dort einzeln aufgeführt.
 Der Umfang wird jetzt eingefroren; Freigabekriterien und die nächsten Schritte stehen im [Produktionsplan](PRODUCTION-PLAN.md).
 
+## Dokumentation
+
+| Dokument | Inhalt |
+|---|---|
+| [BETRIEB.md](BETRIEB.md) | Betriebshandbuch: von einer CPU zu vielen GPUs, automatische Profile, Überwachung, Ports, Sicherung |
+| [UPGRADE.md](UPGRADE.md) | Aktualisierung von Stand 84cc728, `--context-size` pro Slot, Client-Verhalten, Rückweg |
+| [CHANGELOG.md](CHANGELOG.md) | Verhaltensänderungen seit 84cc728 |
+| [FEHLERCODES.md](FEHLERCODES.md) | Fehler der API und Fehlercodes der Agenten mit Maßnahmen |
+| [GLOSSAR.md](GLOSSAR.md) | Einheitliche Begriffe (Zentrale, Agent, Knoten, Instanz, Slot, Freigabe, …) |
+| [DASHBOARD-SETUP.md](DASHBOARD-SETUP.md), [SETUP-ASSISTENT.md](SETUP-ASSISTENT.md) | Einrichtung im Browser und per SSH |
+| [AGENT-SETUP.md](AGENT-SETUP.md) | Agenten per Kommandozeile |
+| [VALIDATION.md](VALIDATION.md), [PRODUCTION-PLAN.md](PRODUCTION-PLAN.md) | Nachweise und Freigabekriterien |
+
 ## Aktueller Umfang
 
-- `POST /v1/chat/completions`: Textnachrichten, JSON-Antworten und echtes SSE-Streaming.
+- `POST /v1/chat/completions`: Textnachrichten, Tool-Calling, JSON-Antworten und echtes SSE-Streaming.
+- `POST /v1/messages`: Anthropic Messages API (Text und Tools, streamend und nicht streamend) für Claude Code. `count_tokens` ist nicht implementiert.
+- Faire Warteschlange je Modell mit 429/503-Antworten und `Retry-After`; Batch-Priorität über `X-Priority: background`.
 - `GET /v1/models`: konfigurierte Modellnamen.
 - Bearer API-Keys, nur als SHA-256-Hash in der Konfiguration.
 - Verpflichtende pseudonyme `X-User-ID` für beide API-Endpunkte.
@@ -32,7 +47,8 @@ Das Dashboard unterstützt jetzt Serveranmeldung per Verbindungsdatei, ausgehend
 Modell-Downloads mit Fortschritt und SHA-256-Prüfung, Start/Stopp eigener Modellprozesse,
 Audit-Ansicht und einen Streaming-API-Test. Administratorrechte sind von Anwendungs-Keys getrennt.
 Die lokale Agenteneinrichtung öffnet sich per Starter im Browser. Siehe [DASHBOARD-SETUP.md](DASHBOARD-SETUP.md).
-Vollständige Benutzerkontenverwaltung, zusätzliche Downloadkataloge, Embeddings, Tool-Calling,
+Agenten wählen Slots, Kontext und GPU-Aufteilung automatisch aus ihrer Hardware (siehe [BETRIEB.md](BETRIEB.md)).
+Vollständige Benutzerkontenverwaltung, Embeddings, Bild- und Dokumenteingaben,
 signierte Systeminstaller sowie automatische GPU-Treiberinstallation und eine automatische Auswahl vertrauenswürdiger Laufzeit-Downloads fehlen noch. Vom Betreiber ausgewählte Laufzeitarchive können bereits importiert werden.
 Eine Kundenauslieferung benötigt weitere Betriebssystem-, Installations- und Sicherheitstests.
 
@@ -56,6 +72,7 @@ go build -o bin/ki-basis.exe ./cmd/ki-basis
 ## Erster echter Modellaufruf
 
 1. Eine llama.cpp-Version ab Build b8000 (oder Version 1.0.0+; ältere Laufzeiten lehnt der Import mit `runtime_too_old` ab, nicht erkennbare Versionen werden mit Warnung zugelassen) mit `llama-server` und ein dazu passendes GGUF-Modell bereitstellen.
+   Dieser Abschnitt beschreibt eine **statisch konfigurierte** Engine; für Agenten gelten [AGENT-SETUP.md](AGENT-SETUP.md) und [DASHBOARD-SETUP.md](DASHBOARD-SETUP.md).
    Modellquelle und Modelllizenz prüfen. Engine-Version und SHA-256 der Gewichte dokumentieren.
 2. Engine starten (unter Windows `llama-server.exe`):
 
@@ -147,25 +164,79 @@ Es benötigt genügend RAM für zwei Modellinstanzen. Es lädt keine Modelle her
 
 ## Claude Code anbinden
 
-Das Gateway spricht neben der OpenAI-API (`/v1/chat/completions`, inkl. Tool-Calling) auch die Anthropic Messages API (`/v1/messages`). Claude Code und andere Agenten werden so angebunden:
+Das Gateway spricht neben der OpenAI-API (`/v1/chat/completions`, inkl. Tool-Calling) auch die Anthropic Messages API (`/v1/messages`). Claude Code verwendet sie ohne Zusatzsoftware.
+
+### 1. Gateway vorbereiten
+
+Ein Listener außerhalb von Loopback verlangt TLS. Für ein Netz mit privater CA:
 
 ```sh
-export ANTHROPIC_BASE_URL=http://gateway:8080
-export ANTHROPIC_AUTH_TOKEN=<key>
-export ANTHROPIC_CUSTOM_HEADERS="X-User-ID: <id>"
+./bin/ki-basis init-tls --dir pki --host gateway.firma.intern
 ```
 
-Hinweise: `ANTHROPIC_MODEL` muss einem öffentlichen Modellnamen des Gateways entsprechen. Claude Code sendet große Prompts, daher werden pro Slot mindestens 32768 Kontext benötigt (`--context-size 32768` bzw. Kontext pro Slot im Dashboard; siehe AGENT-SETUP.md). `/v1/messages/count_tokens` ist nicht implementiert (404), `metadata` wird verworfen, Bild- und Dokumentblöcke werden abgelehnt (auch verschachtelt).
+`--host` muss der Name sein, den Claude Code verwendet. In der Konfiguration `listen` (z. B. `0.0.0.0:8443`) sowie `tls_cert` und `tls_key` setzen. `pki/ca.crt` ist die öffentliche CA-Datei, die auf die Rechner der Entwickler kopiert wird.
+
+Empfohlene Werte. Das sind inzwischen auch die Standardwerte, die Beispieldateien `examples/config*.json` setzen jedoch noch die alten Werte ausdrücklich und überschreiben sie:
+
+```json
+{
+  "timeout_seconds": 900,
+  "max_body_bytes": 8388608,
+  "max_output_tokens": 32768
+}
+```
+
+Claude Code sendet große Prompts mit vielen Werkzeugdefinitionen, daher braucht jeder Slot mindestens **32768 Token Kontext**: `--context-size 32768` beim Agent (gilt pro Slot) beziehungsweise „32k“ im Dashboard. Die Warteschlange (`queue_max`, `queue_max_per_key`, `queue_wait_seconds`) ist im Abschnitt „Last und Warteschlange“ beschrieben.
+
+### 2. Umgebung des Entwicklers
+
+```sh
+export ANTHROPIC_BASE_URL=https://gateway.firma.intern:8443
+export ANTHROPIC_AUTH_TOKEN=kb_...                 # der Key aus keygen
+export ANTHROPIC_CUSTOM_HEADERS="X-User-ID: vorname.nachname"
+export NODE_EXTRA_CA_CERTS=/pfad/zu/ca.crt         # private CA des Gateways
+export ANTHROPIC_MODEL=gemma-4-26b-a4b             # Alias aus GET /v1/models
+export ANTHROPIC_SMALL_FAST_MODEL=gemma-4-26b-a4b  # kleines Modell ebenfalls auf den Alias
+claude
+```
+
+- `ANTHROPIC_BASE_URL` ohne Pfad: Claude Code ergänzt `/v1/messages` selbst.
+- `ANTHROPIC_AUTH_TOKEN` sendet `Authorization: Bearer`. `ANTHROPIC_API_KEY` verwendet den Header `x-api-key`, den das Gateway nicht auswertet (401).
+- `ANTHROPIC_CUSTOM_HEADERS` liefert die Pflicht-Benutzer-ID. Sie muss dem Format unter „API-Vertrag“ entsprechen.
+- `NODE_EXTRA_CA_CERTS` ist nur nötig, wenn das Zertifikat von einer privaten CA stammt.
+- Alle Modellvariablen (`ANTHROPIC_MODEL`, `ANTHROPIC_SMALL_FAST_MODEL`, bei neueren Claude-Code-Versionen auch `ANTHROPIC_DEFAULT_*_MODEL`) müssen auf einen Alias zeigen, den `GET /v1/models` liefert. Andere Namen führen zu 404 `model_not_found`. Die Variablen gehören zu Claude Code; sie sind nicht Teil dieses Repositorys, und ihre Namen können sich mit der Claude-Code-Version ändern.
+
+### 3. Verhalten und Grenzen
+
+- Der **erste Aufruf kann auf CPU mehrere Minuten dauern**, weil der große System-Prompt zuerst verarbeitet werden muss. Spätere Anfragen derselben Unterhaltung profitieren vom Prompt-Cache, wenn sie auf demselben Knoten landen (Affinität). `timeout_seconds` entsprechend hoch halten.
+- Bei Auslastung wartet die Anfrage; 429 und 503 sind wiederholbar, 400 `context_too_large` nicht (der Client muss den Kontext verdichten). Details: [FEHLERCODES.md](FEHLERCODES.md).
+- `/v1/messages/count_tokens` ist nicht implementiert (404). `metadata`, `thinking`, `context_management`, `service_tier` und `top_k` werden akzeptiert und verworfen. Bild- und Dokumentblöcke werden abgelehnt (auch verschachtelt).
+- Qualität und Werkzeugnutzung hängen vom Modell ab. Tool-Aufrufe werden unverändert an die Engine weitergegeben.
+
+### 4. Batch-Werkzeuge mit niedriger Priorität
+
+Automatisierte Läufe (z. B. Prozesslog, nächtliche Auswertung) sollen interaktive Nutzer nicht verdrängen. Dafür den Header `X-Priority: background` senden; solche Anfragen nutzen nur Kapazität, auf die niemand interaktiv wartet.
+
+```sh
+curl https://gateway.firma.intern:8443/v1/messages \
+  --cacert pki/ca.crt \
+  -H "Authorization: Bearer $KI_BASIS_API_KEY" \
+  -H 'X-User-ID: batch-nachtlauf' \
+  -H 'X-Priority: background' \
+  -H 'Content-Type: application/json' \
+  -d '{"model":"gemma-4-26b-a4b","max_tokens":256,"messages":[{"role":"user","content":"Fasse den Log zusammen."}]}'
+```
 
 ## Zweiten Server anbinden
 
-Für den ersten lokalen Nachweis eine zweite Engine auf Port 8082 mit demselben Modell und Alias starten.
+Für den ersten lokalen Nachweis eine zweite Engine mit demselben Modell und Alias auf einem eigenen Port starten, z. B. 8181.
+Ports direkt oberhalb von 8081 sind ungeeignet, wenn auf demselben Rechner ein Agent läuft: Agenten starten Instanz *i* auf Engine-Port + *i* (Agentenfenster: ab 8082, CLI: ab 8081); ein belegter Port führt dort zu `external_engine_running`.
 Einen zweiten Eintrag in `nodes` ergänzen:
 
 ```json
 {
   "id": "local-02",
-  "url": "http://127.0.0.1:8082",
+  "url": "http://127.0.0.1:8181",
   "model": "gemma-4-26b-a4b",
   "upstream_model": "gemma-4-26b-a4b",
   "revision": "GLEICHE_REVISION_WIE_LOCAL_01",
@@ -198,14 +269,15 @@ Unterstützte Felder: `model`, `messages` (Text; Rollen system/developer/user/as
 `stream`, `max_tokens` oder `max_completion_tokens`, `temperature`, `top_p`, `stop`, `seed`,
 `frequency_penalty`, `presence_penalty`, `stream_options.include_usage`, `n` (nur 1), optional `user`.
 Ein gesetztes `user` muss `X-User-ID` entsprechen und wird vor der Weiterleitung entfernt.
-Unbekannte Felder werden abgewiesen. Tool-Calling, Bilder und weitere Endpunkte werden noch nicht unterstützt.
+Zusätzlich: `tools`, `tool_choice`, `parallel_tool_calls` (Tool-Calling; Rollen `tool` und `tool_calls` in Nachrichten) und `chat_template_kwargs.enable_thinking`.
+Unbekannte Felder werden abgewiesen. Bilder, Embeddings und weitere Endpunkte werden nicht unterstützt.
 Die tatsächliche Parameterunterstützung hängt außerdem von der verwendeten Engine ab.
 
 - `X-User-ID`: 1–128 ASCII-Zeichen, Buchstaben/Ziffern sowie `._:-`; Beginn mit Buchstabe/Ziffer.
 - Die Kundenanwendung muss die ID aus ihrer Anmeldung ableiten. Sie ist keine vom Gateway geprüfte Personenidentität.
 - Jede Anfrage erhält `X-Request-ID` zur Audit-Zuordnung.
 - Fehlende/falsche Keys: 401. Fehlende Benutzer-ID/ungültige Anfrage: 400. Unbekanntes Modell: 404.
-- Siehe Abschnitt "Last und Warteschlange" für 429 (Warteschlange voll/Wartezeit überschritten) und 503 `model_unavailable`.
+- Siehe Abschnitt "Last und Warteschlange" für 429 und 503 `model_unavailable`/`shutting_down`; 400 `context_too_large` bei zu langem Prompt; 499 `client_cancelled` nur im Audit. Alle Codes: [FEHLERCODES.md](FEHLERCODES.md).
 - Engine-Fehler: 502; Zeitüberschreitung vor Streambeginn: 504.
 - Bei Streamfehlern nach Antwortbeginn: Fehlerereignis ohne `[DONE]`. Keine automatische Wiederholung.
 - Kein stiller Modellwechsel. Ein öffentlicher Modellalias muss auf allen Replikaten dieselbe deklarierte Revision haben.
@@ -245,7 +317,7 @@ Siehe `IMPLEMENTATION.md` für Etappen und Grenzen.
 
 ## Standardmodell und Statusoberfläche
 
-Gewünschter Standard ist Gemma 4 26B A4B (MoE), offizielles GGUF-Profil `google/gemma-4-26B-A4B-it-qat-q4_0-gguf`.
+Gewünschter Standard ist Gemma 4 26B A4B (MoE), offizielles GGUF-Profil `google/gemma-4-26B-A4B-it-qat-q4_0-gguf`. Der Katalog enthält die ganze Gemma-4-Familie (siehe „Weitere Modelle“).
 Der Alias `gemma-4-26b-a4b` ist in Beispielen und Join-Defaults hinterlegt.
 Das hinterlegte Profil bedeutet keine erfolgte Installation und ersetzt keinen Hardwaretest.
 
@@ -266,7 +338,7 @@ Manueller Start: `./ki-basis quickstart --dir ./Daten --open-browser`.
 Der Entwicklungsbuild ist unsigniert und kann eine macOS-Freigabe erfordern.
 ## Weitere Modelle (Modellklassen)
 
-Der Downloadkatalog ist eine feste Allowlist. Eingebaut ist nur Gemma (Klasse `standard`). Weitere Modelle trägt der Betreiber in eine lokale Datei `catalog.local.json` ein – ein JSON-Array. Pro Eintrag sind Name, Alias, Klasse (`standard` oder `gross`), Repository, Dateiname und Lizenz Pflicht; `min_ram_bytes`, `min_vram_bytes` (0 = keine Vorgabe) und `recommended_ctx_per_slot` sind optional. Das Beispiel enthält bewusst nur Platzhalterwerte:
+Der Downloadkatalog ist eine feste Allowlist. Eingebaut ist die Gemma-4-Familie aus Googles offiziellen QAT-Q4_0-GGUF-Repositories: `gemma-4-e2b`, `gemma-4-e4b`, `gemma-4-12b`, `gemma-4-26b-a4b` (Klasse `standard`) und `gemma-4-31b` (Klasse `gross`, braucht eine GPU). Weitere Modelle trägt der Betreiber in eine lokale Datei `catalog.local.json` ein – ein JSON-Array. Pro Eintrag sind Name, Alias, Klasse (`standard` oder `gross`), Repository, Dateiname und Lizenz Pflicht (unbekannte Felder werden abgelehnt); `min_ram_bytes`, `min_vram_bytes` (0 = keine Vorgabe) und `recommended_ctx_per_slot` sind optional. Das Beispiel enthält bewusst nur Platzhalterwerte:
 
 ```json
 [
@@ -287,6 +359,6 @@ Der Downloadkatalog ist eine feste Allowlist. Eingebaut ist nur Gemma (Klasse `s
 ```
 
 - Der Betreiber prüft Lizenz und Quelle selbst, bevor er einen Eintrag aufnimmt. KI-Basis verifiziert sie nicht; heruntergeladen wird nur, was auf einen festen Commit und SHA-256 aufgelöst werden kann.
-- Gateway und Agent müssen dieselbe Datei laden (`--catalog <Pfad>`; Standard: `catalog.local.json` neben der Konfiguration bzw. neben dem Agent-Zustand, eine fehlende Datei ist in Ordnung). Die Allowlist des Agenten bleibt lokal und ist damit eine Sicherheitseigenschaft: Das Gateway kann dem Agenten kein Modell aufzwingen, das dort nicht freigegeben wurde.
+- Gateway und Agent müssen dieselbe Datei laden (`--catalog <Pfad>`; Standard: `catalog.local.json` neben der Konfiguration bzw. neben dem Agent-Zustand, eine fehlende Datei ist in Ordnung). Die Datei darf unter Linux und macOS nicht für Gruppe oder andere beschreibbar sein (`chmod go-w`). Die Allowlist des Agenten bleibt lokal und ist damit eine Sicherheitseigenschaft: Das Gateway kann dem Agenten kein Modell aufzwingen, das dort nicht freigegeben wurde.
 - Ungültige Einträge (Repository ohne `owner/name`, Dateiname mit Pfadtrennern oder ohne `.gguf`, doppelter Alias, unbekannte Klasse, fehlende Lizenz) lassen den Start mit Fehler abbrechen.
 - Das Dashboard zeigt den Katalog nach Klasse (Standard / Groß) mit Mindestanforderungen und warnt, wenn ein Server weniger RAM/VRAM meldet.

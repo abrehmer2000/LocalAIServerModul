@@ -1,5 +1,7 @@
 # Prüfstand – 20.10.2026
 
+> Die Abschnitte bis „Lasttest“ dokumentieren die Prüfstände vom 20. und 21.10.2026. Der Lauf mit dem aktuellen Stand vom 01.12.2026 steht unter [Wiederholbarer Test mit echten Modellprozessen](#wiederholbarer-test-mit-echten-modellprozessen).
+
 ## Ergebnis
 
 **Meilenstein 1 ist technisch nachgewiesen:** Ein trainiertes Modell liefert eine echte,
@@ -231,3 +233,30 @@ Vorher/nachher (Mock-Backend mit 2 Slots, 20 ms/Token; keine Messung mit echtem 
 
 Diese Zahlen gelten nur für das Mock-Backend und belegen das Warteschlangenverhalten, nicht die Leistung echter Hardware. Das Skript endet immer mit
 Exit-Code 0, außer es scheitert selbst.
+
+## Wiederholbarer Test mit echten Modellprozessen
+
+**Stand 01.12.2026.** `scripts/agent_smoke.py` wurde mit einem echten `llama-server` (llama.cpp master, Commit `779b413`) und dem Testmodell TinyStories 15M (siehe oben) ausgeführt, einmal im direkten und einmal im ausgehenden Modus (`--outbound`, kein Agent-Listener). **Beide Läufe sind bestanden.**
+
+Geprüft wurde in jedem Lauf:
+
+- Anmeldung zweier Agenten nacheinander ohne Neustart der Zentrale, mTLS, verwaltete Engine-Prozesse mit Modell-Prüfsumme und `--context-size 512`.
+- Inferenz über `/v1/messages` nicht streamend und streamend (Abschluss `message_stop`) sowie über `/v1/chat/completions` (streamend und nicht streamend).
+- Verteilung gleichzeitiger Anfragen auf beide Knoten.
+- Neustart der Zentrale: beide Agenten melden sich mit ihrer vorhandenen Identität zurück, erneute Inferenz auf beiden Knoten.
+- Widerruf des ersten Knotens (`node-revoke`): neue Anfragen gehen nur noch an den zweiten.
+- Geordnete Abmeldung des Agents: Bereitschaft wird zurückgenommen, die eigene Engine wird beendet.
+- Audit-Kette gültig; weder Prompt noch API-Key noch Join-Token im Audit.
+
+Grenzen: Alle Prozesse laufen auf einem Linux-Rechner mit TinyStories, nicht mit Gemma. Getrennte Rechner, GPU, mehrere Instanzen je GPU und Windows sind damit nicht nachgewiesen. Der Lauf ersetzt keine Lasttests mit echter Hardware. Ein Ergebnisprotokoll mit Prüfsummen wurde für diesen Lauf nicht in `validation/` abgelegt; `validation/agent-smoke.json` stammt vom früheren Stand.
+
+### Ausführen
+
+Voraussetzungen: gebautes Gateway (`go build -o bin/ki-basis ./cmd/ki-basis`), `llama-server` ab Build b8000 oder Version 1.0.0, Python 3 und ein GGUF-Modell (Testmodell: `python scripts/prepare_test_model.py --output work/tinystories15M.gguf`).
+
+```sh
+python scripts/agent_smoke.py --gateway bin/ki-basis --engine /pfad/llama-server --model work/tinystories15M.gguf
+python scripts/agent_smoke.py --gateway bin/ki-basis --engine /pfad/llama-server --model work/tinystories15M.gguf --outbound
+```
+
+Das Skript legt alles in einem temporären Verzeichnis an, verwendet freie Loopback-Ports, beendet alle Prozesse und gibt bei Erfolg ein JSON mit den geprüften Eigenschaften aus; bei einem Fehler endet es mit Fehlercode und zeigt die Prozess-Logs.
