@@ -39,10 +39,45 @@ func TestRuntimeEnvironmentIsMinimal(t *testing.T) {
 	if got["CUDA_DEVICE_ORDER"] != "PCI_BUS_ID" {
 		t.Error("device order not forced")
 	}
-	if !strings.HasPrefix(got[key], filepath.Dir(bin)+string(os.PathListSeparator)) || !strings.HasSuffix(got[key], "old") {
+	if !strings.HasPrefix(got[key], absDir(t, bin)+string(os.PathListSeparator)) || !strings.HasSuffix(got[key], "old") {
 		t.Errorf("library path %q", got[key])
 	}
 	if lib := runtimeEnvironment(bin, nil); len(lib) != 2 {
 		t.Errorf("empty environment: %v", lib)
+	}
+}
+
+func absDir(t *testing.T, bin string) string {
+	t.Helper()
+	d, err := filepath.Abs(filepath.Dir(bin))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return d
+}
+
+func TestRuntimeEnvironmentSkipsEmptyElements(t *testing.T) {
+	key := "LD_LIBRARY_PATH"
+	if runtime.GOOS == "windows" {
+		key = "PATH"
+	} else if runtime.GOOS == "darwin" {
+		key = "DYLD_LIBRARY_PATH"
+	}
+	sep := string(os.PathListSeparator)
+	bin := filepath.Join("rel", "llama-server")
+	dir := absDir(t, bin)
+	for in, want := range map[string]string{"": dir, "/a" + sep + sep + "/b" + sep: dir + sep + "/a" + sep + "/b"} {
+		var got string
+		for _, e := range runtimeEnvironment(bin, []string{key + "=" + in}) {
+			if v, ok := strings.CutPrefix(e, key+"="); ok {
+				got = v
+			}
+		}
+		if got != want {
+			t.Errorf("%q: got %q want %q", in, got, want)
+		}
+	}
+	if !filepath.IsAbs(dir) {
+		t.Error("prefix not absolute")
 	}
 }

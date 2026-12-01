@@ -76,8 +76,12 @@ func (r *Runner) pollOnce(ctx context.Context) error {
 	err = json.NewDecoder(io.LimitReader(resp.Body, 24<<20)).Decode(&task)
 	resp.Body.Close()
 	cancel()
-	if err != nil || len(task.ID) != 32 || len(task.Body) > 16<<20 || !task.Valid() {
+	if err != nil || len(task.ID) != 32 || len(task.Body) > 16<<20 {
 		return errors.New("outbound_invalid_task")
+	}
+	// Backward compatibility: an older gateway sends no Path; that always meant chat completions.
+	if task.Path == "" {
+		task.Path = "/v1/chat/completions"
 	}
 	workCtx, stop := context.WithTimeout(ctx, time.Hour)
 	defer stop()
@@ -103,10 +107,18 @@ func (r *Runner) pollOnce(ctx context.Context) error {
 			}
 		}
 	}()
-	output, err := r.forwardTask(workCtx, task)
 	status := 502
 	contentType := "application/json"
 	var body io.ReadCloser = io.NopCloser(bytes.NewBufferString(`{"error":"engine_unavailable"}`))
+	var output *http.Response
+	if task.Valid() {
+		output, err = r.forwardTask(workCtx, task)
+	} else {
+		// Post a 400 result instead of returning silently, so the gateway job does not hang until its timeout.
+		status = 400
+		body = io.NopCloser(bytes.NewBufferString(`{"error":"invalid_task"}`))
+		err = errors.New("invalid task")
+	}
 	if err == nil {
 		status = output.StatusCode
 		contentType = output.Header.Get("Content-Type")

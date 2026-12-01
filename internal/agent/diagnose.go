@@ -18,7 +18,8 @@ type diagRule struct {
 
 var diagRules = []diagRule{
 	{"unknown argument", management.ErrEngineTooOld, true},
-	{"invalid argument", management.ErrEngineTooOld, true},
+	// llama.cpp prints "error: invalid argument: --flag"; a bare "invalid argument" also matches CUDA runtime errors.
+	{"error: invalid argument: -", management.ErrEngineTooOld, true},
 	{"unrecognized option", management.ErrEngineTooOld, true},
 	{"unknown option", management.ErrEngineTooOld, true},
 	{"error while handling argument", management.ErrEngineTooOld, true},

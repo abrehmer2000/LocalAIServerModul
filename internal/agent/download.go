@@ -97,10 +97,12 @@ func (m *ModelManager) download(ctx context.Context, p management.Plan, path str
 		if e == nil && h == spec.SHA256 {
 			return nil
 		}
-		if e == nil {
-			_ = os.Remove(path)
+		if e != nil {
+			return errHashMismatch
 		}
-		return errHashMismatch
+		// Complete file with a wrong hash: delete it and fall through to download it once more.
+		// A mismatch of that fresh download is reported as hash_mismatch below.
+		_ = os.Remove(path)
 	}
 	part := path + ".part"
 	f, err := os.OpenFile(part, os.O_CREATE|os.O_RDWR, 0600)
@@ -203,7 +205,10 @@ func (m *ModelManager) transfer(ctx context.Context, p management.Plan, f *os.Fi
 			}
 			written, we := f.Write(buf[:n])
 			if we != nil {
-				return offset, errDiskFull
+				if isDiskFull(we) {
+					return offset, errDiskFull
+				}
+				return offset, errDownloadFailed
 			}
 			offset += int64(written)
 		}

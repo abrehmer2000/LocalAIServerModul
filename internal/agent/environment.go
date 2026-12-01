@@ -50,6 +50,9 @@ func runtimeEnvironment(binary string, environ []string) []string {
 		key = "DYLD_LIBRARY_PATH"
 	}
 	prefix := filepath.Dir(binary)
+	if abs, err := filepath.Abs(prefix); err == nil {
+		prefix = abs
+	}
 	var env []string
 	libSet := false
 	for _, value := range environ {
@@ -58,7 +61,15 @@ func runtimeEnvironment(binary string, environ []string) []string {
 			continue
 		}
 		if strings.EqualFold(name, key) {
-			value = key + "=" + prefix + string(os.PathListSeparator) + val
+			// Empty elements of a path list mean the current directory; drop them.
+			sep := string(os.PathListSeparator)
+			parts := []string{prefix}
+			for _, p := range strings.Split(val, sep) {
+				if p != "" {
+					parts = append(parts, p)
+				}
+			}
+			value = key + "=" + strings.Join(parts, sep)
 			libSet = true
 		}
 		env = append(env, value)

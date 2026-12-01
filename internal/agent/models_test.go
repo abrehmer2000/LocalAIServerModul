@@ -14,6 +14,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 )
 
@@ -30,6 +31,9 @@ func TestResumedDownloadVerifiedAndCorruptionRejected(t *testing.T) {
 		t.Fatal(e)
 	}
 	m := NewModelManager(dir, "", "http://127.0.0.1:8082", spec.ID, 1, withClient(&http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		if r.Header.Get("Range") == "" { // fresh full download after the corrupt installed file was removed
+			return &http.Response{StatusCode: 200, Header: http.Header{}, Body: io.NopCloser(bytes.NewReader(body))}, nil
+		}
 		if r.Header.Get("Range") != "bytes=5-" {
 			t.Error("missing resume")
 		}
@@ -49,9 +53,14 @@ func TestResumedDownloadVerifiedAndCorruptionRejected(t *testing.T) {
 	}
 	corrupt := bytes.Repeat([]byte("x"), len(body))
 	os.WriteFile(path, corrupt, 0600)
-	if err := m.download(context.Background(), p, path); err == nil || err.Error() != "hash_mismatch" {
-		t.Fatal("corrupt installed model accepted")
+	if err := m.download(context.Background(), p, path); err != nil {
+		t.Fatalf("corrupt installed model not re-downloaded: %v", err)
 	}
+	if actual, _ := os.ReadFile(path); !bytes.Equal(actual, body) {
+		t.Fatal("corrupt installed model not replaced")
+	}
+	os.WriteFile(path, corrupt, 0600)
+	os.Remove(path)
 	os.Remove(path)
 	os.WriteFile(path+".part", corrupt, 0600)
 	if err := m.download(context.Background(), p, path); err == nil || err.Error() != "hash_mismatch" {
@@ -129,5 +138,14 @@ func TestPortInUseChecksEveryInstancePort(t *testing.T) {
 	}
 	if !portInUse(base, 2) {
 		t.Fatal("collision on instance port base+1 not detected")
+	}
+}
+
+func TestIsDiskFull(t *testing.T) {
+	if !isDiskFull(&os.PathError{Op: "write", Err: syscall.ENOSPC}) {
+		t.Error("ENOSPC not disk full")
+	}
+	if isDiskFull(&os.PathError{Op: "write", Err: syscall.EIO}) || isDiskFull(io.ErrShortWrite) {
+		t.Error("other I/O error classified as disk full")
 	}
 }
