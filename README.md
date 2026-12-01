@@ -176,7 +176,7 @@ Ein Listener außerhalb von Loopback verlangt TLS. Für ein Netz mit privater CA
 
 `--host` muss der Name sein, den Claude Code verwendet. In der Konfiguration `listen` (z. B. `0.0.0.0:8443`) sowie `tls_cert` und `tls_key` setzen. `pki/ca.crt` ist die öffentliche CA-Datei, die auf die Rechner der Entwickler kopiert wird.
 
-Empfohlene Werte. Das sind inzwischen auch die Standardwerte, die Beispieldateien `examples/config*.json` setzen jedoch noch die alten Werte ausdrücklich und überschreiben sie:
+Empfohlene Werte. Das sind inzwischen auch die Standardwerte und die Werte in `examples/config*.json`. Ältere Konfigurationen, die die früheren Werte (180 / 1048576 / 2048) ausdrücklich setzen, überschreiben sie und müssen angepasst werden (siehe [UPGRADE.md](UPGRADE.md)):
 
 ```json
 {
