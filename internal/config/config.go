@@ -72,13 +72,13 @@ func Load(path string) (Config, error) {
 		c.Database = "data/gateway.db"
 	}
 	if c.TimeoutSeconds == 0 {
-		c.TimeoutSeconds = 180
+		c.TimeoutSeconds = 900
 	}
 	if c.MaxBodyBytes == 0 {
-		c.MaxBodyBytes = 1 << 20
+		c.MaxBodyBytes = 8 << 20
 	}
 	if c.MaxOutputTokens == 0 {
-		c.MaxOutputTokens = 2048
+		c.MaxOutputTokens = 32768
 	}
 	if c.QueueMax == 0 {
 		c.QueueMax = 256
