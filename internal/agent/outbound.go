@@ -76,7 +76,7 @@ func (r *Runner) pollOnce(ctx context.Context) error {
 	err = json.NewDecoder(io.LimitReader(resp.Body, 24<<20)).Decode(&task)
 	resp.Body.Close()
 	cancel()
-	if err != nil || len(task.ID) != 32 || len(task.Body) > 16<<20 {
+	if err != nil || len(task.ID) != 32 || len(task.Body) > 16<<20 || !task.Valid() {
 		return errors.New("outbound_invalid_task")
 	}
 	workCtx, stop := context.WithTimeout(ctx, time.Hour)
@@ -103,10 +103,7 @@ func (r *Runner) pollOnce(ctx context.Context) error {
 			}
 		}
 	}()
-	q, _ := http.NewRequestWithContext(workCtx, "POST", r.upstream.String()+"/v1/chat/completions", bytes.NewReader(task.Body))
-	q.Header.Set("Content-Type", "application/json")
-	local := &http.Client{Transport: r.transport, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-	output, err := local.Do(q)
+	output, err := r.forwardTask(workCtx, task)
 	status := 502
 	contentType := "application/json"
 	var body io.ReadCloser = io.NopCloser(bytes.NewBufferString(`{"error":"engine_unavailable"}`))

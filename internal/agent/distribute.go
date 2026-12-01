@@ -5,10 +5,13 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/json"
+	"errors"
 	"io"
+	"localaiserver/internal/tunnel"
 	"net/http"
 	"net/http/httputil"
 	"net/url"
+	"sync"
 	"sync/atomic"
 	"time"
 )
@@ -114,15 +117,58 @@ func (r *Runner) Handler() http.Handler {
 		http.Error(w, "local engine unavailable", 502)
 	}}
 	mux := http.NewServeMux()
-	mux.Handle("POST /v1/chat/completions", http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+	serve := http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		if !tunnel.ValidAffinity(req.Header.Get(affinityHeader)) {
+			http.Error(w, "invalid affinity", 400)
+			return
+		}
 		req.Body = http.MaxBytesReader(w, req.Body, 16<<20)
 		target := r.pick(req.Header.Get(affinityHeader))
 		st := r.instState(target)
 		st.active.Add(1)
 		defer st.active.Add(-1)
 		proxy.ServeHTTP(w, req.WithContext(context.WithValue(req.Context(), targetKey{}, target)))
-	}))
+	})
+	mux.Handle("POST /v1/chat/completions", serve)
+	mux.Handle("POST /v1/messages", serve)
 	return mux
+}
+
+// forwardTask runs a tunnel task through the same instance selection as the inbound handler. The returned
+// body keeps the instance's load counter held until it is closed. No client headers are forwarded.
+func (r *Runner) forwardTask(ctx context.Context, task tunnel.Task) (*http.Response, error) {
+	if !task.Valid() {
+		return nil, errors.New("task path or affinity not allowed")
+	}
+	target := r.pick(task.Affinity)
+	st := r.instState(target)
+	st.active.Add(1)
+	req, err := http.NewRequestWithContext(ctx, "POST", target.String()+task.Path, bytes.NewReader(task.Body))
+	if err != nil {
+		st.active.Add(-1)
+		return nil, err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	local := &http.Client{Transport: r.transport, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	resp, err := local.Do(req)
+	if err != nil {
+		st.active.Add(-1)
+		return nil, err
+	}
+	resp.Body = &countedBody{ReadCloser: resp.Body, done: func() { st.active.Add(-1) }}
+	return resp, nil
+}
+
+type countedBody struct {
+	io.ReadCloser
+	once sync.Once
+	done func()
+}
+
+func (c *countedBody) Close() error {
+	err := c.ReadCloser.Close()
+	c.once.Do(c.done)
+	return err
 }
 
 // Ready is true when at least one engine instance is healthy and serves the configured model alias;

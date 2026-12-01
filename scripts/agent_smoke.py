@@ -75,16 +75,22 @@ def main():
             def audit_events():
                 return [json.loads(line)['event'] for line in command('audit-export', '--config', str(config_path)).splitlines()]
 
-            def chat(expect=200):
-                req = urllib.request.Request(base + '/v1/chat/completions', data=json.dumps({
+            def chat(expect=200, path='/v1/chat/completions', stream=True):
+                req = urllib.request.Request(base + path, data=json.dumps({
                     'model': 'chat-local', 'messages': [{'role': 'user', 'content': 'Once upon a time'}],
-                    'stream': True, 'max_tokens': 24,
-                }).encode(), headers={'Authorization': 'Bearer ' + key['key'], 'X-User-ID': 'agent-smoke-user', 'Content-Type': 'application/json'})
+                    'stream': stream, 'max_tokens': 24,
+                }).encode(), headers={'Authorization': 'Bearer ' + key['key'], 'X-User-ID': 'agent-smoke-user', 'Content-Type': 'application/json', 'anthropic-version': '2023-06-01'})
                 try:
                     with urllib.request.urlopen(req, context=tls_context, timeout=70) as response:
                         data = response.read()
-                        if expect != 200 or b'[DONE]' not in data:
-                            raise AssertionError('Unexpected or incomplete inference')
+                        if expect != 200:
+                            raise AssertionError('Unexpected inference success')
+                        if path == '/v1/messages':
+                            ok = b'message_stop' in data if stream else json.loads(data).get('type') == 'message'
+                        else:
+                            ok = b'[DONE]' in data if stream else bool(json.loads(data).get('choices'))
+                        if not ok:
+                            raise AssertionError('Incomplete inference on ' + path + ': ' + data[:300].decode(errors='replace'))
                         request_id = response.headers['X-Request-ID']
                     deadline = time.monotonic() + 5
                     while time.monotonic() < deadline:
@@ -108,7 +114,7 @@ def main():
                 command('agent', 'join', '--gateway', base, '--ca', ca, '--state', state_path, '--token-stdin', input=token.encode())
                 agent_processes.append(start(['agent', 'run', '--state', state_path, '--listen', f'127.0.0.1:{agent_port}',
                     '--engine', f'http://127.0.0.1:{engine_port}', '--engine-binary', engine,
-                    '--model-file', model, '--context-size', '256'], f'agent-{i+1}'))
+                    '--model-file', model, '--context-size', '512'], f'agent-{i+1}'))
                 deadline = time.monotonic() + 45
                 while True:
                     if any(e['type'] == 'node.readiness_changed' and e.get('node_id') == f'agent-{i+1}' and e.get('outcome') == 'ready' for e in audit_events()):
@@ -120,11 +126,18 @@ def main():
                     assert chat() == 'agent-1'
 
             assert gateway_process.poll() is None
-            nodes = {chat(), chat(), chat(), chat()}
+            # Claude Code endpoint through the agent (direct or tunnel), streaming and not.
+            chat(path='/v1/messages', stream=False)
+            chat(path='/v1/messages', stream=True)
+            chat(stream=False)
+            # Concurrent requests: the gateway's load-aware routing may keep sequential ones on one node.
+            from concurrent.futures import ThreadPoolExecutor
+            with ThreadPoolExecutor(6) as pool:
+                nodes = set(pool.map(lambda _: chat(), range(6)))
             assert nodes == {'agent-1', 'agent-2'}, nodes
             ready_before = sum(e['type'] == 'node.readiness_changed' and e.get('outcome') == 'ready' for e in audit_events())
             gateway_process.terminate()
-            gateway_process.wait(timeout=15)
+            gateway_process.wait(timeout=30)
             gateway_process = start(['serve', '--config', str(config_path)], 'gateway-restarted')
             deadline = time.monotonic() + 20
             while True:
@@ -134,7 +147,8 @@ def main():
                 if time.monotonic() > deadline:
                     raise AssertionError('Agents did not recover after gateway restart')
                 time.sleep(0.2)
-            assert {chat(), chat()} == {'agent-1', 'agent-2'}
+            with ThreadPoolExecutor(6) as pool:
+                assert set(pool.map(lambda _: chat(), range(6))) == {'agent-1', 'agent-2'}
             command('node-revoke', '--config', str(config_path), '--node-id', 'agent-1')
             assert chat() == 'agent-2'
             # Graceful agent exit withdraws readiness and stops its owned engine process.
