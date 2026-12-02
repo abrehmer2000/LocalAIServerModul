@@ -234,7 +234,7 @@
       $("run-checks").classList.toggle("secondary", checked);
       $("result").textContent = checked
         ? "Prüfung abgeschlossen. Du kannst fortfahren."
-        : "Bitte die markierten Punkte beheben. Mit Zurück kannst du die Laufzeit ändern; danach erneut prüfen.";
+        : "Bitte die markierten Punkte beheben. Mit Zurück können Sie die Laufzeit ändern; danach erneut prüfen.";
     } catch (error) {
       $("result").textContent = error.message;
     } finally {
@@ -438,7 +438,7 @@
     ssh_host_key_changed:
       "Serveridentität hat sich geändert. Fingerabdruck erneut prüfen.",
     ssh_auth_failed_unlock_key:
-      "SSH-Anmeldung fehlgeschlagen. Zugang prüfen und einen verschlüsselten Schlüssel im SSH-Agenten deines Betriebssystems entsperren.",
+      "SSH-Anmeldung fehlgeschlagen. Zugang prüfen und einen verschlüsselten Schlüssel im SSH-Agenten Ihres Betriebssystems entsperren.",
     ssh_linux_required:
       "Dieser SSH-Assistent unterstützt Linux. Für Windows das lokale Agent-Paket verwenden.",
     ssh_architecture_unsupported:
@@ -560,7 +560,7 @@
   $("ssh-network").addEventListener("change", () => {
     $("ssh-network-help").textContent =
       $("ssh-network").value === "tunnel"
-        ? "Der Tunnel muss auf dem Zielserver laufen und nach dessen Neustart wieder starten. Der Manager-Tunnel verbindet nur deinen Rechner mit der Zentrale. Die Verbindung wird vor der Anmeldung auf dem Zielserver geprüft."
+        ? "Der Tunnel muss auf dem Zielserver laufen und nach dessen Neustart wieder starten. Der Manager-Tunnel verbindet nur Ihren Rechner mit der Zentrale. Die Verbindung wird vor der Anmeldung auf dem Zielserver geprüft."
         : "Der Zielserver muss die HTTPS-Adresse selbst erreichen, direkt oder über ein bereits eingerichtetes VPN. Zertifikate werden geprüft. Netzwerk und Firewall werden nicht automatisch verändert.";
   });
   $("remote-form").addEventListener("submit", async (event) => {

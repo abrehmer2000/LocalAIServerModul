@@ -16,6 +16,11 @@ KB.register("keys", (ctx) => {
     Object.assign(node, attrs);
     return node;
   };
+  const checkRow = (box, text) => {
+    const row = el("label", " " + text, { className: "check-label" });
+    row.prepend(box);
+    return row;
+  };
   const owner = el("input", "", { id: "key-owner", maxLength: 128, placeholder: "Besitzer, z. B. team-a" });
   const admin = el("input", "", { id: "key-admin", type: "checkbox" });
   const create = el("button", "Schlüssel erstellen", { type: "submit" });
@@ -122,8 +127,7 @@ KB.register("keys", (ctx) => {
   form.append(
     el("label", "Besitzer", { htmlFor: "key-owner" }),
     owner,
-    el("label", "Administratorschlüssel", { htmlFor: "key-admin" }),
-    admin,
+    checkRow(admin, "Administratorschlüssel"),
     create,
   );
   const heading = el("div", "", { className: "panel-heading" });

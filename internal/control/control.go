@@ -47,6 +47,7 @@ type Service struct {
 	authority   *pki.Authority
 	clientTLS   *tls.Config
 	mu          sync.Mutex
+	overviewAt  sync.Map // key id -> time of the last audited overview read
 	states      map[string]bool
 	seen        map[string]time.Time
 	warned      map[string]bool

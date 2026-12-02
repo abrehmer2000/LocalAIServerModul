@@ -570,9 +570,17 @@ button:disabled {
   align-items: start;
   gap: 10px;
 }
+.check-label {
+  align-items: center;
+  font-weight: 400;
+}
 .check-label input {
   width: auto;
-  margin-top: 5px;
+  margin: 0;
+  padding: 0;
+}
+.pre-line {
+  white-space: pre-line;
 }
 .choice-card {
   padding: 18px;

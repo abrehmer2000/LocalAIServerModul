@@ -100,7 +100,7 @@ KB.register("nodes", (ctx) => {
       if (!data.nodes.length) {
         byId("nodes").className = "empty";
         byId("nodes").textContent =
-          "Noch keine Modellserver angemeldet. Öffne unten „Server hinzufügen“.";
+          "Noch keine Modellserver angemeldet. Öffnen Sie unten „Server hinzufügen“.";
       }
       for (const node of data.nodes) {
         const row = document.createElement("div");
@@ -140,7 +140,7 @@ KB.register("nodes", (ctx) => {
               : node.ctx_per_slot > 0
                 ? ctxLabel(node.ctx_per_slot) + " pro Slot"
                 : dash),
-          "Aktiv/Kapazität: " + node.active + " / " + node.capacity,
+          "Freigabe " + node.capacity + ", genutzt " + node.active + " (Engine-Slots)",
           "Wartend: " + (node.queued || 0),
           "Tempo: " +
             (node.tokens_per_second > 0
@@ -204,7 +204,7 @@ KB.register("nodes", (ctx) => {
     container.className = "device-grid";
     if (!data.devices.length)
       container.textContent =
-        "Noch keine Server angemeldet. Beginne mit „Server hinzufügen“.";
+        "Noch keine Server angemeldet. Beginnen Sie mit „Server hinzufügen“.";
     for (const device of data.devices) {
       const card = document.createElement("article");
       card.className = "device-card";
@@ -213,6 +213,7 @@ KB.register("nodes", (ctx) => {
       card.append(title);
       const info = document.createElement("p");
       const report = device.report || {};
+      const liveNode = data.nodes.find((n) => n.id === device.id);
       info.textContent =
         device.model +
         " · " +
@@ -241,9 +242,9 @@ KB.register("nodes", (ctx) => {
       const state = document.createElement("p");
       state.textContent = device.revoked
         ? "Zugang gesperrt"
-        : states[report.state] || "Warte auf Agentenmeldung";
+        : states[report.state] || (liveNode?.state === "ready" ? "Bereit (Direktbetrieb)" : "Warte auf Agentenmeldung");
       card.append(state);
-      if (!device.revoked && device.connection === "outbound") {
+      if (!device.revoked && device.connection === "outbound" && liveNode?.state !== "ready") {
         const resume = document.createElement("button");
         resume.type = "button";
         resume.className = "secondary";
@@ -491,7 +492,7 @@ KB.register("nodes", (ctx) => {
     byId("nodes").replaceChildren();
     byId("nodes").className = "empty";
     byId("nodes").textContent =
-      "Verbinde dich mit dem Gateway, um die registrierten Knoten zu sehen.";
+      "Verbinden Sie sich mit dem Gateway, um die registrierten Knoten zu sehen.";
     byId("refresh").disabled = true;
     byId("managed-devices").replaceChildren();
   });

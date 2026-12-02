@@ -40,7 +40,7 @@ KB.register("network", (ctx) => {
   }
   function hostBox(host, checked) {
     const box = el("input", "", { type: "checkbox", value: host, checked });
-    const label = el("label", " " + host, { className: "net-host" });
+    const label = el("label", " " + host, { className: "check-label net-host" });
     label.prepend(box);
     return label;
   }
@@ -65,6 +65,7 @@ KB.register("network", (ctx) => {
       parts.push(download);
     }
     result.replaceChildren(...parts);
+    document.dispatchEvent(new CustomEvent("network-changed", { detail: view }));
   }
   function saveCA() {
     const link = el("a", "", {
@@ -103,8 +104,11 @@ KB.register("network", (ctx) => {
   const heading = el("div", "", { className: "panel-heading" });
   heading.append(el("h2", "Im Netzwerk freigeben"));
   form.append(
-    el("label", " Zentrale im Netzwerk freigeben", { htmlFor: "net-exposed" }),
-    exposed,
+    (() => {
+      const row = el("label", " Zentrale im Netzwerk freigeben", { className: "check-label" });
+      row.prepend(exposed);
+      return row;
+    })(),
     el("label", "Port", { htmlFor: "net-port" }),
     port,
     el("p", "Hosts im Zertifikat (IP-Adressen oder Namen, unter denen Clients die Zentrale erreichen):"),

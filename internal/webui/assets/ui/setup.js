@@ -24,6 +24,12 @@ KB.register("setup", (ctx) => {
   function catalogProfile(alias) {
     return (S.latestOverview?.catalog || []).find((p) => p.alias === alias);
   }
+  // The reported server the catalog is judged against: the one being set up, else any with a report.
+  function referenceReport() {
+    const devices = S.latestOverview?.devices || [];
+    const d = devices.find((x) => x.id === S.setupNode && x.report?.os) || devices.find((x) => x.report?.os && !x.revoked);
+    return d?.report || null;
+  }
   function renderCatalog() {
     const box = byId("model-catalog");
     if (!box) return;
@@ -42,6 +48,8 @@ KB.register("setup", (ctx) => {
         const req = [];
         if (p.min_ram_bytes) req.push("RAM ≥ " + gib(p.min_ram_bytes));
         if (p.min_vram_bytes) req.push("VRAM ≥ " + gib(p.min_vram_bytes));
+        const ref = referenceReport();
+        const fit = ref ? (modelFitWarning(p, ref) ? " · zu groß" : " · passt") : "";
         b.textContent =
           p.name +
           " (" +
@@ -49,7 +57,8 @@ KB.register("setup", (ctx) => {
           ")" +
           (req.length ? " · " + req.join(", ") : "") +
           " · Lizenz: " +
-          p.license;
+          p.license +
+          fit;
         b.addEventListener("click", () => {
           byId("server-model").value = p.alias;
           updateModelWarning();
@@ -57,6 +66,13 @@ KB.register("setup", (ctx) => {
         box.append(b);
       }
     }
+  }
+  // CPU-only servers start with a small model unless the model field was edited.
+  function preselectModel() {
+    const ref = referenceReport();
+    const field = byId("server-model");
+    if (!ref || ref.gpu || S.modelTouched || S.setupStep > 1) return;
+    if (field.value === "gemma-4-26b-a4b") field.value = "gemma-4-e4b";
   }
   function updateModelWarning() {
     const el = byId("model-warning");
@@ -94,16 +110,35 @@ KB.register("setup", (ctx) => {
     byId("enroll-summary").textContent =
       byId("server-name").value + " · " + byId("server-model").value;
   }
+  const isLoopbackURL = (u) => {
+    try {
+      return ["127.0.0.1", "localhost", "[::1]"].includes(new URL(u).hostname);
+    } catch {
+      return false;
+    }
+  };
+  // Pre-fills the central address from the network panel until the user typed one.
+  function suggestAddress() {
+    const view = S.networkView;
+    const field = byId("gateway-address");
+    if (!view || S.addressTouched || S.setupNode) return;
+    const urls = view.urls || [];
+    const local = byId("connection-kind").value === "local";
+    const pick = local ? urls.find(isLoopbackURL) || "https://127.0.0.1:" + view.port : urls.find((u) => !isLoopbackURL(u)) || "";
+    field.value = pick;
+    byId("loopback-ack").checked = local && !!pick;
+    updateConnectionHelp();
+  }
   function updateConnectionHelp() {
     const kind = byId("connection-kind").value;
     byId("connection-help").textContent =
       kind === "ssh"
-        ? "Öffne den KI-Basis-Manager auf deinem Rechner und wähle „Anderen Linux-Server über SSH einrichten“. Zugang und Laufzeitpaket werden dort ausgewählt; die Verbindungsdatei erstellst du hier im nächsten Schritt."
+        ? "Öffnen Sie den KI-Basis-Manager auf Ihrem Rechner und wählen Sie „Anderen Linux-Server über SSH einrichten“. Zugang und Laufzeitpaket werden dort ausgewählt; erstellen Sie die Verbindungsdatei hier im nächsten Schritt."
         : kind === "headless"
           ? "Cloud-VM oder eigener Linux-Server: Das Agent-Paket einmalig über SSH oder Cloud-init starten. Danach erfolgt die Einrichtung im Browser. Alternativ den SSH-Assistenten im KI-Basis-Manager verwenden."
           : kind === "local"
-            ? "Öffne das Agent-Paket auf dem Rechner der Zentrale. Die Laufzeit wird im Agent-Assistenten geprüft."
-            : "Öffne das Agent-Paket auf dem gewünschten Windows-, Linux- oder macOS-Rechner. Der Agent verbindet sich ausgehend; ein öffentlich erreichbarer Agent-Port ist nicht nötig.";
+            ? "Öffnen Sie das Agent-Paket auf dem Rechner der Zentrale. Die Laufzeit wird im Agent-Assistenten geprüft."
+            : "Öffnen Sie das Agent-Paket auf dem gewünschten Windows-, Linux- oder macOS-Rechner. Der Agent verbindet sich ausgehend; ein öffentlich erreichbarer Agent-Port ist nicht nötig.";
     let loopback = false;
     try {
       loopback = ["127.0.0.1", "localhost", "[::1]"].includes(
@@ -166,9 +201,22 @@ KB.register("setup", (ctx) => {
   byId("server-back").addEventListener("click", () =>
     showServerStep(Math.max(0, S.setupStep - 1)),
   );
-  byId("server-model").addEventListener("input", updateModelWarning);
-  byId("connection-kind").addEventListener("change", updateConnectionHelp);
-  byId("gateway-address").addEventListener("input", updateConnectionHelp);
+  byId("server-model").addEventListener("input", (e) => {
+    if (e.isTrusted) S.modelTouched = true;
+    updateModelWarning();
+  });
+  byId("connection-kind").addEventListener("change", () => {
+    updateConnectionHelp();
+    suggestAddress();
+  });
+  byId("gateway-address").addEventListener("input", (e) => {
+    if (e.isTrusted) S.addressTouched = true;
+    updateConnectionHelp();
+  });
+  document.addEventListener("network-changed", (e) => {
+    S.networkView = e.detail;
+    suggestAddress();
+  });
   byId("setup-renew").addEventListener("click", () => showServerStep(2));
   byId("setup-start").addEventListener("click", async () => {
     byId("setup-start").disabled = true;
@@ -285,10 +333,12 @@ KB.register("setup", (ctx) => {
   ctx.modelFitWarning = modelFitWarning;
   ctx.setup = { showStep: showServerStep, update: updateSetup };
   ctx.on("admin", (data) => {
+    preselectModel();
     renderCatalog();
     updateModelWarning();
     updateSetup(data);
-    if (!byId("gateway-address").value && location.protocol === "https:")
+    suggestAddress();
+    if (!byId("gateway-address").value && !S.networkView && location.protocol === "https:")
       byId("gateway-address").value = location.origin;
   });
   ctx.on("clear", () => {

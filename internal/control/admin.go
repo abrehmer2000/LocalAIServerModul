@@ -85,14 +85,27 @@ func (s *Service) overview(w http.ResponseWriter, r *http.Request) {
 			},
 		)
 	}
-	e := event.FromContext(r.Context())
-	e.Type = "admin.overview_viewed"
-	e.Status = 200
-	if s.store.Append(r.Context(), e) != nil {
+	if !s.auditOverview(r) {
 		deny(w, 503)
 		return
 	}
 	respond(w, 200, map[string]any{"devices": out, "nodes": s.pool.Snapshot(), "catalog": catalog.List()})
+}
+
+// overviewAuditInterval bounds audit noise: dashboards poll the overview every few seconds.
+const overviewAuditInterval = time.Minute
+
+// auditOverview records the first overview read per key and minute; false means the audit store failed.
+func (s *Service) auditOverview(r *http.Request) bool {
+	e := event.FromContext(r.Context())
+	now := time.Now()
+	if last, ok := s.overviewAt.Load(e.KeyID); ok && now.Sub(last.(time.Time)) < overviewAuditInterval {
+		return true
+	}
+	s.overviewAt.Store(e.KeyID, now)
+	e.Type = "admin.overview_viewed"
+	e.Status = 200
+	return s.store.Append(r.Context(), e) == nil
 }
 
 func (s *Service) enroll(w http.ResponseWriter, r *http.Request) {

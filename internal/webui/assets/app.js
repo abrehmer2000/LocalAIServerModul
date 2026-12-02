@@ -175,11 +175,11 @@ window.KB = {
   const errorMessages = {
     admin_required: "Dieser Zugang hat keine Administratorrechte.",
     gateway_certificate_host_mismatch:
-      "Die Gateway-Adresse passt nicht zum Zertifikat. Verwende eine im Zertifikat enthaltene Adresse.",
+      "Die Gateway-Adresse passt nicht zum Zertifikat. Verwenden Sie eine im Zertifikat enthaltene Adresse.",
     node_or_revision_conflict:
       "Servername bereits vorhanden oder Modellversion stimmt nicht mit vorhandenen Replikaten überein.",
     enrollment_not_created:
-      "Anmeldung nicht erstellt. Verwende einen neuen Servernamen.",
+      "Anmeldung nicht erstellt. Verwenden Sie einen neuen Servernamen.",
     catalog_unreachable:
       "Modellquelle nicht erreichbar. Netzwerkzugang der Zentrale prüfen.",
     catalog_access_required:
