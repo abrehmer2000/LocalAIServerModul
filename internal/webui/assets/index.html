@@ -6,6 +6,15 @@
     <title>KI-Basis · Lokale KI</title>
     <link rel="stylesheet" href="/style.css" />
     <script src="/app.js" defer></script>
+    <script src="/ui/scaling.js" defer></script>
+    <script src="/ui/nodes.js" defer></script>
+    <script src="/ui/setup.js" defer></script>
+    <script src="/ui/audit.js" defer></script>
+    <script src="/ui/backup.js" defer></script>
+    <script src="/ui/apitest.js" defer></script>
+    <script src="/ui/keys.js" defer></script>
+    <script src="/ui/network.js" defer></script>
+    <script src="/ui/clients.js" defer></script>
   </head>
   <body>
     <header>
@@ -408,6 +417,9 @@
         <p id="test-message" role="status"></p>
         <pre id="test-answer"></pre>
       </section>
+      <section class="panel" id="keys-panel" hidden></section>
+      <section class="panel" id="network-panel" hidden></section>
+      <section class="panel" id="clients-panel" hidden></section>
       <section class="api-section">
         <div>
           <div class="eyebrow">API ZUERST</div>
