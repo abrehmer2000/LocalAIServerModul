@@ -4,12 +4,15 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"fmt"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -94,9 +97,11 @@ func TestSuperviseStableRunResetsCrashCounter(t *testing.T) {
 
 // One of two instances fails deterministically: the node keeps running with the other one.
 func TestOneDeadInstanceKeepsRemainingRunning(t *testing.T) {
-	bin, _ := scriptEngine(t, `case " $* " in *" --port 18081 "*) echo "failed to load model" >&2; exit 1;; esac
-exec sleep 30`)
-	// Instance ports are base and base+1: the second instance (18081) fails deterministically.
+	// Instance ports are base and base+1: the second instance fails deterministically.
+	base := freeEngineURL(t)
+	basePort, _ := strconv.Atoi(base[strings.LastIndex(base, ":")+1:])
+	bin, _ := scriptEngine(t, fmt.Sprintf(`case " $* " in *" --port %d "*) echo "failed to load model" >&2; exit 1;; esac
+exec sleep 30`, basePort+1))
 	dir := t.TempDir()
 	body := []byte("fixture model")
 	sum := sha256.Sum256(body)
@@ -105,7 +110,7 @@ exec sleep 30`)
 	gpu := Hardware{RAMBytes: 64 << 30, VRAMBytes: 48 << 30, GPU: "2x GPU", PhysicalCores: 8, Backend: engine.BackendCUDA,
 		GPUs: []GPU{{Name: "a", VRAMBytes: 24 << 30}, {Name: "b", VRAMBytes: 24 << 30}}}
 	pol := fastPolicy()
-	m := NewModelManager(dir, bin, "http://127.0.0.1:18080", catalog.DefaultAlias, 0,
+	m := NewModelManager(dir, bin, base, catalog.DefaultAlias, 0,
 		withDetect(func() Hardware { return gpu }), withPolicy(func(p *policy) { *p = pol }))
 	defer m.Close()
 	m.ExistingModel = model
@@ -146,7 +151,7 @@ func TestAllInstancesFailingReportsDiagnosedCode(t *testing.T) {
 	sum := sha256.Sum256(body)
 	model := filepath.Join(dir, "m.gguf")
 	os.WriteFile(model, body, 0600)
-	m := NewModelManager(dir, bin, "http://127.0.0.1:18090", catalog.DefaultAlias, 0,
+	m := NewModelManager(dir, bin, freeEngineURL(t), catalog.DefaultAlias, 0,
 		withDetect(func() Hardware { return Hardware{RAMBytes: 64 << 30, PhysicalCores: 8, Backend: engine.BackendCPU} }),
 		withPolicy(func(p *policy) { *p = fastPolicy() }))
 	defer m.Close()
@@ -224,4 +229,16 @@ func TestDownloadStallIsAbortedAndRetried(t *testing.T) {
 	if got, _ := os.ReadFile(path); string(got) != string(body) {
 		t.Fatal("download incomplete")
 	}
+}
+
+// freeEngineURL returns an engine URL on a port that is free right now, so parallel test
+// runs do not see each other's engines as "external_engine_running".
+func freeEngineURL(t *testing.T) string {
+	t.Helper()
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+	return "http://" + l.Addr().String()
 }
