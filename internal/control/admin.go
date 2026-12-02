@@ -35,13 +35,7 @@ func randomID(prefix string) string {
 // AdminHandler must be wrapped in gateway.Admin; it never authenticates ordinary API keys itself.
 func (s *Service) AdminHandler() http.Handler {
 	mux := http.NewServeMux()
-	mux.HandleFunc("GET /admin/overview", s.overview)
-	mux.HandleFunc("POST /admin/enroll", s.enroll)
-	mux.HandleFunc("POST /admin/nodes/{id}/test", s.testNode)
-	mux.HandleFunc("POST /admin/nodes/{id}/action", s.action)
-	mux.HandleFunc("POST /admin/nodes/{id}/revoke", s.revoke)
-	mux.HandleFunc("GET /admin/audit", s.recentAudit)
-	mux.HandleFunc("GET /admin/backup", s.backup)
+	s.adminRoutes(mux)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if event.FromContext(r.Context()).Actor == "" {
 			deny(w, 403)
@@ -50,6 +44,7 @@ func (s *Service) AdminHandler() http.Handler {
 		mux.ServeHTTP(w, r)
 	})
 }
+
 func (s *Service) overview(w http.ResponseWriter, r *http.Request) {
 	devices, err := s.store.Devices(r.Context())
 	if err != nil {
@@ -102,7 +97,7 @@ func (s *Service) enroll(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	u, err := url.Parse(in.Gateway)
-	if err != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil || u.Path != "" || u.RawQuery != "" || u.Fragment != "" {
+	if err != nil || !validGatewayURL(u) {
 		deny(w, 400)
 		return
 	}
@@ -115,7 +110,7 @@ func (s *Service) enroll(w http.ResponseWriter, r *http.Request) {
 		in.Model = catalog.DefaultAlias
 	}
 	if in.Revision == "" {
-		in.Revision = "catalog-gemma4-q4_0-v1"
+		in.Revision = defaultRevision
 	}
 	if in.Capacity == 0 {
 		in.Capacity = 1
@@ -146,7 +141,7 @@ func (s *Service) action(w http.ResponseWriter, r *http.Request) {
 		Slots  int    `json:"slots"`
 		Ctx    int    `json:"ctx_per_slot"`
 	}
-	if decode(w, r, &in) != nil || in.Slots < 0 || in.Slots > management.MaxSlots || (in.Ctx != 0 && (in.Ctx < management.MinCtxPerSlot || in.Ctx > management.MaxCtxPerSlot)) || (in.Action != "download" && in.Action != "start" && in.Action != "stop") || (in.GPU != "" && in.GPU != "auto" && in.GPU != "cpu") {
+	if decode(w, r, &in) != nil || !validAction(in.Action, in.GPU, in.Slots, in.Ctx) {
 		deny(w, 400)
 		return
 	}
@@ -235,9 +230,33 @@ func (s *Service) recentAudit(w http.ResponseWriter, r *http.Request) {
 	respond(w, 200, records)
 }
 
+// defaultRevision is the revision of the built-in catalog model, used when enrollment names none.
+const defaultRevision = "catalog-gemma4-q4_0-v1"
+
+// validGatewayURL accepts only a bare https origin; anything else could smuggle credentials or paths into enrollment files.
+func validGatewayURL(u *url.URL) bool {
+	return u.Scheme == "https" && u.Hostname() != "" && u.User == nil && u.Path == "" && u.RawQuery == "" && u.Fragment == ""
+}
+
+// validAction bounds a model action request; ctx 0 means "keep the node's current value".
+func validAction(action, gpu string, slots, ctx int) bool {
+	validCtx := ctx == 0 || (ctx >= management.MinCtxPerSlot && ctx <= management.MaxCtxPerSlot)
+	validName := action == "download" || action == "start" || action == "stop"
+	validGPU := gpu == "" || gpu == "auto" || gpu == "cpu"
+	return slots >= 0 && slots <= management.MaxSlots && validCtx && validName && validGPU
+}
+
 // validReport accepts bounded metadata only; arbitrary engine text is never stored.
 func validReport(r management.Report) bool {
-	return management.ValidState(r.State) && management.ValidError(r.Error) && len(r.GPU) <= 512 && r.VRAMBytes <= 1<<50 && r.RAMBytes <= 1<<50 && r.Instances >= 0 && r.Instances <= 16 && r.FreeBytes <= 1<<60 && len(r.OS) < 32 && len(r.Arch) < 32 && r.CPUs >= 0 && r.CPUs <= 65536 && len(r.Generation) < 128 && r.Downloaded >= 0 && r.Total >= 0 && (r.SHA256 == "" || len(r.SHA256) == 64) && validProfile(r)
+	knownCodes := (management.ValidState(r.State) || r.State == stateUnknown) &&
+		(management.ValidError(r.Error) || r.Error == errorUnknown)
+	return knownCodes && validBounds(r) && validProfile(r)
+}
+
+func validBounds(r management.Report) bool {
+	return len(r.GPU) <= 512 && r.VRAMBytes <= 1<<50 && r.RAMBytes <= 1<<50 && r.Instances >= 0 && r.Instances <= 16 &&
+		r.FreeBytes <= 1<<60 && len(r.OS) < 32 && len(r.Arch) < 32 && r.CPUs >= 0 && r.CPUs <= 65536 &&
+		len(r.Generation) < 128 && r.Downloaded >= 0 && r.Total >= 0 && (r.SHA256 == "" || len(r.SHA256) == 64)
 }
 
 func validProfile(r management.Report) bool {

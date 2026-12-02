@@ -9,6 +9,7 @@ import (
 
 	"localaiserver/internal/engine"
 	"localaiserver/internal/management"
+	"localaiserver/internal/runtimes"
 )
 
 // RunEngine uses fixed arguments, never a shell, and stops the owned process tree on cancellation.
@@ -35,7 +36,7 @@ func (r *Runner) RunEngine(ctx context.Context, binary, model string, contextSiz
 	if port == "" || contextSize < management.MinCtxPerSlot || contextSize > management.MaxCtxPerSlot {
 		return errors.New("engine port and valid context size required")
 	}
-	if known, err := checkEngineVersion(ctx, binary); err != nil {
+	if known, err := runtimes.CheckBinary(ctx, binary, RuntimeEnvironment(binary)); err != nil {
 		if ctx.Err() != nil {
 			return nil
 		}
