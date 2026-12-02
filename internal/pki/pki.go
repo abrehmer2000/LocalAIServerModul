@@ -86,6 +86,14 @@ func Load(certPath, keyPath string) (*Authority, error) {
 
 // Sign issues a client or gateway certificate for the CSR bound to id and host.
 func (a *Authority) Sign(csrPEM []byte, id, host string, gateway bool) ([]byte, error) {
+	if host == "" {
+		return a.SignHosts(csrPEM, id, nil, gateway)
+	}
+	return a.SignHosts(csrPEM, id, []string{host}, gateway)
+}
+
+// SignHosts is Sign for several subject alternative names; IPs and DNS names may be mixed.
+func (a *Authority) SignHosts(csrPEM []byte, id string, hosts []string, gateway bool) ([]byte, error) {
 	block, _ := pem.Decode(csrPEM)
 	if block == nil {
 		return nil, errors.New("invalid CSR")
@@ -110,11 +118,11 @@ func (a *Authority) Sign(csrPEM []byte, id, host string, gateway bool) ([]byte, 
 		ExtKeyUsage:           []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth, x509.ExtKeyUsageServerAuth},
 		BasicConstraintsValid: true,
 	}
-	if host != "" {
+	for _, host := range hosts {
 		if ip := net.ParseIP(host); ip != nil {
-			c.IPAddresses = []net.IP{ip}
-		} else {
-			c.DNSNames = []string{host}
+			c.IPAddresses = append(c.IPAddresses, ip)
+		} else if host != "" {
+			c.DNSNames = append(c.DNSNames, host)
 		}
 	}
 	if gateway {

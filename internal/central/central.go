@@ -56,6 +56,7 @@ func Run(ctx context.Context, o Options) error {
 		return fmt.Errorf("central: assemble: %w", err)
 	}
 	defer c.close()
+	c.managed = o.Dir != ""
 	outcome := "configuration_loaded"
 	if o.Dir != "" {
 		outcome = "local_preview"
@@ -68,7 +69,7 @@ func recordUIPort(ctx context.Context, st *store.Store, o Options) {
 	if o.Dir == "" || !o.UI {
 		return
 	}
-	if err := st.SetSetting(ctx, "ui_port", strconv.Itoa(o.UIPort)); err != nil {
+	if err := st.SetSetting(ctx, "ui_port", strconv.Itoa(o.UIPort), ""); err != nil {
 		slog.Warn("ui port not recorded", "error", err)
 	}
 }
@@ -79,7 +80,12 @@ func loadConfiguration(o Options) (config.Config, string, error) {
 		if err := loadCatalog(o.Dir, o.CatalogPath); err != nil {
 			return config.Config{}, "", err
 		}
-		return localConfiguration(o.Dir, o.APIPort)
+		cfg, key, err := localConfiguration(o.Dir, o.APIPort)
+		if err == nil {
+			// Precedence: network setting > config.json > --gateway-port flag.
+			cfg.Listen = listenFromSetting(cfg)
+		}
+		return cfg, key, err
 	}
 	if err := loadCatalog(filepath.Dir(o.ConfigPath), o.CatalogPath); err != nil {
 		return config.Config{}, "", err
