@@ -9,9 +9,13 @@ import (
 	"time"
 )
 
+// Agent is the manifest kind of an agent backup.
 const Agent = "ki-basis-agent-backup"
+
+// Central is the manifest kind of a central backup.
 const Central = "ki-basis-central-backup"
 
+// Manifest lists the files of a backup with their digests.
 type Manifest struct {
 	Format          string            `json:"format"`
 	Version         int               `json:"version"`
@@ -22,7 +26,10 @@ type Manifest struct {
 	Files           map[string]string `json:"files,omitempty"`
 }
 
+// Digest returns the hex SHA-256 of data.
 func Digest(data []byte) string { sum := sha256.Sum256(data); return hex.EncodeToString(sum[:]) }
+
+// Encode builds the manifest of kind for files (name to digest) as JSON.
 func Encode(kind string, files map[string]string) ([]byte, error) {
 	return json.Marshal(Manifest{Format: kind, Version: 2, CreatedAt: time.Now().UTC().Format(time.RFC3339), ContainsSecrets: true, Files: files})
 }

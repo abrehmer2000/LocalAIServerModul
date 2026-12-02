@@ -20,20 +20,16 @@ func queueWaiter(t *testing.T, p *Pool, req Request) chan error {
 		}
 		done <- err
 	}()
-	for i := 0; i < 2000; i++ {
+	eventually(t, "waiter to queue or finish", func() bool {
 		select {
 		case err := <-done:
 			done <- err
-			return done
+			return true
 		default:
 		}
-		if p.Snapshot()[0].Queued >= want {
-			return done
-		}
-		time.Sleep(time.Millisecond)
-	}
-	t.Fatal("waiter neither queued nor finished")
-	return nil
+		return p.Snapshot()[0].Queued >= want
+	})
+	return done
 }
 
 func TestPerKeyQueueLimit(t *testing.T) {
@@ -91,9 +87,7 @@ func TestLastReplicaGoneFailsWaiters(t *testing.T) {
 	defer hold(OutcomeOK)
 	w := make(chan error, 1)
 	go func() { _, _, err := p.AcquireWait(context.Background(), "d", Request{Key: "a"}); w <- err }()
-	for p.Snapshot()[0].Queued != 1 {
-		time.Sleep(time.Millisecond)
-	}
+	waitQueued(t, p, 1)
 	p.Heartbeat("x", false, time.Minute)
 	select {
 	case err := <-w:
@@ -117,9 +111,7 @@ func TestRevokedReplicaFailsWaitersOnRecheck(t *testing.T) {
 	defer hold(OutcomeOK)
 	w := make(chan error, 1)
 	go func() { _, _, err := p.AcquireWait(context.Background(), "d", Request{}); w <- err }()
-	for p.Snapshot()[0].Queued != 1 {
-		time.Sleep(time.Millisecond)
-	}
+	waitQueued(t, p, 1)
 	p.mu.Lock()
 	revoked = true
 	p.mu.Unlock()

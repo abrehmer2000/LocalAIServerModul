@@ -13,7 +13,7 @@ type HardwareInfo struct {
 type Overrides struct {
 	Slots      int  // >0 wins over the automatic choice (still clamped to engine limits)
 	CtxPerSlot int  // >0 wins over the automatic choice
-	MaxSlots   int  // >0 caps the automatic slot count (node capacity from config)
+	MaxSlots   int  // >0 caps the automatic slot count (node capacity from the enrollment grant)
 	ForceCPU   bool // plan asked for GPU "cpu"
 
 	// Model describes the model file when its metadata could be read; nil selects the fixed heuristics.
@@ -84,20 +84,9 @@ const (
 	spillSlots      = 2
 )
 
-// Auto picks a conservative profile from hardware and model size:
-//   - CPU only (or ForceCPU): Slots = clamp(cores/4,1,4), 16384 ctx/slot, GPU "cpu".
-//   - GPU, model fits: free = VRAM - model - 1.5 GiB; Slots = clamp(free/2GiB,1,16), 32768 ctx/slot.
-//
-// When Overrides.Model carries KV metadata the 2 GiB-per-slot and fixed-context heuristics are replaced by
-// the measured cost: kvPerToken = 2 * layers * kv_heads * head_dim * bytesPerElement(kvType), the context is
-// capped at the training context, and slots*ctx is fitted into the free memory (VRAM after model and reserve;
-// RAM after model and headroom when RAM is used). The KV type is q8_0 when head dims are multiples of 32,
-// else f16.
-//   - GPU, model larger than VRAM: GPU "auto" (--fit spills to RAM, MoE experts first), 2 slots, 16384 ctx.
-//   - If RAM is known and RAM < model + 2 GiB in a case that uses RAM (CPU or spill):
-//     1 slot, 8192 ctx and Constrained=true.
-//
-// Operator overrides win; MaxSlots only bounds the automatic slot count.
+// Auto picks a conservative profile from hardware and model size; operator overrides win and
+// MaxSlots only bounds the automatic slot count. Slots*context are fitted into free VRAM (or RAM when spilling)
+// from the KV cost when model metadata is known, else fixed heuristics; see ARCHITECTURE.md, Pakete.
 func Auto(h HardwareInfo, modelBytes int64, o Overrides) Profile {
 	p := Profile{FlashAttn: true, KVCacheType: "q8_0", Threads: h.PhysicalCores}
 	meta := o.Model

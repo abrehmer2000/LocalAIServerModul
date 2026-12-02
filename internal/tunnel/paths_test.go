@@ -79,19 +79,7 @@ func TestPerNodeCapacity(t *testing.T) {
 	for i := 0; i < 2; i++ {
 		go try("n")
 	}
-	deadline := time.Now().Add(time.Second)
-	for {
-		b.mu.Lock()
-		n := len(b.jobs)
-		b.mu.Unlock()
-		if n == 2 {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatal("jobs not queued")
-		}
-		time.Sleep(5 * time.Millisecond)
-	}
+	waitJobs(t, b, 2)
 	if err := try("n"); err != ErrCapacity {
 		t.Fatal(err)
 	}

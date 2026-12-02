@@ -219,7 +219,6 @@ func dropString(s []string, v string) []string {
 	return s
 }
 
-// add enqueues w; remove drops it (abandon, failure); take hands it a slot.
 func (q *modelQueue) add(w *waiter) {
 	q.class[w.req.Class].push(w)
 	q.n++
@@ -346,21 +345,8 @@ func (p *Pool) dispatch(model string) {
 	p.dispatchLocked(model, allowed)
 }
 
-// dispatchLocked grants free slots to queued waiters and re-arms the wake-up timer;
-// p.mu must be held.
-//
-// Algorithm (no head-of-line blocking): waiters are scanned in fairness order
-// (Interactive before Background, round-robin across keys, FIFO within a key) and the
-// slot goes to the FIRST waiter that can use some currently free node; waiters that fit
-// no free node (e.g. a prompt needing the only big-context node, which is busy) are
-// skipped but stay queued, and every skipped waiter's skip counter is incremented.
-// Anti-starvation: a waiter skipped more than reserveAfterSkips times or waiting longer
-// than reserveAfterAge() is "reserved". A non-reserved waiter may then not take any node
-// the reserved waiter could use (it fits there) of equal or higher priority class, so
-// such a node is kept for it until it frees; reserved waiters themselves are never
-// restricted. The reserved-node sets are built once per call and only rebuilt after a
-// reserved waiter was granted. Grant and removal happen under p.mu, so cancel handoff
-// (abandon checks granted under the same lock) and slot accounting are unchanged.
+// dispatchLocked grants free slots to queued waiters without head-of-line blocking; p.mu must be held.
+// Fairness order and node reservation for starved waiters: see ARCHITECTURE.md, Queue-Algorithmus.
 func (p *Pool) dispatchLocked(model string, allowed map[*Node]Auth) {
 	q := p.queues[model]
 	if q == nil {

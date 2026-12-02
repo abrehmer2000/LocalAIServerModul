@@ -16,8 +16,10 @@ import (
 	"sync"
 
 	"localaiserver/internal/config"
+	"localaiserver/internal/management"
 )
 
+// DefaultAlias is the profile alias used when the operator names none.
 const DefaultAlias = "gemma-4-26b-a4b"
 
 const (
@@ -27,12 +29,7 @@ const (
 
 const gib = 1 << 30
 
-// Same bounds as the engine (internal/engine maxCtxPerSlot) and the agent process check.
-const (
-	minCtxPerSlot = 512
-	maxCtxPerSlot = 131072
-)
-
+// Profile is one downloadable model with its hardware requirements.
 type Profile struct {
 	Name                  string `json:"name"`
 	Alias                 string `json:"alias"`
@@ -130,7 +127,8 @@ func validProfile(p Profile) error {
 		return errors.New("license")
 	case p.MinRAMBytes > 1<<50 || p.MinVRAMBytes > 1<<50:
 		return errors.New("requirements")
-	case p.RecommendedCtxPerSlot != 0 && (p.RecommendedCtxPerSlot < minCtxPerSlot || p.RecommendedCtxPerSlot > maxCtxPerSlot):
+	case p.RecommendedCtxPerSlot != 0 &&
+		(p.RecommendedCtxPerSlot < management.MinCtxPerSlot || p.RecommendedCtxPerSlot > management.MaxCtxPerSlot):
 		return errors.New("recommended_ctx_per_slot")
 	case p.Commit != "" && !commitPattern.MatchString(p.Commit):
 		return errors.New("commit (40 lowercase hex)")

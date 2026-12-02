@@ -14,6 +14,7 @@ import (
 var hashPattern = regexp.MustCompile(`^[a-f0-9]{64}$`)
 var commitPattern = regexp.MustCompile(`^[a-f0-9]{40}$`)
 
+// ValidModel reports whether m is well-formed and passes the download allowlist.
 func ValidModel(m management.Model) bool {
 	p, ok := Lookup(m.ID)
 	if ok && p.Commit != "" && m.Commit != p.Commit {
@@ -39,6 +40,7 @@ func modelFile(name string) bool {
 	return filePattern.MatchString(name) && !strings.Contains(strings.ToLower(name), "mmproj")
 }
 
+// DownloadURL returns the HTTPS URL from which m is fetched.
 func DownloadURL(m management.Model) string {
 	return "https://huggingface.co/" + m.Repository + "/resolve/" + m.Commit + "/" + m.Filename
 }

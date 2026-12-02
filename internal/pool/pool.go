@@ -16,6 +16,7 @@ import (
 	"time"
 )
 
+// Node is one engine endpoint with its capacity, health and measured speed.
 type Node struct {
 	Config      config.Node
 	Client      *http.Client
@@ -34,6 +35,8 @@ type Node struct {
 	consecFails int
 	probing     bool
 }
+
+// Pool tracks the nodes and queues requests per model; see ARCHITECTURE.md, Queue-Algorithmus.
 type Pool struct {
 	mu       sync.Mutex
 	nodes    []*Node
@@ -91,6 +94,7 @@ const (
 	authRetry         = time.Second      // re-check interval while authorization is unknown
 )
 
+// New builds a Pool from the static node configs.
 func New(configs []config.Node) (*Pool, error) {
 	p := &Pool{queues: map[string]*modelQueue{}, maxQueue: fallbackMaxQueue, maxWait: fallbackMaxWait, aff: newAffinityLRU(affinityCapacity)}
 	for _, c := range configs {
@@ -114,6 +118,8 @@ func New(configs []config.Node) (*Pool, error) {
 	}
 	return p, nil
 }
+
+// Has reports whether any node serves model.
 func (p *Pool) Has(model string) bool {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -124,6 +130,8 @@ func (p *Pool) Has(model string) bool {
 	}
 	return false
 }
+
+// Models returns the distinct model names served by the nodes.
 func (p *Pool) Models() []string {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -167,43 +175,16 @@ func (p *Pool) authorizedSnapshot(model, id string) map[*Node]Auth {
 // with the highest expected throughput share (tps * free fraction). It never chooses a
 // node in excl (nil = no exclusion).
 func (p *Pool) pickLocked(model, id string, allowed map[*Node]Auth, req Request, excl map[*Node]bool) (*Node, func(Outcome)) {
-	now := time.Now()
-	var cands []int // indexes in cursor order
-	for i := 0; i < len(p.nodes); i++ {
-		j := (p.cursor + i) % len(p.nodes)
-		n := p.nodes[j]
-		if (id == "" && n.Config.Model != model) || (id != "" && n.Config.ID != id) || !n.usableLocked(now, allowed) || !n.fits(req.PromptTokens) || excl[n] {
-			continue
-		}
-		cands = append(cands, j)
-	}
+	cands := p.candidatesLocked(model, id, allowed, req, excl)
 	if len(cands) == 0 {
 		return nil, nil
 	}
 	best := -1
 	if id == "" && req.Affinity != "" {
-		if want, ok := p.aff.get(req.Affinity); ok {
-			for _, j := range cands {
-				if p.nodes[j].Config.ID == want {
-					best = j
-					break
-				}
-			}
-		}
+		best = p.affinityPickLocked(req.Affinity, cands)
 	}
 	if best < 0 {
-		def := p.defaultTPSLocked(model)
-		bestScore := -1.0
-		for _, j := range cands {
-			n := p.nodes[j]
-			t := n.tps
-			if t <= 0 {
-				t = def
-			}
-			if sc := t * float64(n.Config.Capacity-n.active) / float64(n.Config.Capacity); sc > bestScore {
-				best, bestScore = j, sc
-			}
-		}
+		best = p.bestScoreLocked(model, cands)
 	}
 	n := p.nodes[best]
 	n.active++
@@ -243,6 +224,56 @@ func (p *Pool) pickLocked(model, id string, allowed map[*Node]Auth, req Request,
 	}
 }
 
+// candidatesLocked returns the indexes of usable nodes in cursor order; p.mu must be held.
+func (p *Pool) candidatesLocked(model, id string, allowed map[*Node]Auth, req Request, excl map[*Node]bool) []int {
+	now := time.Now()
+	var cands []int
+	for i := 0; i < len(p.nodes); i++ {
+		j := (p.cursor + i) % len(p.nodes)
+		n := p.nodes[j]
+		matches := n.Config.Model == model
+		if id != "" {
+			matches = n.Config.ID == id
+		}
+		if matches && n.usableLocked(now, allowed) && n.fits(req.PromptTokens) && !excl[n] {
+			cands = append(cands, j)
+		}
+	}
+	return cands
+}
+
+// affinityPickLocked returns the remembered node of key among cands, or -1; p.mu must be held.
+func (p *Pool) affinityPickLocked(key string, cands []int) int {
+	want, ok := p.aff.get(key)
+	if !ok {
+		return -1
+	}
+	for _, j := range cands {
+		if p.nodes[j].Config.ID == want {
+			return j
+		}
+	}
+	return -1
+}
+
+// bestScoreLocked picks the candidate with the highest tps times free fraction; the first wins ties so the
+// cursor order rotates load. p.mu must be held.
+func (p *Pool) bestScoreLocked(model string, cands []int) int {
+	def := p.defaultTPSLocked(model)
+	best, bestScore := -1, -1.0
+	for _, j := range cands {
+		n := p.nodes[j]
+		t := n.tps
+		if t <= 0 {
+			t = def
+		}
+		if sc := t * float64(n.Config.Capacity-n.active) / float64(n.Config.Capacity); sc > bestScore {
+			best, bestScore = j, sc
+		}
+	}
+	return best
+}
+
 // usableLocked reports whether the node may take a request now: dynamic nodes must be
 // ready, leased and authorized; the node needs a free slot, no active failure back-off
 // and, when half-open, no probe already in flight. p.mu must be held.
@@ -260,6 +291,7 @@ func (n *Node) unhealthyLocked() bool { return !n.dynamic && n.consecFails >= un
 // configured or external engine). Agent-only headers must not be sent to other nodes.
 func (n *Node) Agent() bool { return n.dynamic }
 
+// Endpoint returns the base URL of the node.
 func (n *Node) Endpoint() string {
 	return n.EndpointPath("/v1/chat/completions")
 }
@@ -386,6 +418,8 @@ func (p *Pool) SetCapacity(id string, slots, ctxPerSlot int) (oldCap, newCap int
 	}
 	return oldCap, newCap, found
 }
+
+// Close releases idle upstream connections of all nodes.
 func (p *Pool) Close() {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -414,6 +448,8 @@ func (p *Pool) AddDynamic(c config.Node, clientTLS *tls.Config, authorized func(
 	p.nodes = append(p.nodes, n)
 	return nil
 }
+
+// CheckDescriptor validates c as a dynamic node descriptor against the current pool.
 func (p *Pool) CheckDescriptor(c config.Node) error {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -431,6 +467,8 @@ func (p *Pool) checkDescriptorLocked(c config.Node) error {
 	}
 	return nil
 }
+
+// Heartbeat marks a dynamic node ready or not and renews its lease for ttl.
 func (p *Pool) Heartbeat(id string, ready bool, ttl time.Duration) {
 	p.mu.Lock()
 	model := ""
@@ -448,6 +486,10 @@ func (p *Pool) Heartbeat(id string, ready bool, ttl time.Duration) {
 	}
 }
 
+// Status is the externally visible snapshot of one node. Queued counts requests waiting for the
+// node's model and has the same value for all nodes of a model, so it must not be summed.
+// ConsecutiveFailures of 3 or more mark the node unavailable for 30 s, then half-open until one
+// probe request succeeds.
 type Status struct {
 	ID         string `json:"id"`
 	Model      string `json:"model"`
@@ -455,11 +497,10 @@ type Status struct {
 	Active     int    `json:"active"`
 	State      string `json:"state"`
 	CtxPerSlot int    `json:"ctx_per_slot,omitempty"`
-	Queued     int    `json:"queued"` // requests waiting for this node's model (same value for all nodes of a model; do not sum)
+	Queued     int    `json:"queued"`
 	// TokensPerSecond is the node's measured generation speed (moving average), 0 = unknown.
 	TokensPerSecond float64 `json:"tokens_per_second,omitempty"`
-	// ConsecutiveFailures counts failed requests in a row of a node; from 3 on it is
-	// "unavailable" for 30 s, then "half-open" until one probe request succeeds.
+	// ConsecutiveFailures counts failed requests in a row.
 	ConsecutiveFailures int `json:"consecutive_failures,omitempty"`
 }
 
@@ -482,7 +523,11 @@ func (p *Pool) Snapshot() []Status {
 				state = "ready"
 			}
 		}
-		out = append(out, Status{ID: n.Config.ID, Model: n.Config.Model, Capacity: n.Config.Capacity, Active: n.active, State: state, CtxPerSlot: n.ctxPerSlot, Queued: p.queuedLocked(n.Config.Model), TokensPerSecond: n.tps, ConsecutiveFailures: n.consecFails})
+		out = append(out, Status{
+			ID: n.Config.ID, Model: n.Config.Model, Capacity: n.Config.Capacity, Active: n.active, State: state,
+			CtxPerSlot: n.ctxPerSlot, Queued: p.queuedLocked(n.Config.Model),
+			TokensPerSecond: n.tps, ConsecutiveFailures: n.consecFails,
+		})
 	}
 	p.mu.Unlock()
 	for i, n := range nodes {
