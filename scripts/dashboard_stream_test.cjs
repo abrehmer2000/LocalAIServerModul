@@ -4,7 +4,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const assert = require("node:assert/strict");
 const source = fs.readFileSync(
-  path.join(__dirname, "../internal/webui/assets/app.js"),
+  path.join(__dirname, "../internal/webui/assets/ui/apitest.js"),
   "utf8",
 );
 const start = source.indexOf("      const reader = response.body.getReader();");
@@ -17,7 +17,7 @@ const run = new AsyncFunction(
   "byId",
   "TextDecoder",
   "controller",
-  "let session=1,current=1,done=false,finishReason=null;" +
+  "let S={session:1},current=1,done=false,finishReason=null;" +
     source.slice(start, end),
 );
 

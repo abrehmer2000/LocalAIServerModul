@@ -1,0 +1,451 @@
+"use strict";
+KB.register("nodes", (ctx) => {
+  const { byId, load, adminRequest, state: S, fmt, labels } = ctx;
+  const { dash, gib, ctxLabel } = fmt;
+  const { states, modelErrors } = labels;
+  let scalingStreaks = {};
+  const backendLabels = {
+    cpu: "CPU",
+    cuda: "NVIDIA CUDA",
+    rocm: "AMD ROCm",
+    metal: "Apple Metal",
+    vulkan: "Vulkan",
+  };
+  const ctxOptions = [
+    [0, "Automatisch (empfohlen)"],
+    [8192, "8k (kurze Anfragen)"],
+    [16384, "16k"],
+    [32768, "32k (Claude Code, Agenten)"],
+    [65536, "64k"],
+    [131072, "128k"],
+  ];
+  const slotOptions = [
+    [0, "Automatisch"],
+    [1, "1"],
+    [2, "2"],
+    [4, "4"],
+    [8, "8"],
+    [16, "16"],
+  ];
+  const launchHelp =
+    "Mehr Kontext oder mehr Slots benötigen mehr Speicher. Claude Code braucht mindestens 32k Kontext pro Slot.";
+  function launchSelect(aria, options, key, planned) {
+    const select = document.createElement("select");
+    select.setAttribute("aria-label", aria);
+    for (const [value, label] of options) {
+      const option = document.createElement("option");
+      option.value = String(value);
+      option.textContent = label;
+      select.append(option);
+    }
+    select.value = String(gpuChoices.get(key) ?? planned ?? 0);
+    if (select.selectedIndex < 0) select.value = "0";
+    select.addEventListener("change", () => gpuChoices.set(key, select.value));
+    return select;
+  }
+  function labelled(text, control) {
+    const wrap = document.createElement("label");
+    wrap.className = "launch-field";
+    wrap.append(document.createTextNode(text + " "), control);
+    return wrap;
+  }
+  function renderScaling(nodes) {
+    const result = scalingUpdate(scalingStreaks, nodes);
+    scalingStreaks = result.streaks;
+    const box = byId("scaling");
+    box.replaceChildren();
+    byId("scaling-panel").hidden = !result.rows.length;
+    const cc = claudeCodeReadiness(nodes);
+    for (const m of result.rows) {
+      const row = document.createElement("div");
+      row.className = "scaling-row";
+      const label = document.createElement("strong");
+      label.textContent = m.model;
+      const stats = document.createElement("span");
+      stats.textContent =
+        (m.capacity > 0 ? Math.round(m.util * 100) + " % ausgelastet" : dash) +
+        " · " +
+        m.queued +
+        " wartend · " +
+        m.ready +
+        " / " +
+        m.total +
+        " Server bereit";
+      row.append(label, stats);
+      if (m.ready > 0) {
+        const ok = cc.get(m.model) === true;
+        const badge = document.createElement("p");
+        badge.className = ok ? "muted" : "scaling-hint";
+        badge.setAttribute("role", "status");
+        badge.textContent = ok
+          ? "Bereit für Claude Code"
+          : "Kontext pro Slot unter 32k – Claude Code-Anfragen werden abgelehnt (400 context_too_large)";
+        row.append(badge);
+      }
+      if (m.hint) {
+        const hint = document.createElement("p");
+        hint.className = "scaling-hint";
+        hint.setAttribute("role", "status");
+        hint.textContent = m.hint;
+        row.append(hint);
+      }
+      box.append(row);
+    }
+  }
+  const gpuChoices = new Map();
+  const pendingActions = new Set();
+  function renderNodes(data) {
+      byId("nodes").replaceChildren();
+      byId("nodes").className = "";
+      if (!data.nodes.length) {
+        byId("nodes").className = "empty";
+        byId("nodes").textContent =
+          "Noch keine Modellserver angemeldet. Öffne unten „Server hinzufügen“.";
+      }
+      for (const node of data.nodes) {
+        const row = document.createElement("div");
+        row.className = "node-row";
+        const name = document.createElement("div");
+        name.className = "node-name";
+        name.textContent = node.id;
+        const model = document.createElement("span");
+        model.className = "node-model";
+        model.textContent = node.model;
+        name.append(model);
+        const capacity = document.createElement("span");
+        capacity.textContent =
+          node.active + " / " + node.capacity + " Anfragen";
+        const state = document.createElement("span");
+        state.className =
+          "node-state" + (node.state === "ready" ? " ready" : "");
+        state.textContent =
+          {
+            ready: "Bereit",
+            unavailable: "Nicht verfügbar",
+            configured: "Statisch konfiguriert",
+          }[node.state] || "Unbekannt";
+        row.append(name, capacity, state);
+        const report =
+          S.latestOverview?.devices?.find((d) => d.id === node.id)?.report || {};
+        const detail = document.createElement("div");
+        detail.className = "node-detail muted";
+        detail.textContent = [
+          "Backend: " + (backendLabels[report.backend] || dash),
+          "GPU: " + (report.gpu || dash),
+          "RAM: " + gib(report.ram_bytes),
+          "VRAM: " + gib(report.vram_bytes),
+          "Slots × Kontext: " +
+            (report.slots > 0 && report.ctx_per_slot > 0
+              ? report.slots + " × " + ctxLabel(report.ctx_per_slot)
+              : node.ctx_per_slot > 0
+                ? ctxLabel(node.ctx_per_slot) + " pro Slot"
+                : dash),
+          "Aktiv/Kapazität: " + node.active + " / " + node.capacity,
+          "Wartend: " + (node.queued || 0),
+          "Tempo: " +
+            (node.tokens_per_second > 0
+              ? node.tokens_per_second.toFixed(1) + " Token/s"
+              : dash),
+          "Engine: " + (report.engine_version || dash),
+        ].join(" · ");
+        row.append(detail);
+        byId("nodes").append(row);
+      }
+  }
+  function renderDevices(data) {
+    const container = byId("managed-devices");
+    container.replaceChildren();
+    container.className = "device-grid";
+    if (!data.devices.length)
+      container.textContent =
+        "Noch keine Server angemeldet. Beginne mit „Server hinzufügen“.";
+    for (const device of data.devices) {
+      const card = document.createElement("article");
+      card.className = "device-card";
+      const title = document.createElement("h3");
+      title.textContent = device.id;
+      card.append(title);
+      const info = document.createElement("p");
+      const report = device.report || {};
+      info.textContent =
+        device.model +
+        " · " +
+        (device.connection === "outbound"
+          ? "Ausgehende Verbindung"
+          : "Direkte Verbindung");
+      card.append(info);
+      const version = document.createElement("p");
+      version.className = "muted";
+      version.textContent = "Version: " + device.revision;
+      card.append(version);
+      const replicate = document.createElement("button");
+      replicate.type = "button";
+      replicate.className = "secondary";
+      replicate.textContent = "Weiteren Server für dieses Modell hinzufügen";
+      replicate.addEventListener("click", () => {
+        byId("add-server").open = true;
+        byId("server-name").value = "";
+        byId("server-model").value = device.model;
+        byId("server-revision").value = device.revision;
+        byId("server-capacity").value = "1";
+        ctx.setup.showStep(0);
+        byId("server-name").focus();
+      });
+      card.append(replicate);
+      const state = document.createElement("p");
+      state.textContent = device.revoked
+        ? "Zugang gesperrt"
+        : states[report.state] || "Warte auf Agentenmeldung";
+      card.append(state);
+      if (!device.revoked && device.connection === "outbound") {
+        const resume = document.createElement("button");
+        resume.type = "button";
+        resume.className = "secondary";
+        resume.textContent = "Einrichtung fortsetzen";
+        resume.addEventListener("click", () => {
+          S.setupNode = device.id;
+          byId("server-name").value = device.id;
+          byId("setup-finish").hidden = true;
+          byId("setup-test-result").textContent = "";
+          byId("add-server").open = true;
+          ctx.setup.showStep(
+            data.nodes.find((n) => n.id === device.id)?.state === "ready"
+              ? 4
+              : 3,
+          );
+          ctx.setup.update(data);
+          byId("add-server").scrollIntoView({ behavior: "smooth" });
+        });
+        card.append(resume);
+      }
+      if (report.os) {
+        const hardware = document.createElement("p");
+        hardware.className = "muted";
+        hardware.textContent =
+          report.os +
+          " / " +
+          report.arch +
+          " · " +
+          report.cpus +
+          " vom System gemeldete CPU-Threads" +
+          (report.gpu
+            ? " · Erkannt: " +
+              report.gpu +
+              " (" +
+              (report.vram_bytes / 1e9).toFixed(1) +
+              " GB VRAM)"
+            : " · Keine NVIDIA-GPU erkannt") +
+          (report.free_bytes
+            ? " · " + (report.free_bytes / 1e9).toFixed(1) + " GB frei"
+            : "");
+        card.append(hardware);
+        const fit = ctx.modelFitWarning(ctx.catalogProfile(device.model), report);
+        if (fit) {
+          const w = document.createElement("p");
+          w.className = "error";
+          w.textContent = fit;
+          card.append(w);
+        }
+        const badges = document.createElement("p");
+        if (report.constrained) {
+          const c = document.createElement("span");
+          c.className = "badge";
+          c.textContent = "Speicher knapp – Profil reduziert";
+          badges.append(c);
+        }
+        if (report.instances > 1) {
+          const c = document.createElement("span");
+          c.className = "badge purple";
+          c.textContent = report.instances + " Instanzen (pro GPU)";
+          badges.append(c);
+        }
+        if (badges.childNodes.length) card.append(badges);
+      }
+      if (report.total) {
+        const progress = document.createElement("progress");
+        progress.max = report.total;
+        progress.value = report.downloaded;
+        progress.setAttribute("aria-label", "Downloadfortschritt");
+        card.append(progress);
+        const size = document.createElement("p");
+        size.textContent =
+          (report.downloaded / 1e9).toFixed(2) +
+          " / " +
+          (report.total / 1e9).toFixed(2) +
+          " GB";
+        card.append(size);
+      }
+      if (report.error) {
+        const error = document.createElement("p");
+        error.className = "error";
+        error.textContent =
+          modelErrors[report.error] || "Agent meldet einen Fehler.";
+        card.append(error);
+      }
+      const node = data.nodes.find((n) => n.id === device.id);
+      if (node) {
+        const ready = document.createElement("p");
+        ready.textContent =
+          "API: " +
+          ({
+            ready: "Bereit",
+            unavailable: "Nicht verfügbar",
+            configured: "Konfiguriert",
+          }[node.state] || node.state);
+        card.append(ready);
+      }
+      if (!device.revoked) {
+        if (device.connection === "outbound") {
+          const mode = document.createElement("select");
+          mode.setAttribute("aria-label", "Ausführung auf " + device.id);
+          for (const [value, label] of [
+            ["auto", "GPU verwenden, falls unterstützt"],
+            ["cpu", "Nur CPU"],
+          ]) {
+            const option = document.createElement("option");
+            option.value = value;
+            option.textContent = label;
+            mode.append(option);
+          }
+          mode.value = gpuChoices.get(device.id) || device.plan?.gpu || "auto";
+          mode.addEventListener("change", () =>
+            gpuChoices.set(device.id, mode.value),
+          );
+          card.append(mode);
+          const ctxSel = launchSelect(
+            "Kontext pro Slot auf " + device.id,
+            ctxOptions,
+            "ctx:" + device.id,
+            plannedCtx(device.plan),
+          );
+          const slotSel = launchSelect(
+            "Parallele Anfragen (Slots) auf " + device.id,
+            slotOptions,
+            "slots:" + device.id,
+            device.plan?.slots,
+          );
+          const help = document.createElement("p");
+          help.className = "muted";
+          const rec = ctx.catalogProfile(device.model)?.recommended_ctx_per_slot;
+          help.textContent =
+            launchHelp +
+            (rec ? " Empfehlung für dieses Modell: " + ctxLabel(rec) + "." : "");
+          card.append(
+            labelled("Kontext pro Slot", ctxSel),
+            labelled("Parallele Anfragen (Slots)", slotSel),
+            help,
+          );
+          const actions = document.createElement("div");
+          actions.className = "actions";
+          for (const [action, label] of [
+            ["download", "Nur herunterladen"],
+            ["start", "Herunterladen und starten"],
+            ["stop", "Stoppen"],
+          ]) {
+            const button = document.createElement("button");
+            button.type = "button";
+            button.className = "secondary";
+            button.textContent = label;
+            button.disabled = pendingActions.has(device.id);
+            button.addEventListener("click", async () => {
+              button.disabled = true;
+              pendingActions.add(device.id);
+              const s = S.session;
+              try {
+                await adminRequest(
+                  "/admin/nodes/" + encodeURIComponent(device.id) + "/action",
+                  {
+                    action,
+                    gpu: mode.value,
+                    ctx_per_slot: Number(ctxSel.value),
+                    slots: Number(slotSel.value),
+                  },
+                );
+                if (s === S.session)
+                  byId("admin-message").textContent =
+                    "Auftrag gespeichert. Der Agent übernimmt ihn bei der nächsten Verbindung.";
+              } catch (e) {
+                if (s === S.session)
+                  byId("admin-message").textContent = e.message;
+              } finally {
+                if (s === S.session) {
+                  button.disabled = false;
+                  pendingActions.delete(device.id);
+                  void load();
+                }
+              }
+            });
+            actions.append(button);
+          }
+          card.append(actions);
+          const test = document.createElement("button");
+          test.type = "button";
+          test.className = "secondary";
+          test.textContent = "Testantwort prüfen";
+          test.disabled = node?.state !== "ready";
+          test.addEventListener("click", async () => {
+            test.disabled = true;
+            try {
+              const result = await adminRequest(
+                "/admin/nodes/" + encodeURIComponent(device.id) + "/test",
+                {},
+              );
+              byId("admin-message").textContent =
+                device.id + ": " + result.message;
+            } catch (error) {
+              byId("admin-message").textContent = error.message;
+            } finally {
+              test.disabled = false;
+            }
+          });
+          card.append(test);
+        }
+        const revoke = document.createElement("button");
+        revoke.type = "button";
+        revoke.className = "secondary danger";
+        revoke.textContent = "Serverzugang sperren";
+        revoke.addEventListener("click", async () => {
+          if (
+            !confirm(
+              "Zugang von " +
+                device.id +
+                " sperren? Neue Anfragen an diesen Server werden verhindert.",
+            )
+          )
+            return;
+          try {
+            await adminRequest(
+              "/admin/nodes/" + encodeURIComponent(device.id) + "/revoke",
+              {},
+            );
+            void load();
+          } catch (e) {
+            byId("admin-message").textContent = e.message;
+          }
+        });
+        const danger = document.createElement("details");
+        danger.className = "danger-zone";
+        const summary = document.createElement("summary");
+        summary.textContent = "Zugang verwalten";
+        danger.append(summary, revoke);
+        card.append(danger);
+      }
+      container.append(card);
+    }
+  }
+  ctx.on("status", (data) => {
+    renderNodes(data);
+    renderScaling(data.nodes);
+  });
+  ctx.on("admin", renderDevices);
+  ctx.on("clear", () => {
+    gpuChoices.clear();
+    pendingActions.clear();
+    byId("nodes").replaceChildren();
+    byId("nodes").className = "empty";
+    byId("nodes").textContent =
+      "Verbinde dich mit dem Gateway, um die registrierten Knoten zu sehen.";
+    byId("refresh").disabled = true;
+    byId("managed-devices").replaceChildren();
+  });
+});

@@ -3,7 +3,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const assert = require("node:assert/strict");
 const src = fs.readFileSync(
-  path.join(__dirname, "../internal/webui/assets/app.js"),
+  path.join(__dirname, "../internal/webui/assets/ui/scaling.js"),
   "utf8",
 );
 const a = src.indexOf("// SCALING-BEGIN");
@@ -57,7 +57,7 @@ console.log("scaling ok");
 
 // Claude Code readiness + planned context
 {
-  const s2 = fs.readFileSync(path.join(__dirname, "../internal/webui/assets/app.js"), "utf8");
+  const s2 = fs.readFileSync(path.join(__dirname, "../internal/webui/assets/ui/scaling.js"), "utf8");
   const a2 = s2.indexOf("// SCALING-BEGIN"), b2 = s2.indexOf("// SCALING-END");
   const f = new Function(s2.slice(a2, b2) + "\nreturn {claudeCodeReadiness, plannedCtx};")();
   const n = (model, state, ctx) => ({ model, state, ctx_per_slot: ctx });
