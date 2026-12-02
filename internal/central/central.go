@@ -43,6 +43,11 @@ func Run(ctx context.Context, o Options) error {
 		return err
 	}
 	defer st.Close()
+	if o.Dir != "" {
+		if err = importConfigKeys(ctx, cfg, st); err != nil {
+			return err
+		}
+	}
 	c, err := assemble(cfg, st)
 	if err != nil {
 		return err

@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"localaiserver/internal/apikey"
 	"localaiserver/internal/config"
 	"localaiserver/internal/event"
 	"localaiserver/internal/pool"
@@ -29,7 +30,7 @@ type Auditor interface {
 // Gateway serves the inference API, the admin metrics and the status UI.
 type Gateway struct {
 	cfg         config.Config
-	keys        keyLookup
+	keys        *apikey.Ring
 	audit       Auditor
 	pool        *pool.Pool
 	auditFailed atomic.Bool
@@ -42,9 +43,10 @@ type Gateway struct {
 	met         metrics
 }
 
-// New validates c and builds a gateway whose key lookup is backed by c.Keys.
+// New validates c and builds a gateway whose key ring starts with c.Keys; central replaces
+// the ring content with the database keys.
 func New(c config.Config, a Auditor) (*Gateway, error) {
-	if err := c.Validate(); err != nil {
+	if err := c.ValidateWithExternalKeys(); err != nil {
 		return nil, err
 	}
 	p, err := pool.New(c.Nodes)
@@ -53,7 +55,7 @@ func New(c config.Config, a Auditor) (*Gateway, error) {
 	}
 	p.SetQueueLimits(c.QueueLimits())
 	p.SetQueueKeyLimit(c.QueueKeyLimit())
-	g := &Gateway{cfg: c, keys: configKeys(c.Keys), audit: a, pool: p, idleTimeout: defaultIdleTimeout}
+	g := &Gateway{cfg: c, keys: apikey.NewRing(apikey.FromConfig(c.Keys)), audit: a, pool: p, idleTimeout: defaultIdleTimeout}
 	g.met.init()
 	g.shutCtx, g.shutCancel = context.WithCancel(context.Background())
 	return g, nil
@@ -62,6 +64,9 @@ func New(c config.Config, a Auditor) (*Gateway, error) {
 // BeginShutdown makes every queued request fail with 503 shutting_down and refuses new
 // ones; requests that already hold a node are not interrupted.
 func (g *Gateway) BeginShutdown() { g.shutCancel() }
+
+// Keys returns the live key ring that authenticates every request.
+func (g *Gateway) Keys() *apikey.Ring { return g.keys }
 
 // Pool returns the node pool the gateway routes into.
 func (g *Gateway) Pool() *pool.Pool { return g.pool }
@@ -145,9 +150,9 @@ func (g *Gateway) identify(w http.ResponseWriter, r *http.Request) (event.Event,
 }
 
 // identifyKey is identify that also returns the matched key.
-func (g *Gateway) identifyKey(w http.ResponseWriter, r *http.Request) (event.Event, config.Key, bool) {
+func (g *Gateway) identifyKey(w http.ResponseWriter, r *http.Request) (event.Event, apikey.Record, bool) {
 	e := event.Event{RequestID: newID()}
-	var key config.Key
+	var key apikey.Record
 	if g.auditFailed.Load() {
 		apiError(w, 503, "audit_unavailable", "Audit storage unavailable; operator recovery required")
 		return e, key, false
@@ -163,18 +168,21 @@ func (g *Gateway) identifyKey(w http.ResponseWriter, r *http.Request) (event.Eve
 	if strings.HasPrefix(auth, "Bearer ") {
 		candidate = strings.TrimPrefix(auth, "Bearer ")
 	}
-	key, found := g.keys.lookup(sha256.Sum256([]byte(candidate)))
+	key, found := g.keys.Lookup(sha256.Sum256([]byte(candidate)))
 	if !found || candidate == "" {
 		g.reject(w, e, 401, "invalid_api_key", "Valid Bearer API key required")
 		return e, key, false
 	}
 	e.KeyID = key.ID
+	e.UserID = key.Owner
 	users := r.Header.Values("X-User-ID")
-	if len(users) != 1 || !config.ValidID(users[0]) {
+	if len(users) > 1 || len(users) == 1 && !config.ValidID(users[0]) {
 		g.reject(w, e, 400, "invalid_user_id", "Exactly one X-User-ID required (1-128 ASCII letters, digits, dot, underscore, colon or hyphen)")
 		return e, key, false
 	}
-	e.UserID = users[0]
+	if len(users) == 1 {
+		e.SubUser = users[0]
+	}
 	return e, key, true
 }
 func (g *Gateway) models(w http.ResponseWriter, r *http.Request) {
@@ -323,7 +331,7 @@ func (g *Gateway) chat(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	e.Model = v.Model
-	if v.User != "" && v.User != e.UserID {
+	if v.User != "" && e.SubUser != "" && v.User != e.SubUser {
 		g.reject(w, e, 400, "user_mismatch", "Body user must match X-User-ID")
 		return
 	}

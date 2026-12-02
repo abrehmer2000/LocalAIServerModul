@@ -108,7 +108,13 @@ func (c *Config) ApplyDefaults() {
 func IsLoopback(host string) bool { ip := net.ParseIP(host); return ip != nil && ip.IsLoopback() }
 
 // Validate checks listener, limits, keys and nodes for consistency.
-func (c Config) Validate() error {
+func (c Config) Validate() error { return c.validate(false) }
+
+// ValidateWithExternalKeys is Validate for callers that keep API keys in the database, so
+// the configuration may list none.
+func (c Config) ValidateWithExternalKeys() error { return c.validate(true) }
+
+func (c Config) validate(externalKeys bool) error {
 	host, _, err := net.SplitHostPort(c.Listen)
 	if err != nil {
 		return errors.New("listen must be host:port")
@@ -126,7 +132,7 @@ func (c Config) Validate() error {
 		return errors.New("invalid queue limits; queue_wait_seconds must not exceed timeout_seconds and queue_max_per_key must not " +
 			"exceed queue_max")
 	}
-	if len(c.Keys) == 0 || len(c.Nodes) == 0 && c.ControlCACert == "" {
+	if len(c.Keys) == 0 && !externalKeys || len(c.Nodes) == 0 && c.ControlCACert == "" {
 		return errors.New("keys and either nodes or control CA required")
 	}
 	if (c.ControlCACert == "") != (c.ControlCAKey == "") {
