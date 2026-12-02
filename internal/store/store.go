@@ -31,13 +31,16 @@ func Open(path string) (*Store, error) {
 	if err != nil {
 		return nil, err
 	}
-	dsn := (&url.URL{Scheme: "file", Path: uriPath, RawQuery: "_txlock=immediate"}).String()
+	// busy_timeout must be part of the DSN: set via Exec it would only apply after the
+	// journal_mode switch, which then fails at once while a restarting predecessor still
+	// holds the lock.
+	dsn := (&url.URL{Scheme: "file", Path: uriPath, RawQuery: "_txlock=immediate&_pragma=busy_timeout(5000)"}).String()
 	db, err := sql.Open("sqlite", dsn)
 	if err != nil {
 		return nil, err
 	}
 	db.SetMaxOpenConns(1)
-	if _, err = db.Exec(`PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA busy_timeout=5000;`); err != nil {
+	if _, err = db.Exec(`PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL;`); err != nil {
 		db.Close()
 		return nil, err
 	}
