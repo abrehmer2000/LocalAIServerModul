@@ -39,12 +39,14 @@ func defaultPolicy() policy {
 // supervisor runs one engine process and restarts it after crashes. The binary is a local operator
 // setting, never supplied by the gateway or a model repository; arguments are fixed, never a shell.
 type supervisor struct {
-	binary  string
-	args    []string
-	policy  policy
-	log     *slog.Logger
-	onStart func() // the process has been started
-	onExit  func() // the process has ended (also on cancellation)
+	binary   string
+	args     []string
+	policy   policy
+	log      *slog.Logger
+	keys     *keyring // optional: a fresh API key per process start is published here under hostport
+	hostport string
+	onStart  func() // the process has been started
+	onExit   func() // the process has ended (also on cancellation)
 }
 
 // run supervises the process until ctx ends (returns "") or the crash budget is exhausted or the failure is
@@ -52,10 +54,19 @@ type supervisor struct {
 // stored or forwarded because it can contain customer data. A run that lasted StableAfter resets the budget.
 func (s supervisor) run(ctx context.Context) string {
 	crashes := 0
+	if s.keys != nil {
+		defer s.keys.drop(s.hostport)
+	}
 	for ctx.Err() == nil {
 		diag := newDiagnostics()
 		cmd := exec.CommandContext(ctx, s.binary, s.args...)
 		cmd.Env = RuntimeEnvironment(s.binary)
+		if s.keys != nil {
+			// Environment instead of --api-key: the key stays out of the process list.
+			key := newEngineKey()
+			s.keys.set(s.hostport, key)
+			cmd.Env = append(cmd.Env, engineKeyEnv+"="+key)
+		}
 		cmd.Stdout, cmd.Stderr = diag, diag
 		configureProcess(cmd)
 		cmd.Cancel = func() error { return killProcessTree(cmd) }

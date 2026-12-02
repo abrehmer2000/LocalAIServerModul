@@ -17,6 +17,7 @@ import (
 	"localaiserver/internal/pki"
 	"localaiserver/internal/pool"
 	"localaiserver/internal/tunnel"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -26,23 +27,6 @@ import (
 
 const Lease = 20 * time.Second
 
-type JoinRequest struct {
-	Token string `json:"token"`
-	CSR   string `json:"csr"`
-}
-type Identity struct {
-	Node        config.Node `json:"node"`
-	Certificate string      `json:"certificate"`
-	CA          string      `json:"ca"`
-}
-type HeartbeatResponse struct {
-	Lease int              `json:"lease_seconds"`
-	Plan  *management.Plan `json:"plan,omitempty"`
-}
-type Heartbeat struct {
-	Report *management.Report `json:"report,omitempty"`
-	Ready  bool               `json:"ready"`
-}
 type Service struct {
 	config      config.Config
 	gatewayCert *x509.Certificate
@@ -162,7 +146,7 @@ func (s *Service) issue(csr string, n config.Node) (string, string, error) {
 func (s *Service) join(w http.ResponseWriter, r *http.Request) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	var req JoinRequest
+	var req management.JoinRequest
 	if err := decode(w, r, &req); err != nil || len(req.Token) != 67 {
 		deny(w, 400)
 		return
@@ -185,7 +169,7 @@ func (s *Service) join(w http.ResponseWriter, r *http.Request) {
 		deny(w, 503)
 		return
 	}
-	respond(w, 201, Identity{Node: n, Certificate: cert, CA: string(s.authority.PEM)})
+	respond(w, 201, management.Identity{Node: n, Certificate: cert, CA: string(s.authority.PEM)})
 }
 func (s *Service) authenticate(r *http.Request) (config.Node, string, error) {
 	if r.TLS == nil || len(r.TLS.VerifiedChains) == 0 || len(r.TLS.PeerCertificates) == 0 {
@@ -208,7 +192,7 @@ func (s *Service) heartbeat(w http.ResponseWriter, r *http.Request) {
 		deny(w, 401)
 		return
 	}
-	var h Heartbeat
+	var h management.Heartbeat
 	if err = decode(w, r, &h); err != nil {
 		deny(w, 400)
 		return
@@ -226,12 +210,13 @@ func (s *Service) heartbeat(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		s.reports[n.ID] = *h.Report
-		if h.Report.State == "running" && h.Report.Slots > 0 {
+		if h.Report.State == management.StateRunning && h.Report.Slots > 0 {
 			old, now, ok := s.pool.SetCapacity(n.ID, h.Report.Slots, h.Report.CtxPerSlot)
 			if ok {
 				s.broker.SetCapacity(n.ID, now)
 			}
 			if ok && old != now {
+				slog.Info("node capacity changed", "node", n.ID, "old_slots", old, "new_slots", now)
 				if s.store.Append(r.Context(), audit.Event{Type: "node.capacity_changed", NodeID: n.ID, Actor: "device:" + n.ID, Outcome: "slots=" + strconv.Itoa(now)}) != nil {
 					deny(w, 503)
 					return
@@ -257,7 +242,7 @@ func (s *Service) heartbeat(w http.ResponseWriter, r *http.Request) {
 	s.seen[n.ID] = time.Now()
 	s.pool.Heartbeat(n.ID, h.Ready, Lease)
 	plan, _ := s.store.Plan(r.Context(), n.ID)
-	respond(w, 200, HeartbeatResponse{Lease: int(Lease / time.Second), Plan: plan})
+	respond(w, 200, management.HeartbeatResponse{Lease: int(Lease / time.Second), Plan: plan})
 }
 func (s *Service) renew(w http.ResponseWriter, r *http.Request) {
 	s.mu.Lock()
@@ -283,7 +268,7 @@ func (s *Service) renew(w http.ResponseWriter, r *http.Request) {
 		deny(w, 503)
 		return
 	}
-	respond(w, 200, Identity{Node: n, Certificate: cert, CA: string(s.authority.PEM)})
+	respond(w, 200, management.Identity{Node: n, Certificate: cert, CA: string(s.authority.PEM)})
 }
 
 // Monitor records lease loss; routing independently enforces the deadline on every selection.

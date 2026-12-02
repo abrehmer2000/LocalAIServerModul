@@ -76,7 +76,7 @@ func TestReportedCapacity(t *testing.T) {
 	if c := beat(map[string]any{"state": "starting", "slots": 8}); c != 200 || capacity() != 4 || events() != 0 {
 		t.Fatalf("starting changed capacity: %d %d %d", c, capacity(), events())
 	}
-	good := map[string]any{"state": "running", "slots": 3, "ctx_per_slot": 4096, "backend": "cuda", "decode_tps": 40.5, "engine_version": "b7000-1.x_y"}
+	good := map[string]any{"state": "running", "slots": 3, "ctx_per_slot": 4096, "backend": "cuda", "engine_version": "b7000-1.x_y"}
 	if c := beat(good); c != 200 || capacity() != 3 || events() != 1 {
 		t.Fatalf("running: %d %d %d", c, capacity(), events())
 	}
@@ -90,8 +90,8 @@ func TestReportedCapacity(t *testing.T) {
 		"backend": {"backend": "tpu"},
 		"version": {"engine_version": "1.0;rm"},
 		"long":    {"engine_version": strings.Repeat("a", 33)},
-		"tps":     {"decode_tps": 2e6},
-		"negtps":  {"prompt_tps": -1},
+		"ctxhigh": {"ctx_per_slot": 262144},
+		"removed": {"decode_tps": 1.5},
 	} {
 		r := map[string]any{"state": "running", "slots": 4}
 		for k, v := range mod {
@@ -101,7 +101,7 @@ func TestReportedCapacity(t *testing.T) {
 			t.Fatalf("%s accepted: %d", name, c)
 		}
 	}
-	if c := post([]byte(`{"ready":true,"report":{"state":"running","slots":4,"decode_tps":NaN}}`)); c != 400 || capacity() != 3 || events() != 1 {
+	if c := post([]byte(`{"ready":true,"report":{"state":"running","slots":NaN}}`)); c != 400 || capacity() != 3 || events() != 1 {
 		t.Fatalf("NaN: %d", c)
 	}
 	if c := beat(map[string]any{"state": "stopped", "slots": 2}); c != 200 || capacity() != 3 || events() != 1 {

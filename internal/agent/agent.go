@@ -11,7 +11,7 @@ import (
 	"fmt"
 	"io"
 	"localaiserver/internal/config"
-	"localaiserver/internal/control"
+	"localaiserver/internal/management"
 	"localaiserver/internal/pki"
 	"net"
 	"net/http"
@@ -23,9 +23,9 @@ import (
 )
 
 type State struct {
-	Gateway    string           `json:"gateway"`
-	Identity   control.Identity `json:"identity"`
-	PrivateKey string           `json:"private_key"`
+	Gateway    string              `json:"gateway"`
+	Identity   management.Identity `json:"identity"`
+	PrivateKey string              `json:"private_key"`
 }
 
 func client(ca []byte, pair *tls.Certificate) (*http.Client, error) {
@@ -86,8 +86,8 @@ func Join(ctx context.Context, gateway, token, caFile, path string) error {
 	if err != nil {
 		return err
 	}
-	var identity control.Identity
-	if err = post(ctx, c, gateway+"/internal/join", control.JoinRequest{Token: token, CSR: string(csr)}, &identity); err != nil {
+	var identity management.Identity
+	if err = post(ctx, c, gateway+"/internal/join", management.JoinRequest{Token: token, CSR: string(csr)}, &identity); err != nil {
 		return err
 	}
 	state := State{Gateway: gateway, Identity: identity, PrivateKey: string(key)}
@@ -157,6 +157,7 @@ func validate(s State) (tls.Certificate, error) {
 
 type Runner struct {
 	Manager   *ModelManager
+	keys      keyring // API key of the engine started by RunEngine
 	mu        sync.RWMutex
 	state     State
 	pair      tls.Certificate
@@ -219,12 +220,12 @@ func (r *Runner) Heartbeat(ctx context.Context, ready bool) error {
 		return err
 	}
 	defer c.CloseIdleConnections()
-	var response control.HeartbeatResponse
-	heartbeat := control.Heartbeat{Ready: ready}
+	var response management.HeartbeatResponse
+	heartbeat := management.Heartbeat{Ready: ready}
 	if r.Manager != nil {
 		report := r.Manager.Report()
 		heartbeat.Report = &report
-		if report.State == "stopped" || report.State == "error" {
+		if report.State == management.StateStopped || report.State == management.StateError {
 			heartbeat.Ready = false
 		}
 	}
@@ -245,7 +246,7 @@ func (r *Runner) Heartbeat(ctx context.Context, ready bool) error {
 	if err != nil {
 		return err
 	}
-	var identity control.Identity
+	var identity management.Identity
 	if err = post(ctx, c, state.Gateway+"/internal/renew", map[string]string{"csr": string(csr)}, &identity); err != nil {
 		return err
 	}

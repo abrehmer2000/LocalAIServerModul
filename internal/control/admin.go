@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
-	"math"
 
 	"localaiserver/internal/catalog"
 	"localaiserver/internal/config"
@@ -147,7 +146,7 @@ func (s *Service) action(w http.ResponseWriter, r *http.Request) {
 		Slots  int    `json:"slots"`
 		Ctx    int    `json:"ctx_per_slot"`
 	}
-	if decode(w, r, &in) != nil || in.Slots < 0 || in.Slots > 64 || (in.Ctx != 0 && (in.Ctx < 512 || in.Ctx > 131072)) || (in.Action != "download" && in.Action != "start" && in.Action != "stop") || (in.GPU != "" && in.GPU != "auto" && in.GPU != "cpu") {
+	if decode(w, r, &in) != nil || in.Slots < 0 || in.Slots > management.MaxSlots || (in.Ctx != 0 && (in.Ctx < management.MinCtxPerSlot || in.Ctx > management.MaxCtxPerSlot)) || (in.Action != "download" && in.Action != "start" && in.Action != "stop") || (in.GPU != "" && in.GPU != "auto" && in.GPU != "cpu") {
 		deny(w, 400)
 		return
 	}
@@ -236,18 +235,13 @@ func (s *Service) recentAudit(w http.ResponseWriter, r *http.Request) {
 	respond(w, 200, records)
 }
 
-// ValidateReport accepts bounded metadata only; arbitrary engine text is never stored.
+// validReport accepts bounded metadata only; arbitrary engine text is never stored.
 func validReport(r management.Report) bool {
-	states := map[string]bool{"": true, "idle": true, "external": true, "downloading": true, "verifying": true, "downloaded": true, "starting": true, "running": true, "stopped": true, "error": true}
-	errors := map[string]bool{"": true, "download_failed": true, "disk_full": true, "hash_mismatch": true, "engine_missing": true, "engine_failed": true, "external_engine_running": true, "invalid_model": true, "model_not_downloaded": true,
-		"download_stalled": true, "engine_too_old": true, "engine_out_of_memory": true, "model_load_failed": true}
-	return states[r.State] && errors[r.Error] && len(r.GPU) <= 512 && r.VRAMBytes <= 1<<50 && r.RAMBytes <= 1<<50 && r.Instances >= 0 && r.Instances <= 16 && r.FreeBytes <= 1<<60 && len(r.OS) < 32 && len(r.Arch) < 32 && r.CPUs >= 0 && r.CPUs <= 65536 && len(r.Generation) < 128 && r.Downloaded >= 0 && r.Total >= 0 && (r.SHA256 == "" || len(r.SHA256) == 64) && validProfile(r)
+	return management.ValidState(r.State) && management.ValidError(r.Error) && len(r.GPU) <= 512 && r.VRAMBytes <= 1<<50 && r.RAMBytes <= 1<<50 && r.Instances >= 0 && r.Instances <= 16 && r.FreeBytes <= 1<<60 && len(r.OS) < 32 && len(r.Arch) < 32 && r.CPUs >= 0 && r.CPUs <= 65536 && len(r.Generation) < 128 && r.Downloaded >= 0 && r.Total >= 0 && (r.SHA256 == "" || len(r.SHA256) == 64) && validProfile(r)
 }
 
 func validProfile(r management.Report) bool {
-	backends := map[string]bool{"": true, "cpu": true, "cuda": true, "rocm": true, "vulkan": true, "metal": true}
-	okTPS := func(v float64) bool { return !math.IsNaN(v) && !math.IsInf(v, 0) && v >= 0 && v <= 1e6 }
-	if r.Slots < 0 || r.Slots > 64 || !(r.CtxPerSlot == 0 || (r.CtxPerSlot >= 512 && r.CtxPerSlot <= 1048576)) || !backends[r.Backend] || !okTPS(r.DecodeTPS) || !okTPS(r.PromptTPS) || len(r.EngineVersion) > 32 {
+	if r.Slots < 0 || r.Slots > management.MaxSlots || !(r.CtxPerSlot == 0 || (r.CtxPerSlot >= management.MinCtxPerSlot && r.CtxPerSlot <= management.MaxCtxPerSlot)) || !management.ValidBackend(r.Backend) || len(r.EngineVersion) > 32 {
 		return false
 	}
 	for _, c := range r.EngineVersion {

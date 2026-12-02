@@ -21,7 +21,7 @@ func TestCollectProps(t *testing.T) {
 		w.Write([]byte(`{"default_generation_settings":{"n_ctx":12288},"total_slots":3,"build_info":"b7000-abc<script>\n!!veryveryveryverylongversiontoken"}`))
 	}))
 	defer srv.Close()
-	m := &ModelManager{engine: srv.URL, report: management.Report{Generation: "g1", State: "running", GPU: "RTX"}}
+	m := &ModelManager{engine: srv.URL, report: management.Report{Generation: "g1", State: management.StateRunning, GPU: "RTX"}}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	m.collectProps(ctx, "g1", "auto")
@@ -32,12 +32,12 @@ func TestCollectProps(t *testing.T) {
 	if len(r.EngineVersion) != 32 || r.EngineVersion[:12] != "b7000-abcscr" {
 		t.Fatalf("bad version %q", r.EngineVersion)
 	}
-	m2 := &ModelManager{engine: srv.URL, report: management.Report{Generation: "g1", State: "running", GPU: "RTX"}}
+	m2 := &ModelManager{engine: srv.URL, report: management.Report{Generation: "g1", State: management.StateRunning, GPU: "RTX"}}
 	m2.collectProps(ctx, "g1", "cpu")
 	if m2.Report().Backend != "cpu" {
 		t.Fatal("cpu plan must report cpu")
 	}
-	m3 := &ModelManager{engine: srv.URL, report: management.Report{Generation: "g2", State: "running"}}
+	m3 := &ModelManager{engine: srv.URL, report: management.Report{Generation: "g2", State: management.StateRunning}}
 	m3.collectProps(ctx, "g1", "auto")
 	if m3.Report().Slots != 0 {
 		t.Fatal("stale generation must not update")
@@ -49,7 +49,7 @@ func TestCollectPropsRequiresRunning(t *testing.T) {
 		w.Write([]byte(`{"default_generation_settings":{"n_ctx":8192},"total_slots":2}`))
 	}))
 	defer srv.Close()
-	m := &ModelManager{engine: srv.URL, report: management.Report{Generation: "g1", State: "stopped"}}
+	m := &ModelManager{engine: srv.URL, report: management.Report{Generation: "g1", State: management.StateStopped}}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	m.collectProps(ctx, "g1", "auto")

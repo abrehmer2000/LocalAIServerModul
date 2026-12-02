@@ -388,9 +388,7 @@ function plannedCtx(planCtx, entry) {
           "Tempo: " +
             (node.tokens_per_second > 0
               ? node.tokens_per_second.toFixed(1) + " Token/s"
-              : report.decode_tps > 0
-                ? report.decode_tps.toFixed(1) + " Token/s"
-                : dash),
+              : dash),
           "Engine: " + (report.engine_version || dash),
         ].join(" · ");
         row.append(detail);
