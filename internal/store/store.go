@@ -5,6 +5,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -25,8 +26,40 @@ type Store struct {
 	mu sync.Mutex
 }
 
+const (
+	// writerBusyTimeout is how long one statement waits for a lock held by another process.
+	writerBusyTimeout = 5 * time.Second
+	// openRetryWindow bounds the retries of Open after SQLITE_BUSY. SQLite does not call the
+	// busy handler in every case (WAL recovery or a stale snapshot against a process that is
+	// still checkpointing and unlinking the WAL on exit), so a restart can see BUSY despite
+	// busy_timeout; retrying the whole open is idempotent because every step is.
+	openRetryWindow = 20 * time.Second
+	openRetryPause  = 100 * time.Millisecond
+)
+
 // Open opens (creating if needed) the database at path, migrates it and verifies the audit chain.
 func Open(path string) (*Store, error) {
+	return openWithin(path, writerBusyTimeout, openRetryWindow)
+}
+
+// openWithin retries openOnce while the database reports SQLITE_BUSY, for at most window.
+func openWithin(path string, busy, window time.Duration) (*Store, error) {
+	deadline := time.Now().Add(window)
+	for {
+		s, err := openOnce(path, busy)
+		if err == nil || !isBusy(err) || time.Now().After(deadline) {
+			return s, err
+		}
+		time.Sleep(openRetryPause)
+	}
+}
+
+func isBusy(err error) bool {
+	m := err.Error()
+	return strings.Contains(m, "SQLITE_BUSY") || strings.Contains(m, "database is locked")
+}
+
+func openOnce(path string, busy time.Duration) (*Store, error) {
 	uriPath, err := prepareFile(path)
 	if err != nil {
 		return nil, err
@@ -34,31 +67,32 @@ func Open(path string) (*Store, error) {
 	// busy_timeout must be part of the DSN: set via Exec it would only apply after the
 	// journal_mode switch, which then fails at once while a restarting predecessor still
 	// holds the lock.
-	dsn := (&url.URL{Scheme: "file", Path: uriPath, RawQuery: "_txlock=immediate&_pragma=busy_timeout(5000)"}).String()
+	query := fmt.Sprintf("_txlock=immediate&_pragma=busy_timeout(%d)", busy.Milliseconds())
+	dsn := (&url.URL{Scheme: "file", Path: uriPath, RawQuery: query}).String()
 	db, err := sql.Open("sqlite", dsn)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("store: open writer: %w", err)
 	}
 	db.SetMaxOpenConns(1)
 	if _, err = db.Exec(`PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL;`); err != nil {
 		db.Close()
-		return nil, err
+		return nil, fmt.Errorf("store: enable wal: %w", err)
 	}
 	s := &Store{db: db}
 	if err = s.migrate(context.Background(), path); err != nil {
 		db.Close()
-		return nil, err
+		return nil, fmt.Errorf("store: migrate: %w", err)
 	}
 	roDSN := (&url.URL{Scheme: "file", Path: uriPath, RawQuery: "mode=ro&_pragma=busy_timeout(400)&_pragma=query_only(1)"}).String()
 	if s.ro, err = sql.Open("sqlite", roDSN); err != nil {
 		db.Close()
-		return nil, err
+		return nil, fmt.Errorf("store: open read pool: %w", err)
 	}
 	s.ro.SetMaxOpenConns(4)
 	if _, err = s.Verify(context.Background(), nil); err != nil {
 		s.ro.Close()
 		db.Close()
-		return nil, err
+		return nil, fmt.Errorf("store: verify audit chain: %w", err)
 	}
 	return s, nil
 }

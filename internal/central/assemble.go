@@ -2,6 +2,7 @@ package central
 
 import (
 	"context"
+	"fmt"
 	"localaiserver/internal/config"
 	"localaiserver/internal/control"
 	"localaiserver/internal/gateway"
@@ -22,11 +23,11 @@ type central struct {
 func assemble(cfg config.Config, st *store.Store) (*central, error) {
 	g, err := gateway.New(cfg, st)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("new gateway: %w", err)
 	}
 	if err = loadKeyRing(context.Background(), cfg, st, g.Keys()); err != nil {
 		g.Close()
-		return nil, err
+		return nil, fmt.Errorf("load key ring: %w", err)
 	}
 	c := &central{cfg: cfg, store: st, gw: g, handler: g.Handler()}
 	if cfg.ControlCACert == "" {
@@ -34,7 +35,7 @@ func assemble(cfg config.Config, st *store.Store) (*central, error) {
 	}
 	if c.ctl, err = control.New(cfg, st, g.Pool()); err != nil {
 		g.Close()
-		return nil, err
+		return nil, fmt.Errorf("new control service: %w", err)
 	}
 	c.ctl.SetKeyRing(g.Keys())
 	c.handler = c.apiMux()

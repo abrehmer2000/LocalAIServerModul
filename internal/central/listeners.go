@@ -31,7 +31,7 @@ func (c *central) serve(ctx context.Context, o Options, adminKey, outcome string
 		defer uiLn.Close()
 	}
 	if err = c.store.Append(ctx, store.Event{Type: "gateway.started", Outcome: outcome}); err != nil {
-		return err
+		return fmt.Errorf("central: audit gateway.started: %w", err)
 	}
 	slog.Info("gateway listening", "address", apiLn.Addr().String())
 	if c.ctl != nil {

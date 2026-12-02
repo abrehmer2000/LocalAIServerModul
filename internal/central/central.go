@@ -42,18 +42,18 @@ func Run(ctx context.Context, o Options) error {
 	}
 	st, err := store.Open(cfg.Database)
 	if err != nil {
-		return err
+		return fmt.Errorf("central: open store: %w", err)
 	}
 	defer st.Close()
 	recordUIPort(ctx, st, o)
 	if o.Dir != "" {
 		if err = importConfigKeys(ctx, cfg, st); err != nil {
-			return err
+			return fmt.Errorf("central: import config keys: %w", err)
 		}
 	}
 	c, err := assemble(cfg, st)
 	if err != nil {
-		return err
+		return fmt.Errorf("central: assemble: %w", err)
 	}
 	defer c.close()
 	outcome := "configuration_loaded"
