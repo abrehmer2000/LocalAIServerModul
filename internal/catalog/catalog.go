@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"regexp"
 	"runtime"
 	"strings"
@@ -26,6 +27,12 @@ const (
 
 const gib = 1 << 30
 
+// Same bounds as the engine (internal/engine maxCtxPerSlot) and the agent process check.
+const (
+	minCtxPerSlot = 512
+	maxCtxPerSlot = 131072
+)
+
 type Profile struct {
 	Name                  string `json:"name"`
 	Alias                 string `json:"alias"`
@@ -35,9 +42,12 @@ type Profile struct {
 	Quantization          string `json:"quantization"`
 	Source                string `json:"source"`
 	License               string `json:"license"`
-	MinRAMBytes           uint64 `json:"min_ram_bytes,omitempty"`  // 0 = no requirement
-	MinVRAMBytes          uint64 `json:"min_vram_bytes,omitempty"` // 0 = no requirement
-	RecommendedCtxPerSlot int    `json:"recommended_ctx_per_slot,omitempty"`
+	MinRAMBytes           uint64 `json:"min_ram_bytes,omitempty"`            // 0 = no requirement
+	MinVRAMBytes          uint64 `json:"min_vram_bytes,omitempty"`           // 0 = no requirement
+	RecommendedCtxPerSlot int    `json:"recommended_ctx_per_slot,omitempty"` // 0 = unset, else 512..131072 (engine limit)
+	// Commit and SHA256 optionally pin the entry (40 / 64 lowercase hex). Empty = unpinned.
+	Commit string `json:"commit,omitempty"`
+	SHA256 string `json:"sha256,omitempty"`
 }
 
 // builtin is the Gemma 4 family in Google's official QAT Q4_0 GGUF repositories.
@@ -120,8 +130,12 @@ func validProfile(p Profile) error {
 		return errors.New("license")
 	case p.MinRAMBytes > 1<<50 || p.MinVRAMBytes > 1<<50:
 		return errors.New("requirements")
-	case p.RecommendedCtxPerSlot != 0 && (p.RecommendedCtxPerSlot < 512 || p.RecommendedCtxPerSlot > 131072):
+	case p.RecommendedCtxPerSlot != 0 && (p.RecommendedCtxPerSlot < minCtxPerSlot || p.RecommendedCtxPerSlot > maxCtxPerSlot):
 		return errors.New("recommended_ctx_per_slot")
+	case p.Commit != "" && !commitPattern.MatchString(p.Commit):
+		return errors.New("commit (40 lowercase hex)")
+	case p.SHA256 != "" && !hashPattern.MatchString(p.SHA256):
+		return errors.New("sha256 (64 lowercase hex)")
 	}
 	return nil
 }
@@ -130,15 +144,23 @@ func validProfile(p Profile) error {
 // file means no local entries. Entries are validated strictly; any invalid entry rejects the
 // whole file and keeps the previous entries.
 func LoadLocal(path string) error {
-	f, err := os.Open(path)
+	pre, err := os.Lstat(path)
 	if errors.Is(err, os.ErrNotExist) {
 		return setLocal(nil)
 	}
 	if err != nil {
 		return err
 	}
+	// The checks below apply on Unix only; Windows has no comparable mode/owner/symlink model here.
+	if runtime.GOOS != "windows" && pre.Mode()&os.ModeSymlink != 0 {
+		return fmt.Errorf("catalog %s: is a symlink; use the real file", path)
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return err
+	}
 	defer f.Close()
-	if err := checkNotWritable(f); err != nil {
+	if err := checkFile(f, pre, path); err != nil {
 		return fmt.Errorf("catalog %s: %w", path, err)
 	}
 	dec := json.NewDecoder(io.LimitReader(f, 1<<20))
@@ -173,9 +195,10 @@ func setLocal(in []Profile) error {
 	return nil
 }
 
-// checkNotWritable rejects a catalog file that group or others can modify (Unix only): it extends the
-// download allowlist, so it must not be tamperable by other local users.
-func checkNotWritable(f *os.File) error {
+// checkFile hardens the catalog file (Unix only): it extends the download allowlist, so it must
+// not be tamperable by other local users. pre is the Lstat taken before opening; SameFile
+// against the opened handle closes the swap window (TOCTOU).
+func checkFile(f *os.File, pre os.FileInfo, path string) error {
 	if runtime.GOOS == "windows" {
 		return nil
 	}
@@ -183,8 +206,25 @@ func checkNotWritable(f *os.File) error {
 	if err != nil {
 		return err
 	}
+	if !os.SameFile(pre, info) {
+		return errors.New("file changed while opening")
+	}
+	if !info.Mode().IsRegular() {
+		return errors.New("not a regular file")
+	}
 	if info.Mode().Perm()&0o022 != 0 {
 		return fmt.Errorf("file is group- or world-writable (mode %04o); run chmod go-w", info.Mode().Perm())
 	}
-	return nil
+	if err := ownerOK(info, "file"); err != nil {
+		return err
+	}
+	dir := filepath.Dir(path)
+	di, err := os.Stat(dir)
+	if err != nil {
+		return err
+	}
+	if di.Mode().Perm()&0o022 != 0 {
+		return fmt.Errorf("parent directory %s is group- or world-writable (mode %04o); run chmod go-w", dir, di.Mode().Perm())
+	}
+	return ownerOK(di, "parent directory "+dir)
 }

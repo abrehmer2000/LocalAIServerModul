@@ -16,6 +16,12 @@ var commitPattern = regexp.MustCompile(`^[a-f0-9]{40}$`)
 
 func ValidModel(m management.Model) bool {
 	p, ok := Lookup(m.ID)
+	if ok && p.Commit != "" && m.Commit != p.Commit {
+		return false
+	}
+	if ok && p.SHA256 != "" && m.SHA256 != p.SHA256 {
+		return false
+	}
 	return ok && m.Repository == p.Repository && fileAllowed(p, m.Filename) && commitPattern.MatchString(m.Commit) && hashPattern.MatchString(m.SHA256) && m.Size > 0 && m.Size < 100<<30
 }
 
@@ -44,7 +50,12 @@ func Resolve(ctx context.Context, client *http.Client, alias string) (management
 		return management.Model{}, errors.New("model_not_in_catalog")
 	}
 	m := management.Model{ID: p.Alias, Repository: p.Repository, Filename: p.Filename}
-	req, _ := http.NewRequestWithContext(ctx, "GET", "https://huggingface.co/api/models/"+m.Repository+"?blobs=true", nil)
+	url := "https://huggingface.co/api/models/" + m.Repository + "?blobs=true"
+	if p.Commit != "" {
+		// Pinned: ask for exactly that revision, never the moving head.
+		url = "https://huggingface.co/api/models/" + m.Repository + "/revision/" + p.Commit + "?blobs=true"
+	}
+	req, _ := http.NewRequestWithContext(ctx, "GET", url, nil)
 	resp, err := client.Do(req)
 	if err != nil {
 		return m, errors.New("catalog_unreachable")
@@ -67,6 +78,9 @@ func Resolve(ctx context.Context, client *http.Client, alias string) (management
 	if json.NewDecoder(io.LimitReader(resp.Body, 4<<20)).Decode(&meta) != nil {
 		return m, errors.New("catalog_invalid")
 	}
+	if p.Commit != "" && meta.SHA != p.Commit {
+		return management.Model{}, errors.New("catalog_pin_mismatch")
+	}
 	m.Commit = meta.SHA
 	if m.Filename == "" {
 		// Discovery: the repository must contain exactly one model file.
@@ -87,6 +101,9 @@ func Resolve(ctx context.Context, client *http.Client, alias string) (management
 				m.Size = f.LFS.Size
 			}
 		}
+	}
+	if p.SHA256 != "" && m.SHA256 != p.SHA256 {
+		return management.Model{}, errors.New("catalog_pin_mismatch")
 	}
 	if !ValidModel(m) {
 		return m, errors.New("catalog_missing_integrity")
