@@ -1,17 +1,14 @@
 package gateway
 
-// Shared forward path of /v1/chat/completions and /v1/messages: queue, audit
-// accepted -> terminal, upstream request, non-stream read and SSE relay.
+// Forward path shared by /v1/chat/completions and /v1/messages: queue, audit and upstream call.
 
 import (
-	"bufio"
 	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
 	"localaiserver/internal/event"
 	"localaiserver/internal/management"
@@ -22,7 +19,6 @@ import (
 	"os"
 	"regexp"
 	"strings"
-	"sync/atomic"
 	"time"
 )
 
@@ -141,15 +137,10 @@ func (g *Gateway) acquire(r *http.Request, model string, e event.Event, tokens i
 // (the engine enforces the real limit). Equivalent to rejecting only above ~1.25x the context.
 func estimateTokens(chars int) int { return chars / 4 * 4 / 5 }
 
-// analyze derives, from one decode of the request body, the conversation affinity hash and
-// a prompt-token estimate. who is the fairnessKey. The hash is hex(sha256(model, who, system,
-// tools, first non-system message)): system is the Anthropic `system` field plus, for the
-// OpenAI dialect, all leading system/developer messages. Hashing the first non-system message
-// keeps users that share one system prompt from collapsing onto a single node, while the
-// stable head of a growing conversation keeps the hash constant across turns. hash is "" when
-// the body cannot be analyzed or there is nothing to hash. tokens comes from estimateTokens
-// over the text content of system, tools and messages (the whole body size when the body
-// cannot be analyzed).
+// analyze returns the conversation affinity hash (hex sha256 of model, who, system, tools and
+// the first non-system message) and a prompt-token estimate; who is the fairnessKey.
+// The first message keeps the hash stable across turns while users sharing a system prompt
+// do not collapse onto one node. hash is "" when the body cannot be analyzed.
 func analyze(model, who string, body []byte) (hash string, tokens int) {
 	var top struct {
 		System   json.RawMessage `json:"system"`
@@ -269,18 +260,10 @@ func contextOverflow(body []byte) bool {
 
 func (g *Gateway) forward(w http.ResponseWriter, r *http.Request, e event.Event, start time.Time, model string, stream bool, build func(upstreamModel string) []byte, d dialect) {
 	body := build(model)
-	who := fairnessKey(e)
-	affinity, tokens := analyze(model, who, body)
+	affinity, tokens := analyze(model, fairnessKey(e), body)
 	n, release, err := g.acquire(r, model, e, tokens, affinity)
 	if err != nil {
-		status, code, msg, retry := acquireFailure(err)
-		if code == "internal_error" {
-			slog.Error("queue acquire failed", "request_id", e.RequestID, "err", err)
-		}
-		if retry != "" {
-			w.Header().Set("Retry-After", retry)
-		}
-		g.rejectWith(d.writeErr, w, e, status, code, msg)
+		g.rejectAcquire(w, e, d, err)
 		return
 	}
 	fault := faultNone
@@ -297,33 +280,71 @@ func (g *Gateway) forward(w http.ResponseWriter, r *http.Request, e event.Event,
 	e.Status = 502
 	e.Outcome = "upstream_failure"
 	sent := time.Now()
-	defer func() {
-		if e.Type == "inference.completed" && e.CompletionTokens != nil {
-			// elapsed includes prompt processing; a rough but monotone speed signal.
-			g.pool.Observe(n.Config.ID, int(*e.CompletionTokens), time.Since(sent))
-		}
-		e.DurationMS = time.Since(start).Milliseconds()
-		if err := g.append(e); err != nil {
-			slog.Error("completion audit write failed; accepted event remains", "request_id", e.RequestID, "err", err)
-		}
-	}()
+	defer func() { g.auditTerminal(e, n.Config.ID, sent, start) }()
 	ctx, cancel := context.WithTimeout(r.Context(), g.cfg.Timeout())
 	defer cancel()
+	up := upstreamCall{n: n, model: model, affinity: affinity, body: body, build: build, d: d}
+	resp, f, ok := g.sendUpstream(ctx, w, up, &e)
+	if !ok {
+		fault = f
+		return
+	}
+	defer resp.Body.Close()
+	fault = g.handleResponse(ctx, cancel, w, resp, stream, model, &e, d)
+}
+
+// auditTerminal writes the terminal audit event and feeds the node's speed estimate.
+func (g *Gateway) auditTerminal(e event.Event, nodeID string, sent, start time.Time) {
+	if e.Type == "inference.completed" && e.CompletionTokens != nil {
+		// elapsed includes prompt processing; a rough but monotone speed signal.
+		g.pool.Observe(nodeID, int(*e.CompletionTokens), time.Since(sent))
+	}
+	e.DurationMS = time.Since(start).Milliseconds()
+	if err := g.append(e); err != nil {
+		slog.Error("completion audit write failed; accepted event remains", "request_id", e.RequestID, "err", err)
+	}
+}
+
+func (g *Gateway) rejectAcquire(w http.ResponseWriter, e event.Event, d dialect, err error) {
+	status, code, msg, retry := acquireFailure(err)
+	if code == "internal_error" {
+		slog.Error("queue acquire failed", "request_id", e.RequestID, "err", err)
+	}
+	if retry != "" {
+		w.Header().Set("Retry-After", retry)
+	}
+	g.rejectWith(d.writeErr, w, e, status, code, msg)
+}
+
+// upstreamCall bundles what one upstream request needs.
+type upstreamCall struct {
+	n        *pool.Node
+	model    string
+	affinity string
+	body     []byte
+	build    func(upstreamModel string) []byte
+	d        dialect
+}
+
+// sendUpstream performs the request. On failure it answers the client, fills e and returns
+// the node fault with ok false.
+func (g *Gateway) sendUpstream(ctx context.Context, w http.ResponseWriter, up upstreamCall, e *event.Event) (*http.Response, faultKind, bool) {
+	n, d := up.n, up.d
 	url := n.Endpoint()
 	if d.path != "" {
 		url = n.EndpointPath(d.path)
 	}
-	upBody := body
-	if n.Config.UpstreamModel != model {
-		upBody = build(n.Config.UpstreamModel)
+	upBody := up.body
+	if n.Config.UpstreamModel != up.model {
+		upBody = up.build(n.Config.UpstreamModel)
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(upBody))
 	if err != nil {
 		d.writeErr(w, 500, "internal_error", "Cannot construct upstream request")
-		return
+		return nil, faultNone, false
 	}
 	req.Header.Set("Content-Type", "application/json")
-	for k, v := range upstreamHeaders(n, affinity) {
+	for k, v := range upstreamHeaders(n, up.affinity) {
 		req.Header[k] = v
 	}
 	if n.Config.KeyEnv != "" {
@@ -331,52 +352,59 @@ func (g *Gateway) forward(w http.ResponseWriter, r *http.Request, e event.Event,
 	}
 	resp, err := n.Client.Do(req)
 	if err != nil {
-		e.Outcome = "upstream_unavailable"
-		switch {
-		case ctx.Err() != nil:
-			e.Status = 504
-			e.Outcome = "timeout_or_cancelled"
-		case errors.Is(err, tunnel.ErrRequestTooLarge):
-			e.Status, e.Outcome = 413, "request_too_large" // client-side: neutral for the node
-		case errors.Is(err, tunnel.ErrInvalidRequest):
-			e.Status, e.Outcome = 400, "invalid_request"
-		case isCapacityError(err):
-			e.Status, e.Outcome = 429, "tunnel_capacity" // local saturation: neutral for the node
-			w.Header().Set("Retry-After", retryAfterBusy)
-			d.writeErr(w, 429, "model_busy", "No model capacity available; retry later")
-			return
-		default:
-			fault = faultTransport
-		}
-		d.writeErr(w, e.Status, e.Outcome, "Inference unavailable")
-		return
+		return nil, g.failSend(ctx, w, err, e, d), false
 	}
-	defer resp.Body.Close()
+	return resp, faultNone, true
+}
+
+// failSend classifies a transport error, answers the client and returns the node fault.
+func (g *Gateway) failSend(ctx context.Context, w http.ResponseWriter, err error, e *event.Event, d dialect) faultKind {
+	fault := faultNone
+	e.Outcome = "upstream_unavailable"
+	switch {
+	case ctx.Err() != nil:
+		e.Status = 504
+		e.Outcome = "timeout_or_cancelled"
+	case errors.Is(err, tunnel.ErrRequestTooLarge):
+		e.Status, e.Outcome = 413, "request_too_large" // client-side: neutral for the node
+	case errors.Is(err, tunnel.ErrInvalidRequest):
+		e.Status, e.Outcome = 400, "invalid_request"
+	case isCapacityError(err):
+		e.Status, e.Outcome = 429, "tunnel_capacity" // local saturation: neutral for the node
+		w.Header().Set("Retry-After", retryAfterBusy)
+		d.writeErr(w, 429, "model_busy", "No model capacity available; retry later")
+		return faultNone
+	default:
+		fault = faultTransport
+	}
+	d.writeErr(w, e.Status, e.Outcome, "Inference unavailable")
+	return fault
+}
+
+// handleResponse relays or reads the upstream answer and returns the node fault.
+func (g *Gateway) handleResponse(ctx context.Context, cancel context.CancelFunc, w http.ResponseWriter, resp *http.Response, stream bool, model string, e *event.Event, d dialect) faultKind {
 	if resp.StatusCode != 200 {
-		fault = g.rejectUpstream(w, resp, &e, d)
-		return
+		return g.rejectUpstream(w, resp, e, d)
 	}
 	if stream {
-		fault = g.relayStream(ctx, cancel, w, resp, model, &e, d)
-		return
+		return g.relayStream(ctx, cancel, w, resp, model, e, d)
 	}
 	data, err := io.ReadAll(io.LimitReader(resp.Body, maxUpstreamBody+1))
 	if err != nil || len(data) > maxUpstreamBody {
+		d.writeErr(w, 502, "invalid_upstream", "Invalid inference response")
 		if err != nil && ctx.Err() == nil {
-			fault = faultTransport
-		} else if err == nil {
-			fault = faultServer
+			return faultTransport
 		}
-		d.writeErr(w, 502, "invalid_upstream", "Invalid inference response")
-		return
+		if err == nil {
+			return faultServer
+		}
+		return faultNone
 	}
-	data, err = d.normalize(data, model, &e)
+	data, err = d.normalize(data, model, e)
 	if err != nil {
-		fault = faultServer
 		d.writeErr(w, 502, "invalid_upstream", "Invalid inference response")
-		return
+		return faultServer
 	}
-	fault = faultOK
 	e.Type = "inference.completed"
 	e.Outcome = "completed"
 	e.Status = 200
@@ -386,6 +414,7 @@ func (g *Gateway) forward(w http.ResponseWriter, r *http.Request, e event.Event,
 		e.Type = "inference.failed"
 		e.Outcome = "client_disconnected"
 	}
+	return faultOK
 }
 
 // rejectUpstream answers a non-200 upstream status. 400/413 mean the request itself was
@@ -411,146 +440,4 @@ func (g *Gateway) rejectUpstream(w http.ResponseWriter, resp *http.Response, e *
 		return faultServer
 	}
 	return faultNone
-}
-
-// clientError marks a failure to write to the client; it never counts against the node.
-type clientError struct{ error }
-
-func (c clientError) Unwrap() error { return c.error }
-
-// idleWatch cancels a stream when upstream sends no bytes for d.
-type idleWatch struct {
-	t     *time.Timer
-	d     time.Duration
-	fired atomic.Bool
-}
-
-func newIdleWatch(d time.Duration, cancel context.CancelFunc) *idleWatch {
-	w := &idleWatch{d: d}
-	w.t = time.AfterFunc(d, func() {
-		w.fired.Store(true)
-		cancel()
-	})
-	return w
-}
-
-type idleReader struct {
-	r io.Reader
-	w *idleWatch
-}
-
-func (i idleReader) Read(p []byte) (int, error) {
-	n, err := i.r.Read(p)
-	if n > 0 {
-		i.w.t.Reset(i.w.d)
-	}
-	return n, err
-}
-
-// relayStream copies an upstream SSE stream to the client event by event and fills in the
-// audit event. The result tells the caller how to treat the node.
-func (g *Gateway) relayStream(ctx context.Context, cancel context.CancelFunc, w http.ResponseWriter, resp *http.Response, model string, e *event.Event, d dialect) faultKind {
-	if !strings.HasPrefix(resp.Header.Get("Content-Type"), "text/event-stream") {
-		d.writeErr(w, 502, "invalid_upstream", "Expected SSE response")
-		return faultServer
-	}
-	w.Header().Set("Content-Type", "text/event-stream")
-	w.Header().Set("X-Accel-Buffering", "no")
-	rc := http.NewResponseController(w)
-	// llama-server streams tokens continuously, so 60 s without any byte is a real stall, not
-	// a slow model. It counts as one failure per stalled stream (one release per request).
-	idle := newIdleWatch(g.idleTimeout, cancel)
-	defer idle.t.Stop()
-	scanner := bufio.NewScanner(idleReader{resp.Body, idle})
-	scanner.Buffer(make([]byte, 4096), maxSSEEvent)
-	var name string
-	var data strings.Builder
-	begun, done := false, false
-	flush := func() error {
-		evName := name
-		name = ""
-		if data.Len() == 0 {
-			return nil
-		}
-		if !sseNameRE.MatchString(evName) {
-			evName = ""
-		}
-		outName, out, terminal, err := d.event(evName, strings.TrimSuffix(data.String(), "\n"), model, e)
-		data.Reset()
-		if err != nil {
-			return errInvalidUpstream
-		}
-		done = terminal
-		begun = true
-		if err := rc.SetWriteDeadline(time.Now().Add(streamWriteDeadline)); err != nil {
-			return clientError{err}
-		}
-		if outName != "" {
-			if _, err := fmt.Fprintf(w, "event: %s\n", outName); err != nil {
-				return clientError{err}
-			}
-		}
-		if _, err := fmt.Fprintf(w, "data: %s\n\n", out); err != nil {
-			return clientError{err}
-		}
-		if err := rc.Flush(); err != nil {
-			return clientError{err}
-		}
-		return nil
-	}
-	pump := func() error {
-		for scanner.Scan() {
-			line := scanner.Text()
-			switch {
-			case line == "":
-				if err := flush(); err != nil || done {
-					return err
-				}
-			case strings.HasPrefix(line, "event:"):
-				name = strings.TrimSpace(strings.TrimPrefix(line, "event:")) // only the last one counts
-			case strings.HasPrefix(line, "data:"):
-				if data.Len()+len(line) > maxSSEEvent {
-					return errInvalidUpstream
-				}
-				data.WriteString(strings.TrimPrefix(strings.TrimPrefix(line, "data:"), " "))
-				data.WriteByte('\n')
-			}
-		}
-		return scanner.Err()
-	}
-	err := pump()
-	var clientErr clientError
-	fault := faultTransport
-	switch {
-	case done && err == nil:
-		e.Type = "inference.completed"
-		e.Status = 200
-		e.Outcome = "completed"
-		return faultOK
-	case idle.fired.Load():
-		e.Outcome = "upstream_idle_timeout"
-		e.Status = 504
-	case errors.As(err, &clientErr):
-		e.Outcome = "client_disconnected"
-		e.Status = 200
-		return faultNone
-	case ctx.Err() != nil:
-		e.Outcome = "timeout_or_cancelled"
-		fault = faultNone
-	case errors.Is(err, errInvalidUpstream), errors.Is(err, bufio.ErrTooLong):
-		e.Outcome = "stream_interrupted"
-		fault = faultServer
-	default:
-		e.Outcome = "stream_interrupted"
-	}
-	if !begun {
-		d.writeErr(w, 502, "stream_interrupted", "Inference stream interrupted")
-		return fault
-	}
-	e.Status = 200
-	// A truncated stream never completes. The terminal error is content-free.
-	_ = rc.SetWriteDeadline(time.Now().Add(streamErrWriteDeadline))
-	_, _ = io.WriteString(w, d.streamErr)
-	_ = rc.Flush()
-	return fault
 }

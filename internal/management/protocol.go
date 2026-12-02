@@ -1,7 +1,5 @@
 package management
 
-import "localaiserver/internal/config"
-
 // Wire types of the join and heartbeat endpoints. Both sides (gateway control plane and node agent)
 // use these definitions; the JSON field names are part of the protocol and must not change.
 
@@ -13,15 +11,29 @@ type JoinRequest struct {
 
 // Identity is the join/renew answer: the node record, its client certificate and the gateway CA.
 type Identity struct {
-	Node        config.Node `json:"node"`
-	Certificate string      `json:"certificate"`
-	CA          string      `json:"ca"`
+	Node        NodeDescriptor `json:"node"`
+	Certificate string         `json:"certificate"`
+	CA          string         `json:"ca"`
 }
 
 // HeartbeatResponse carries the lease length and the currently desired plan.
 type HeartbeatResponse struct {
 	Lease int   `json:"lease_seconds"`
 	Plan  *Plan `json:"plan,omitempty"`
+}
+
+// NodeDescriptor is the wire and storage form of an enrolled node.
+type NodeDescriptor struct {
+	Connection    string `json:"connection,omitempty"`
+	ModelSHA256   string `json:"model_sha256,omitempty"`
+	ID            string `json:"id"`
+	URL           string `json:"url"`
+	Model         string `json:"model"`
+	UpstreamModel string `json:"upstream_model"`
+	Revision      string `json:"revision"`
+	Capacity      int    `json:"capacity"`
+	CAFile        string `json:"ca_file,omitempty"`
+	KeyEnv        string `json:"key_env,omitempty"`
 }
 
 // Heartbeat is the periodic node message: readiness plus an optional status report.

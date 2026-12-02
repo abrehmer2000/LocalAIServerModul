@@ -270,6 +270,7 @@ type anthropicReq struct {
 	fields map[string]json.RawMessage
 }
 
+// decodeAnthropic parses and validates a /v1/messages body; errors are never echoed to clients.
 func decodeAnthropic(w http.ResponseWriter, r *http.Request, c config.Config) (anthropicReq, error) {
 	var q anthropicReq
 	d := json.NewDecoder(http.MaxBytesReader(w, r.Body, c.MaxBodyBytes))
@@ -282,61 +283,92 @@ func decodeAnthropic(w http.ResponseWriter, r *http.Request, c config.Config) (a
 	if d.Decode(new(any)) != io.EOF {
 		return q, errors.New("trailing JSON")
 	}
+	steps := []func() error{
+		q.checkFields, q.checkMessages, q.checkSystem,
+		func() error { return q.checkLimits(c) }, q.checkSampling, q.checkTools, q.checkToolChoice,
+	}
+	for _, step := range steps {
+		if err := step(); err != nil {
+			return q, err
+		}
+	}
+	return q, nil
+}
+
+func (q *anthropicReq) checkFields() error {
 	for k := range q.fields {
 		if !anthropicFields[k] && !slices.Contains(anthropicDropped, k) {
-			return q, errors.New("unknown field " + k)
+			return errors.New("unknown field " + k)
 		}
 	}
 	for _, k := range anthropicDropped { // metadata may carry user identifiers: never forward
 		delete(q.fields, k)
 	}
 	if json.Unmarshal(q.fields["model"], &q.model) != nil || !config.ValidID(q.model) {
-		return q, errors.New("invalid model")
+		return errors.New("invalid model")
 	}
+	return nil
+}
+
+func (q *anthropicReq) checkMessages() error {
 	var msgs []aMessage
 	if strictDecode(q.fields["messages"], &msgs) != nil || len(msgs) == 0 || len(msgs) > 1024 {
-		return q, errors.New("1-1024 messages required")
+		return errors.New("1-1024 messages required")
 	}
-	out := msgs[:0]
-	for _, m := range msgs {
-		if m.Role != "user" && m.Role != "assistant" {
-			return q, errors.New("role must be user or assistant")
-		}
-		allowed := map[string]bool{"text": true, "tool_use": true, "tool_result": true}
-		if m.Role == "assistant" {
-			allowed["thinking"], allowed["redacted_thinking"] = true, true
-		}
-		c, err := rebuildContent(m.Content, allowed, 0)
-		if errors.Is(err, errEmptyAfterThinking) {
-			// Keep the turn with empty text instead of dropping it: removing it would put
-			// two user turns next to each other, which strict chat templates reject.
-			c, err = json.RawMessage(`""`), nil
-		}
+	for i, m := range msgs {
+		c, err := rebuildMessage(m)
 		if err != nil {
-			return q, err
+			return err
 		}
-		m.Content = c
-		out = append(out, m)
-	}
-	msgs = out
-	if len(msgs) == 0 {
-		return q, errors.New("1-1024 messages required")
+		msgs[i].Content = c
 	}
 	q.fields["messages"], _ = marshalRaw(msgs)
-	if raw, ok := q.fields["system"]; ok {
-		c, err := rebuildContent(raw, map[string]bool{"text": true}, 0)
-		if err != nil {
-			return q, err
-		}
-		q.fields["system"] = c
+	return nil
+}
+
+// rebuildMessage validates one message and returns its sanitized content.
+func rebuildMessage(m aMessage) (json.RawMessage, error) {
+	if m.Role != "user" && m.Role != "assistant" {
+		return nil, errors.New("role must be user or assistant")
 	}
+	allowed := map[string]bool{"text": true, "tool_use": true, "tool_result": true}
+	if m.Role == "assistant" {
+		allowed["thinking"], allowed["redacted_thinking"] = true, true
+	}
+	c, err := rebuildContent(m.Content, allowed, 0)
+	if errors.Is(err, errEmptyAfterThinking) {
+		// Keep the turn with empty text instead of dropping it: removing it would put
+		// two user turns next to each other, which strict chat templates reject.
+		return json.RawMessage(`""`), nil
+	}
+	return c, err
+}
+
+func (q *anthropicReq) checkSystem() error {
+	raw, ok := q.fields["system"]
+	if !ok {
+		return nil
+	}
+	c, err := rebuildContent(raw, map[string]bool{"text": true}, 0)
+	if err != nil {
+		return err
+	}
+	q.fields["system"] = c
+	return nil
+}
+
+func (q *anthropicReq) checkLimits(c config.Config) error {
 	var mt int
 	if json.Unmarshal(q.fields["max_tokens"], &mt) != nil || mt < 1 || mt > c.MaxOutputTokens {
-		return q, errors.New("max_tokens required and within configured range")
+		return errors.New("max_tokens required and within configured range")
 	}
 	if raw, ok := q.fields["stream"]; ok && json.Unmarshal(raw, &q.stream) != nil {
-		return q, errors.New("invalid stream")
+		return errors.New("invalid stream")
 	}
+	return nil
+}
+
+func (q *anthropicReq) checkSampling() error {
 	for _, f := range []struct {
 		k  string
 		hi float64
@@ -344,37 +376,49 @@ func decodeAnthropic(w http.ResponseWriter, r *http.Request, c config.Config) (a
 		if raw, ok := q.fields[f.k]; ok {
 			var x float64
 			if json.Unmarshal(raw, &x) != nil || x < 0 || x > f.hi {
-				return q, errors.New(f.k + " out of range")
+				return errors.New(f.k + " out of range")
 			}
 		}
 	}
 	if raw, ok := q.fields["stop_sequences"]; ok {
 		var s []string
 		if json.Unmarshal(raw, &s) != nil || len(s) > 4 {
-			return q, errors.New("invalid stop_sequences")
+			return errors.New("invalid stop_sequences")
 		}
 	}
-	if raw, ok := q.fields["tools"]; ok {
-		var tools []aTool
-		if strictDecode(raw, &tools) != nil || len(tools) > 128 {
-			return q, errors.New("invalid tools")
-		}
-		for _, t := range tools {
-			if !toolNameRE.MatchString(t.Name) || (t.Type != "" && t.Type != "custom") || !isJSONObject(t.InputSchema) {
-				return q, errors.New("invalid tool definition")
-			}
-		}
-		q.fields["tools"], _ = marshalRaw(tools)
+	return nil
+}
+
+func (q *anthropicReq) checkTools() error {
+	raw, ok := q.fields["tools"]
+	if !ok {
+		return nil
 	}
-	if raw, ok := q.fields["tool_choice"]; ok {
-		var tc aToolChoice
-		if strictDecode(raw, &tc) != nil || (tc.Type != "auto" && tc.Type != "any" && tc.Type != "none" && tc.Type != "tool") ||
-			(tc.Type == "tool" && !toolNameRE.MatchString(tc.Name)) {
-			return q, errors.New("invalid tool_choice")
-		}
-		q.fields["tool_choice"], _ = marshalRaw(tc)
+	var tools []aTool
+	if strictDecode(raw, &tools) != nil || len(tools) > 128 {
+		return errors.New("invalid tools")
 	}
-	return q, nil
+	for _, t := range tools {
+		if !toolNameRE.MatchString(t.Name) || (t.Type != "" && t.Type != "custom") || !isJSONObject(t.InputSchema) {
+			return errors.New("invalid tool definition")
+		}
+	}
+	q.fields["tools"], _ = marshalRaw(tools)
+	return nil
+}
+
+func (q *anthropicReq) checkToolChoice() error {
+	raw, ok := q.fields["tool_choice"]
+	if !ok {
+		return nil
+	}
+	var tc aToolChoice
+	if strictDecode(raw, &tc) != nil || (tc.Type != "auto" && tc.Type != "any" && tc.Type != "none" && tc.Type != "tool") ||
+		(tc.Type == "tool" && !toolNameRE.MatchString(tc.Name)) {
+		return errors.New("invalid tool_choice")
+	}
+	q.fields["tool_choice"], _ = marshalRaw(tc)
+	return nil
 }
 
 func (g *Gateway) messages(w http.ResponseWriter, r *http.Request) {

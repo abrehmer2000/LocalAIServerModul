@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"localaiserver/internal/management"
 	"net"
 	"net/url"
 	"os"
@@ -17,25 +18,20 @@ var idPattern = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,127}$`)
 
 var sha256Pattern = regexp.MustCompile(`^[a-f0-9]{64}$`)
 
+// ValidID reports whether s is a safe identifier for keys, nodes and model aliases.
 func ValidID(s string) bool { return idPattern.MatchString(s) }
 
+// Key is one API key, stored only as its SHA-256 hash.
 type Key struct {
 	Admin  bool   `json:"admin,omitempty"`
 	ID     string `json:"id"`
 	SHA256 string `json:"sha256"`
 }
-type Node struct {
-	Connection    string `json:"connection,omitempty"`
-	ModelSHA256   string `json:"model_sha256,omitempty"`
-	ID            string `json:"id"`
-	URL           string `json:"url"`
-	Model         string `json:"model"`
-	UpstreamModel string `json:"upstream_model"`
-	Revision      string `json:"revision"`
-	Capacity      int    `json:"capacity"`
-	CAFile        string `json:"ca_file,omitempty"`
-	KeyEnv        string `json:"key_env,omitempty"`
-}
+
+// Node is the configured form of a node; it shares the wire descriptor.
+type Node = management.NodeDescriptor
+
+// Config is the operator-controlled gateway configuration.
 type Config struct {
 	ControlCACert    string `json:"control_ca_cert,omitempty"`
 	ControlCAKey     string `json:"control_ca_key,omitempty"`
@@ -55,6 +51,7 @@ type Config struct {
 	Nodes          []Node `json:"nodes"`
 }
 
+// Load reads, defaults and validates the configuration file; unknown fields are rejected.
 func Load(path string) (Config, error) {
 	var c Config
 	f, err := os.Open(path)
@@ -106,7 +103,11 @@ func (c *Config) ApplyDefaults() {
 		c.QueueWaitSeconds = min(120, c.TimeoutSeconds)
 	}
 }
+
+// IsLoopback reports whether host is a loopback IP literal.
 func IsLoopback(host string) bool { ip := net.ParseIP(host); return ip != nil && ip.IsLoopback() }
+
+// Validate checks listener, limits, keys and nodes for consistency.
 func (c Config) Validate() error {
 	host, _, err := net.SplitHostPort(c.Listen)
 	if err != nil {
@@ -118,10 +119,10 @@ func (c Config) Validate() error {
 	if !IsLoopback(host) && c.TLSCert == "" {
 		return errors.New("non-loopback listeners require TLS")
 	}
-	if c.TimeoutSeconds < 1 || c.TimeoutSeconds > 3600 || c.MaxBodyBytes < 1 || c.MaxBodyBytes > 16<<20 || c.MaxOutputTokens < 1 || c.MaxOutputTokens > 131072 {
+	if !c.limitsValid() {
 		return errors.New("invalid resource limits")
 	}
-	if c.QueueMax < 0 || c.QueueMax > 100000 || c.QueueWaitSeconds < 0 || c.QueueWaitSeconds > c.TimeoutSeconds || c.QueueMaxPerKey < 0 || (c.QueueMax > 0 && c.QueueMaxPerKey > c.QueueMax) {
+	if !c.queueValid() {
 		return errors.New("invalid queue limits; queue_wait_seconds must not exceed timeout_seconds and queue_max_per_key must not exceed queue_max")
 	}
 	if len(c.Keys) == 0 || len(c.Nodes) == 0 && c.ControlCACert == "" {
@@ -133,26 +134,49 @@ func (c Config) Validate() error {
 	if c.ControlCACert != "" && c.TLSCert == "" {
 		return errors.New("control plane requires gateway TLS")
 	}
+	if err := validateKeys(c.Keys); err != nil {
+		return err
+	}
+	return validateNodes(c.Nodes)
+}
 
+func (c Config) limitsValid() bool {
+	return c.TimeoutSeconds >= 1 && c.TimeoutSeconds <= 3600 &&
+		c.MaxBodyBytes >= 1 && c.MaxBodyBytes <= 16<<20 &&
+		c.MaxOutputTokens >= 1 && c.MaxOutputTokens <= 131072
+}
+
+func (c Config) queueValid() bool {
+	if c.QueueMax < 0 || c.QueueMax > 100000 || c.QueueMaxPerKey < 0 {
+		return false
+	}
+	if c.QueueWaitSeconds < 0 || c.QueueWaitSeconds > c.TimeoutSeconds {
+		return false
+	}
+	return c.QueueMax == 0 || c.QueueMaxPerKey <= c.QueueMax
+}
+
+func validateKeys(keys []Key) error {
 	seen := map[string]bool{}
 	hashes := map[string]bool{}
-	for _, k := range c.Keys {
+	for _, k := range keys {
 		if !ValidID(k.ID) || seen[k.ID] || !sha256Pattern.MatchString(k.SHA256) || hashes[k.SHA256] {
 			return errors.New("invalid or duplicate key ID/hash")
 		}
 		seen[k.ID] = true
 		hashes[k.SHA256] = true
 	}
-	seen = map[string]bool{}
+	return nil
+}
+
+func validateNodes(nodes []Node) error {
+	seen := map[string]bool{}
 	revisions := map[string]string{}
-	for _, n := range c.Nodes {
-		if n.Connection != "" && n.Connection != "direct" && n.Connection != "outbound" {
-			return errors.New("invalid connection mode")
+	for _, n := range nodes {
+		if err := validateNode(n); err != nil {
+			return err
 		}
-		if n.ModelSHA256 != "" && !sha256Pattern.MatchString(n.ModelSHA256) {
-			return errors.New("invalid model SHA-256")
-		}
-		if !ValidID(n.ID) || seen[n.ID] || !ValidID(n.Model) || n.UpstreamModel == "" || len(n.UpstreamModel) > 256 || n.Revision == "" || len(n.Revision) > 256 || n.Capacity < 1 || n.Capacity > 128 {
+		if seen[n.ID] {
 			return errors.New("invalid or duplicate node; model, revision and capacity required")
 		}
 		seen[n.ID] = true
@@ -160,19 +184,49 @@ func (c Config) Validate() error {
 			return errors.New("nodes for one model alias must use the same revision")
 		}
 		revisions[n.Model] = n.Revision
-		u, e := url.Parse(n.URL)
-		if e != nil || u.Hostname() == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" || (u.Path != "" && u.Path != "/") {
-			return fmt.Errorf("invalid URL for node %s", n.ID)
-		}
-		if u.Scheme != "https" && (u.Scheme != "http" || !IsLoopback(u.Hostname())) {
-			return errors.New("remote nodes require HTTPS; HTTP is allowed only for loopback IPs")
-		}
-		if n.KeyEnv != "" && os.Getenv(n.KeyEnv) == "" {
-			return fmt.Errorf("missing credential environment variable for node %s", n.ID)
-		}
 	}
 	return nil
 }
+
+// validateNode checks one node in isolation; cross-node rules live in validateNodes.
+func validateNode(n Node) error {
+	if n.Connection != "" && n.Connection != "direct" && n.Connection != "outbound" {
+		return errors.New("invalid connection mode")
+	}
+	if n.ModelSHA256 != "" && !sha256Pattern.MatchString(n.ModelSHA256) {
+		return errors.New("invalid model SHA-256")
+	}
+	if !nodeFieldsValid(n) {
+		return errors.New("invalid or duplicate node; model, revision and capacity required")
+	}
+	if err := validateNodeURL(n); err != nil {
+		return err
+	}
+	if n.KeyEnv != "" && os.Getenv(n.KeyEnv) == "" {
+		return fmt.Errorf("missing credential environment variable for node %s", n.ID)
+	}
+	return nil
+}
+
+func nodeFieldsValid(n Node) bool {
+	return ValidID(n.ID) && ValidID(n.Model) &&
+		n.UpstreamModel != "" && len(n.UpstreamModel) <= 256 &&
+		n.Revision != "" && len(n.Revision) <= 256 &&
+		n.Capacity >= 1 && n.Capacity <= 128
+}
+
+func validateNodeURL(n Node) error {
+	u, e := url.Parse(n.URL)
+	if e != nil || u.Hostname() == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" || (u.Path != "" && u.Path != "/") {
+		return fmt.Errorf("invalid URL for node %s", n.ID)
+	}
+	if u.Scheme != "https" && (u.Scheme != "http" || !IsLoopback(u.Hostname())) {
+		return errors.New("remote nodes require HTTPS; HTTP is allowed only for loopback IPs")
+	}
+	return nil
+}
+
+// Timeout is the upstream request timeout.
 func (c Config) Timeout() time.Duration { return time.Duration(c.TimeoutSeconds) * time.Second }
 
 // QueueLimits returns the configured wait-queue bound and maximum wait. Defaults are
@@ -185,7 +239,4 @@ func (c Config) QueueLimits() (int, time.Duration) {
 func (c Config) QueueKeyLimit() int { return c.QueueMaxPerKey }
 
 // ValidateNode applies the same transport and model checks to administrator-issued join grants.
-func ValidateNode(n Node) error {
-	c := Config{Listen: "127.0.0.1:1", TimeoutSeconds: 1, MaxBodyBytes: 1, MaxOutputTokens: 1, Keys: []Key{{ID: "validation", SHA256: "0000000000000000000000000000000000000000000000000000000000000000"}}, Nodes: []Node{n}}
-	return c.Validate()
-}
+func ValidateNode(n Node) error { return validateNode(n) }

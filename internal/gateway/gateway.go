@@ -6,7 +6,6 @@ import (
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
-	"crypto/subtle"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -22,11 +21,15 @@ import (
 	"time"
 )
 
+// Auditor persists audit events; an Append failure disables the gateway until restart.
 type Auditor interface {
 	Append(context.Context, event.Event) error
 }
+
+// Gateway serves the inference API, the admin metrics and the status UI.
 type Gateway struct {
 	cfg         config.Config
+	keys        keyLookup
 	audit       Auditor
 	pool        *pool.Pool
 	auditFailed atomic.Bool
@@ -39,6 +42,7 @@ type Gateway struct {
 	met         metrics
 }
 
+// New validates c and builds a gateway whose key lookup is backed by c.Keys.
 func New(c config.Config, a Auditor) (*Gateway, error) {
 	if err := c.Validate(); err != nil {
 		return nil, err
@@ -49,7 +53,7 @@ func New(c config.Config, a Auditor) (*Gateway, error) {
 	}
 	p.SetQueueLimits(c.QueueLimits())
 	p.SetQueueKeyLimit(c.QueueKeyLimit())
-	g := &Gateway{cfg: c, audit: a, pool: p, idleTimeout: defaultIdleTimeout}
+	g := &Gateway{cfg: c, keys: configKeys(c.Keys), audit: a, pool: p, idleTimeout: defaultIdleTimeout}
 	g.met.init()
 	g.shutCtx, g.shutCancel = context.WithCancel(context.Background())
 	return g, nil
@@ -57,9 +61,15 @@ func New(c config.Config, a Auditor) (*Gateway, error) {
 
 // BeginShutdown makes every queued request fail with 503 shutting_down and refuses new
 // ones; requests that already hold a node are not interrupted.
-func (g *Gateway) BeginShutdown()   { g.shutCancel() }
+func (g *Gateway) BeginShutdown() { g.shutCancel() }
+
+// Pool returns the node pool the gateway routes into.
 func (g *Gateway) Pool() *pool.Pool { return g.pool }
-func (g *Gateway) Close()           { g.shutCancel(); g.pool.Close() }
+
+// Close stops accepting queued work and releases the pool.
+func (g *Gateway) Close() { g.shutCancel(); g.pool.Close() }
+
+// Handler returns the HTTP routes of the gateway.
 func (g *Gateway) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) { writeJSON(w, 200, map[string]string{"status": "ok"}) })
@@ -70,6 +80,7 @@ func (g *Gateway) Handler() http.Handler {
 	for _, path := range []string{"/{$}", "/app.js", "/style.css", "/model-profile"} {
 		mux.Handle(path, ui)
 	}
+	mux.Handle("GET /ui/", ui)
 	mux.HandleFunc("POST /v1/chat/completions", g.track(g.chat))
 	mux.HandleFunc("POST /v1/messages", g.track(g.messages))
 	mux.HandleFunc("POST /v1/messages/count_tokens", g.countTokens)
@@ -126,11 +137,20 @@ func (g *Gateway) rejectWith(write errorWriter, w http.ResponseWriter, e event.E
 func (g *Gateway) reject(w http.ResponseWriter, e event.Event, status int, code, msg string) {
 	g.rejectWith(apiError, w, e, status, code, msg)
 }
+
+// identify authenticates the request and fills the audit identity; it answers the client on failure.
 func (g *Gateway) identify(w http.ResponseWriter, r *http.Request) (event.Event, bool) {
+	e, _, ok := g.identifyKey(w, r)
+	return e, ok
+}
+
+// identifyKey is identify that also returns the matched key.
+func (g *Gateway) identifyKey(w http.ResponseWriter, r *http.Request) (event.Event, config.Key, bool) {
 	e := event.Event{RequestID: newID()}
+	var key config.Key
 	if g.auditFailed.Load() {
 		apiError(w, 503, "audit_unavailable", "Audit storage unavailable; operator recovery required")
-		return e, false
+		return e, key, false
 	}
 	w.Header().Set("X-Request-ID", e.RequestID)
 	if ep := endpointLabel(r.URL.Path); ep != "" {
@@ -143,24 +163,19 @@ func (g *Gateway) identify(w http.ResponseWriter, r *http.Request) (event.Event,
 	if strings.HasPrefix(auth, "Bearer ") {
 		candidate = strings.TrimPrefix(auth, "Bearer ")
 	}
-	h := sha256.Sum256([]byte(candidate))
-	for _, k := range g.cfg.Keys {
-		expected, _ := hex.DecodeString(k.SHA256)
-		if subtle.ConstantTimeCompare(h[:], expected) == 1 && candidate != "" {
-			e.KeyID = k.ID
-		}
-	}
-	if e.KeyID == "" {
+	key, found := g.keys.lookup(sha256.Sum256([]byte(candidate)))
+	if !found || candidate == "" {
 		g.reject(w, e, 401, "invalid_api_key", "Valid Bearer API key required")
-		return e, false
+		return e, key, false
 	}
+	e.KeyID = key.ID
 	users := r.Header.Values("X-User-ID")
 	if len(users) != 1 || !config.ValidID(users[0]) {
 		g.reject(w, e, 400, "invalid_user_id", "Exactly one X-User-ID required (1-128 ASCII letters, digits, dot, underscore, colon or hyphen)")
-		return e, false
+		return e, key, false
 	}
 	e.UserID = users[0]
-	return e, true
+	return e, key, true
 }
 func (g *Gateway) models(w http.ResponseWriter, r *http.Request) {
 	e, ok := g.identify(w, r)
@@ -371,17 +386,11 @@ func (g *Gateway) status(w http.ResponseWriter, r *http.Request) {
 // Admin separates management privileges from ordinary inference API credentials.
 func (g *Gateway) Admin(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		e, ok := g.identify(w, r)
+		e, key, ok := g.identifyKey(w, r)
 		if !ok {
 			return
 		}
-		allowed := false
-		for _, k := range g.cfg.Keys {
-			if k.ID == e.KeyID && k.Admin {
-				allowed = true
-			}
-		}
-		if !allowed {
+		if !key.Admin {
 			g.reject(w, e, 403, "admin_required", "Administrator key required")
 			return
 		}
