@@ -28,7 +28,9 @@ func configureAutostart(executable, dir string, enabled bool) error {
 		return "\"" + s + "\""
 	}
 	if enabled {
-		unit := fmt.Sprintf("[Unit]\nDescription=KI-Basis Agent\nAfter=network-online.target\n[Service]\nExecStart=%s agent-ui --open-browser=false --dir %s\nRestart=on-failure\nRestartSec=5\n[Install]\nWantedBy=default.target\n", quote(executable), quote(dir))
+		unit := fmt.Sprintf("[Unit]\nDescription=KI-Basis Agent\nAfter=network-online.target\n[Service]\n"+
+			"ExecStart=%s agent-ui --open-browser=false --dir %s\nRestart=on-failure\nRestartSec=5\n[Install]\nWantedBy=default.target\n",
+			quote(executable), quote(dir))
 		if err = os.WriteFile(path, []byte(unit), 0600); err != nil {
 			return err
 		}

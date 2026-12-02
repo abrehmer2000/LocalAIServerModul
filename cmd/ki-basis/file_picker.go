@@ -29,9 +29,12 @@ func pickSetupFile(w http.ResponseWriter, r *http.Request) {
 	var cmd *exec.Cmd
 	switch runtime.GOOS {
 	case "darwin":
-		cmd = exec.CommandContext(ctx, "osascript", "-e", `POSIX path of (choose file with prompt "Datei für KI-Basis auswählen (auf diesem Mac)")`)
+		cmd = exec.CommandContext(ctx, "osascript", "-e",
+			`POSIX path of (choose file with prompt "Datei für KI-Basis auswählen (auf diesem Mac)")`)
 	case "windows":
-		cmd = exec.CommandContext(ctx, "powershell.exe", "-NoProfile", "-STA", "-Command", `Add-Type -AssemblyName System.Windows.Forms; $dialog = New-Object System.Windows.Forms.OpenFileDialog; if ($dialog.ShowDialog() -eq 'OK') { [Console]::Write($dialog.FileName) }`)
+		cmd = exec.CommandContext(ctx, "powershell.exe", "-NoProfile", "-STA", "-Command",
+			`Add-Type -AssemblyName System.Windows.Forms; $dialog = New-Object System.Windows.Forms.OpenFileDialog; `+
+				`if ($dialog.ShowDialog() -eq 'OK') { [Console]::Write($dialog.FileName) }`)
 	default:
 		cmd = exec.CommandContext(ctx, "zenity", "--file-selection", "--title=Datei für KI-Basis auswählen")
 	}

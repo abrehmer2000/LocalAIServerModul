@@ -36,7 +36,10 @@ func reuseSetupSession(dir string) (string, bool) {
 	defer cancel()
 	req, _ := http.NewRequestWithContext(ctx, "GET", session.URL+"/setup/status", nil)
 	req.Header.Set("X-Setup-Token", session.Token)
-	client := &http.Client{Transport: &http.Transport{Proxy: nil}, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	client := &http.Client{
+		Transport:     &http.Transport{Proxy: nil},
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	}
 	defer client.CloseIdleConnections()
 	res, e := client.Do(req)
 	if e != nil {

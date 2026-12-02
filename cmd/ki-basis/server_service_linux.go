@@ -29,12 +29,6 @@ func installServerService(executable, dir string, port int) bool {
 	if !serverServiceAvailable() {
 		return false
 	}
-	if os.Geteuid() != 0 {
-		return false
-	}
-	if info, e := os.Stat("/run/systemd/system"); e != nil || !info.IsDir() {
-		return false
-	}
 	path := "/etc/systemd/system/ki-basis-agent.service"
 	const marker = "# Managed by KI-Basis setup\n"
 	if raw, e := os.ReadFile(path); e == nil && !strings.HasPrefix(string(raw), marker) {
@@ -50,8 +44,12 @@ func installServerService(executable, dir string, port int) bool {
 		s = strings.ReplaceAll(s, "\r", "\\r")
 		return "\"" + s + "\""
 	}
-	unit := fmt.Sprintf(marker+"[Unit]\nDescription=KI-Basis model agent\nWants=network-online.target\nAfter=network-online.target\n[Service]\nType=simple\nExecStart=%s agent-ui --dir %s --port %d --open-browser=false --quiet-setup\nRestart=on-failure\nRestartSec=5\nKillMode=control-group\nTimeoutStopSec=20\n[Install]\nWantedBy=multi-user.target\n", quote(executable), quote(dir), port)
-	if raw, e := os.ReadFile(path); e == nil && !strings.Contains(string(raw), "ExecStart="+quote(executable)+" agent-ui --dir "+quote(dir)+" --port ") {
+	unit := fmt.Sprintf(marker+"[Unit]\nDescription=KI-Basis model agent\nWants=network-online.target\nAfter=network-online.target\n"+
+		"[Service]\nType=simple\nExecStart=%s agent-ui --dir %s --port %d --open-browser=false --quiet-setup\n"+
+		"Restart=on-failure\nRestartSec=5\nKillMode=control-group\nTimeoutStopSec=20\n[Install]\nWantedBy=multi-user.target\n",
+		quote(executable), quote(dir), port)
+	execPrefix := "ExecStart=" + quote(executable) + " agent-ui --dir " + quote(dir) + " --port "
+	if raw, e := os.ReadFile(path); e == nil && !strings.Contains(string(raw), execPrefix) {
 		return false
 	}
 	if writePrivate(path, []byte(unit)) != nil {
@@ -60,5 +58,8 @@ func installServerService(executable, dir string, port int) bool {
 	if !serviceCommand("daemon-reload") {
 		return false
 	}
-	return serviceCommand("enable", "--now", "ki-basis-agent.service") && serviceCommand("is-enabled", "--quiet", "ki-basis-agent.service") && serviceCommand("is-active", "--quiet", "ki-basis-agent.service")
+	const name = "ki-basis-agent.service"
+	return serviceCommand("enable", "--now", name) &&
+		serviceCommand("is-enabled", "--quiet", name) &&
+		serviceCommand("is-active", "--quiet", name)
 }

@@ -23,51 +23,73 @@ import (
 	"localaiserver/internal/store"
 )
 
+// backupEntryAllowed accepts only the fixed set of backup file names.
+func backupEntryAllowed(name string) bool {
+	switch name {
+	case "manifest.json", "agent.json", "settings.json":
+		return true
+	}
+	return centralBackupNames()[name]
+}
+
+// extractBackupEntry copies one ZIP entry and returns its SHA-256 digest.
+func extractBackupEntry(f *zip.File, destination string) (string, error) {
+	target := filepath.Join(destination, f.Name)
+	if e := os.MkdirAll(filepath.Dir(target), 0700); e != nil {
+		return "", e
+	}
+	out, e := os.OpenFile(target, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+	if e != nil {
+		return "", e
+	}
+	in, e := f.Open()
+	if e != nil {
+		out.Close()
+		return "", e
+	}
+	defer in.Close()
+	hash := sha256.New()
+	count, e := io.Copy(io.MultiWriter(out, hash), io.LimitReader(in, int64(f.UncompressedSize64)+1))
+	if e == nil && count != int64(f.UncompressedSize64) {
+		e = errors.New("invalid_backup")
+	}
+	if closeErr := out.Close(); e == nil {
+		e = closeErr
+	}
+	return hex.EncodeToString(hash.Sum(nil)), e
+}
+
+// extractBackupEntries enforces the name allowlist and size limits before writing anything.
+func extractBackupEntries(z *zip.ReadCloser, destination string) (seen map[string]bool, digests map[string]string, err error) {
+	var total uint64
+	seen, digests = map[string]bool{}, map[string]string{}
+	for _, f := range z.File {
+		if !backupEntryAllowed(f.Name) || seen[f.Name] || !f.Mode().IsRegular() || f.UncompressedSize64 > 128<<20 ||
+			total+f.UncompressedSize64 > 256<<20 {
+			return nil, nil, errors.New("invalid_backup")
+		}
+		seen[f.Name] = true
+		total += f.UncompressedSize64
+		digest, e := extractBackupEntry(f, destination)
+		if e != nil {
+			return nil, nil, e
+		}
+		if f.Name != "manifest.json" {
+			digests[f.Name] = digest
+		}
+	}
+	return seen, digests, nil
+}
+
 func unpackBackup(path, destination string) (string, error) {
 	z, e := zip.OpenReader(path)
 	if e != nil {
 		return unpackLegacyBackup(path, destination)
 	}
 	defer z.Close()
-	allowed := map[string]bool{"manifest.json": true, "agent.json": true, "settings.json": true, "gateway.db": true, "config.json": true, "pki/ca.crt": true, "pki/ca.key": true, "pki/gateway.crt": true, "pki/gateway.key": true, "access.json": true, "admin-access.json": true, "new-api-key.json": true}
-	var total uint64
-	seen := map[string]bool{}
-	digests := map[string]string{}
-	for _, f := range z.File {
-		if !allowed[f.Name] || seen[f.Name] || !f.Mode().IsRegular() || f.UncompressedSize64 > 128<<20 || total+f.UncompressedSize64 > 256<<20 {
-			return "", errors.New("invalid_backup")
-		}
-		seen[f.Name] = true
-		total += f.UncompressedSize64
-		if e = os.MkdirAll(filepath.Dir(filepath.Join(destination, f.Name)), 0700); e != nil {
-			return "", e
-		}
-		out, e := os.OpenFile(filepath.Join(destination, f.Name), os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
-		if e != nil {
-			return "", e
-		}
-		in, e := f.Open()
-		if e != nil {
-			out.Close()
-			return "", e
-		}
-		hash := sha256.New()
-		var count int64
-		count, e = io.Copy(io.MultiWriter(out, hash), io.LimitReader(in, int64(f.UncompressedSize64)+1))
-		if e == nil && count != int64(f.UncompressedSize64) {
-			e = errors.New("invalid_backup")
-		}
-		if f.Name != "manifest.json" {
-			digests[f.Name] = hex.EncodeToString(hash.Sum(nil))
-		}
-		in.Close()
-		ce := out.Close()
-		if e != nil {
-			return "", e
-		}
-		if ce != nil {
-			return "", ce
-		}
+	seen, digests, e := extractBackupEntries(z, destination)
+	if e != nil {
+		return "", e
 	}
 	raw, e := os.ReadFile(filepath.Join(destination, "manifest.json"))
 	if e != nil {
@@ -77,69 +99,51 @@ func unpackBackup(path, destination string) (string, error) {
 	if e != nil {
 		return "", e
 	}
+	return kind, checkBackupKind(kind, seen, destination)
+}
 
+func checkBackupKind(kind string, seen map[string]bool, destination string) error {
 	switch kind {
 	case "ki-basis-agent-backup":
 		if !seen["settings.json"] {
-			return "", errors.New("invalid_backup")
+			return errors.New("invalid_backup")
 		}
-		if _, e = agent.Load(filepath.Join(destination, "agent.json")); e != nil {
-			return "", e
-		}
+		_, e := agent.Load(filepath.Join(destination, "agent.json"))
+		return e
 	case "ki-basis-central-backup":
 		for _, name := range []string{"config.json", "gateway.db", "pki/ca.crt", "pki/ca.key", "pki/gateway.crt", "pki/gateway.key"} {
 			if !seen[name] {
-				return "", errors.New("invalid_backup")
+				return errors.New("invalid_backup")
 			}
 		}
-	default:
-		return "", errors.New("invalid_backup")
+		return nil
 	}
-	return kind, nil
+	return errors.New("invalid_backup")
 }
 
-func (a *localAgent) restore(w http.ResponseWriter, r *http.Request) {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	if a.runner != nil {
-		writeLocalJSON(w, 409, map[string]string{"error": "restore_requires_unregistered_agent"})
-		return
-	}
-	if _, e := os.Stat(filepath.Join(a.dir, "agent.json")); !os.IsNotExist(e) {
-		writeLocalJSON(w, 409, map[string]string{"error": "restore_requires_unregistered_agent"})
-		return
-	}
-	f, e := os.CreateTemp(a.dir, ".backup-upload-")
+// receiveUpload stores the request body in a private temp file the caller must remove.
+func (a *localAgent) receiveUpload(w http.ResponseWriter, r *http.Request, pattern string) (string, *apiError) {
+	f, e := os.CreateTemp(a.dir, pattern)
 	if e != nil {
-		writeLocalJSON(w, 500, map[string]string{"error": "storage_failed"})
-		return
+		return "", newAPIError(500, "storage_failed")
 	}
-	defer os.Remove(f.Name())
 	_, e = io.Copy(f, http.MaxBytesReader(w, r.Body, 256<<20))
-	ce := f.Close()
-	if e != nil || ce != nil {
-		writeLocalJSON(w, 400, map[string]string{"error": "invalid_backup"})
-		return
+	closeErr := f.Close()
+	if e != nil || closeErr != nil {
+		os.Remove(f.Name())
+		return "", newAPIError(400, "invalid_backup")
 	}
-	stage, e := os.MkdirTemp(a.dir, ".restore-")
-	if e != nil {
-		writeLocalJSON(w, 500, map[string]string{"error": "storage_failed"})
-		return
-	}
-	defer os.RemoveAll(stage)
-	kind, e := unpackBackup(f.Name(), stage)
-	if e != nil || kind != "ki-basis-agent-backup" {
-		writeLocalJSON(w, 400, map[string]string{"error": "invalid_backup"})
-		return
-	}
+	return f.Name(), nil
+}
+
+// loadRestoredSettings keeps this installation's writable directory and detected
+// runtime when the original machine's paths no longer exist.
+func (a *localAgent) loadRestoredSettings(stage string) (agentSettings, bool) {
 	var settings agentSettings
 	raw, e := os.ReadFile(filepath.Join(stage, "settings.json"))
 	if e != nil || json.Unmarshal(raw, &settings) != nil || agent.ValidateEngineURL(settings.Engine) != nil {
-		writeLocalJSON(w, 400, map[string]string{"error": "invalid_backup"})
-		return
+		return settings, false
 	}
-	// Keep this installation's writable directory and detected runtime when the
-	// original machine's runtime path no longer exists.
 	settings.Models = a.settings.Models
 	if _, e = os.Stat(settings.Binary); e != nil {
 		settings.Binary = a.settings.Binary
@@ -147,21 +151,55 @@ func (a *localAgent) restore(w http.ResponseWriter, r *http.Request) {
 	if validateExistingModel(settings.ExistingModel) != nil {
 		settings.ExistingModel = ""
 	}
+	return settings, true
+}
+
+func (a *localAgent) restore(w http.ResponseWriter, r *http.Request) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if err := a.restoreAgent(w, r); err != nil {
+		writeAPIError(w, err)
+		return
+	}
+	writeLocalJSON(w, 201, map[string]bool{"restored": true})
+}
+
+// restoreAgent requires a.mu to be held.
+func (a *localAgent) restoreAgent(w http.ResponseWriter, r *http.Request) *apiError {
+	if _, e := os.Stat(filepath.Join(a.dir, "agent.json")); a.runner != nil || !os.IsNotExist(e) {
+		return newAPIError(409, "restore_requires_unregistered_agent")
+	}
+	upload, err := a.receiveUpload(w, r, ".backup-upload-")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(upload)
+	stage, e := os.MkdirTemp(a.dir, ".restore-")
+	if e != nil {
+		return newAPIError(500, "storage_failed")
+	}
+	defer os.RemoveAll(stage)
+	kind, e := unpackBackup(upload, stage)
+	if e != nil || kind != "ki-basis-agent-backup" {
+		return newAPIError(400, "invalid_backup")
+	}
+	settings, ok := a.loadRestoredSettings(stage)
+	if !ok {
+		return newAPIError(400, "invalid_backup")
+	}
 	settingsData, _ := json.Marshal(settings)
 	if e = writePrivate(filepath.Join(a.dir, "settings.json"), settingsData); e == nil {
 		identity, _ := os.ReadFile(filepath.Join(stage, "agent.json"))
 		e = writePrivate(filepath.Join(a.dir, "agent.json"), identity)
 	}
 	if e != nil {
-		writeLocalJSON(w, 500, map[string]string{"error": "storage_failed"})
-		return
+		return newAPIError(500, "storage_failed")
 	}
 	a.settings = settings
 	if a.start() != nil {
-		writeLocalJSON(w, 500, map[string]string{"error": "agent_start_failed"})
-		return
+		return newAPIError(500, "agent_start_failed")
 	}
-	writeLocalJSON(w, 201, map[string]bool{"restored": true})
+	return nil
 }
 
 // restoreCommand only writes to an empty destination. It never overwrites a live
@@ -177,6 +215,40 @@ func restoreCommand(args []string) error {
 		return errors.New("archive_and_destination_required")
 	}
 	return restoreArchive(*archive, *dir, "")
+}
+
+// prepareCentralRestore verifies the staged central data and rebases its paths onto dest.
+func prepareCentralRestore(stage, dest string) error {
+	if e := validateCentralBackupTLS(stage); e != nil {
+		return e
+	}
+	raw, e := os.ReadFile(filepath.Join(stage, "config.json"))
+	if e != nil {
+		return e
+	}
+	var cfg config.Config
+	if json.Unmarshal(raw, &cfg) != nil {
+		return errors.New("invalid_backup")
+	}
+	cfg.Database = filepath.Join(dest, "gateway.db")
+	cfg.TLSCert = filepath.Join(dest, "pki", "gateway.crt")
+	cfg.TLSKey = filepath.Join(dest, "pki", "gateway.key")
+	cfg.ControlCACert = filepath.Join(dest, "pki", "ca.crt")
+	cfg.ControlCAKey = filepath.Join(dest, "pki", "ca.key")
+	if e = cfg.Validate(); e != nil {
+		return e
+	}
+	st, e := store.Open(filepath.Join(stage, "gateway.db"))
+	if e != nil {
+		return e
+	}
+	_, e = st.Verify(context.Background(), nil)
+	st.Close()
+	if e != nil {
+		return e
+	}
+	raw, _ = json.MarshalIndent(cfg, "", "  ")
+	return writePrivate(filepath.Join(stage, "config.json"), raw)
 }
 
 func restoreArchive(archive, dir, expectedKind string) error {
@@ -205,36 +277,7 @@ func restoreArchive(archive, dir, expectedKind string) error {
 		return errors.New("invalid_backup")
 	}
 	if kind == "ki-basis-central-backup" {
-		if e = validateCentralBackupTLS(stage); e != nil {
-			return e
-		}
-		raw, e := os.ReadFile(filepath.Join(stage, "config.json"))
-		if e != nil {
-			return e
-		}
-		var cfg config.Config
-		if json.Unmarshal(raw, &cfg) != nil {
-			return errors.New("invalid_backup")
-		}
-		cfg.Database = filepath.Join(dest, "gateway.db")
-		cfg.TLSCert = filepath.Join(dest, "pki", "gateway.crt")
-		cfg.TLSKey = filepath.Join(dest, "pki", "gateway.key")
-		cfg.ControlCACert = filepath.Join(dest, "pki", "ca.crt")
-		cfg.ControlCAKey = filepath.Join(dest, "pki", "ca.key")
-		if e = cfg.Validate(); e != nil {
-			return e
-		}
-		st, e := store.Open(filepath.Join(stage, "gateway.db"))
-		if e != nil {
-			return e
-		}
-		_, e = st.Verify(context.Background(), nil)
-		st.Close()
-		if e != nil {
-			return e
-		}
-		raw, _ = json.MarshalIndent(cfg, "", "  ")
-		if e = writePrivate(filepath.Join(stage, "config.json"), raw); e != nil {
+		if e = prepareCentralRestore(stage, dest); e != nil {
 			return e
 		}
 	}
@@ -244,6 +287,10 @@ func restoreArchive(archive, dir, expectedKind string) error {
 	}
 	return os.Rename(stage, dest)
 }
+
+const centralRestoredMessage = "Zentralendaten geprüft und wiederhergestellt. Die Zentrale wurde nicht gestartet. " +
+	"Vorhandene Betriebsverwaltung auf diesen Ordner umstellen; alte Instanz ausgeschaltet lassen. " +
+	"Netzwerkadresse und Zertifikat bleiben erhalten und müssen zum Zielrechner passen."
 
 // Restore central data on this manager's host only; never starts or replaces a live service.
 func (a *localAgent) restoreCentral(w http.ResponseWriter, r *http.Request) {
@@ -277,7 +324,7 @@ func (a *localAgent) restoreCentral(w http.ResponseWriter, r *http.Request) {
 		writeLocalJSON(w, 409, map[string]string{"error": code})
 		return
 	}
-	writeLocalJSON(w, 201, map[string]any{"restored": true, "directory": filepath.Clean(destination), "message": "Zentralendaten geprüft und wiederhergestellt. Die Zentrale wurde nicht gestartet. Vorhandene Betriebsverwaltung auf diesen Ordner umstellen; alte Instanz ausgeschaltet lassen. Netzwerkadresse und Zertifikat bleiben erhalten und müssen zum Zielrechner passen."})
+	writeLocalJSON(w, 201, map[string]any{"restored": true, "directory": filepath.Clean(destination), "message": centralRestoredMessage})
 }
 
 func validateCentralBackupTLS(dir string) error {
