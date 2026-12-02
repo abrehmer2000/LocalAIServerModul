@@ -1,0 +1,16 @@
+{
+  "ready": true,
+  "report": {
+    "os": "linux",
+    "arch": "amd64",
+    "cpus": 16,
+    "gpu": "NVIDIA RTX 4090",
+    "vram_bytes": 25757220864,
+    "free_bytes": 107374182400,
+    "state": "running",
+    "generation": "gen-1",
+    "downloaded": 4096,
+    "total": 4096,
+    "sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+  }
+}

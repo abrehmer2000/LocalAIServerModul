@@ -5,6 +5,7 @@ import json
 import os
 import socket
 import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -208,12 +209,15 @@ def main():
     p.add_argument('--max-tokens', type=int, default=32)
     p.add_argument('--timeout', type=float, default=120)
     p.add_argument('--json-out')
+    p.add_argument('--fail-on-error', action='store_true', help='exit 1 if any request failed')
+    p.add_argument('--max-p95', type=float, metavar='SECONDS', help='exit 1 if any level has total p95 above SECONDS')
     p.add_argument('--mock-backend', type=int, metavar='PORT', help='run a fake upstream on PORT')
     p.add_argument('--mock-slots', type=int, default=2)
     p.add_argument('--mock-token-delay', type=float, default=0.02, help='seconds per token')
     p.add_argument('--mock-tokens', type=int, default=32)
     p.add_argument('--start-gateway', metavar='BIN', help='start gateway BIN with the mock as static node')
     args = p.parse_args()
+    exit_code = 0
 
     key = os.environ.get(args.api_key_env, '')
     base = args.gateway_url.rstrip('/')
@@ -244,6 +248,14 @@ def main():
             print(f'warning: env var {args.api_key_env} is empty')
         rows = [run_level(args, key, int(c), base) for c in args.concurrency.split(',') if c.strip()]
         print_table(rows)
+        if args.fail_on_error and any(r['success'] < r['requests'] for r in rows):
+            print('FAIL: some requests failed', file=sys.stderr)
+            exit_code = 1
+        if args.max_p95 is not None:
+            for r in rows:
+                if r['total_p95'] is None or r['total_p95'] > args.max_p95:
+                    print(f"FAIL: concurrency {r['concurrency']} total p95 {fmt(r['total_p95'])}s > {args.max_p95}s", file=sys.stderr)
+                    exit_code = 1
         if args.json_out:
             Path(args.json_out).write_text(json.dumps({'gateway': base, 'model': args.model, 'levels': rows}, indent=2))
     finally:
@@ -257,7 +269,8 @@ def main():
             mock.shutdown()
         if tmp:
             tmp.cleanup()
+    return exit_code
 
 
 if __name__ == '__main__':
-    main()
+    sys.exit(main())

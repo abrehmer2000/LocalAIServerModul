@@ -1,0 +1,16 @@
+{
+  "gateway": "https://127.0.0.1:8443",
+  "identity": {
+    "ca": "-----BEGIN CERTIFICATE-----\nMIIBODCB66ADAgECAgEBMAUGAytlcDAjMSEwHwYDVQQDExhLSS1CYXNpcyBpbnN0\nYWxsYXRpb24gQ0EwIBcNMjYwMTAxMDAwMDAwWhgPMjEyNjAxMDEwMDAwMDBaMCMx\nITAfBgNVBAMTGEtJLUJhc2lzIGluc3RhbGxhdGlvbiBDQTAqMAUGAytlcAMhAGue\nXLbeq1+GcbYjMFsbi7ujNLPW3nOuZro6g/F57ZIso0IwQDAOBgNVHQ8BAf8EBAMC\nAQYwDwYDVR0TAQH/BAUwAwEB/zAdBgNVHQ4EFgQUEf0F8kqWDlu70dsqvxIMl3WN\nmJIwBQYDK2VwA0EA38ho53u0GqFYSnXU2ovJp/0xPi4CFXiR/2gK5ZN2yVgoctL9\nYajsZYyYpGbyZzqgkRgodXzHNhcMrWzv5aBaAA==\n-----END CERTIFICATE-----\n",
+    "certificate": "-----BEGIN CERTIFICATE-----\nMIIBXjCCARCgAwIBAgIBAjAFBgMrZXAwIzEhMB8GA1UEAxMYS0ktQmFzaXMgaW5z\ndGFsbGF0aW9uIENBMCAXDTI2MDEwMTAwMDAwMFoYDzIxMjYwMTAxMDAwMDAwWjAZ\nMRcwFQYDVQQDEw5ub2RlOmxlZ2FjeS0wMTAqMAUGAytlcAMhAAgU5Ht/euFkvhzE\nCz8tKkgjHxlT4VKgohpyY8alfXu7o3EwbzAOBgNVHQ8BAf8EBAMCB4AwHQYDVR0l\nBBYwFAYIKwYBBQUHAwIGCCsGAQUFBwMBMAwGA1UdEwEB/wQCMAAwHwYDVR0jBBgw\nFoAUEf0F8kqWDlu70dsqvxIMl3WNmJIwDwYDVR0RBAgwBocEfwAAATAFBgMrZXAD\nQQByN56kzHFLqF1K8DrzeCxr+dN2JJcDzCyXeXjDuDqxGn03709Ax32Twio/YUKl\nTnTfxz9HB2pqqRBQuK4f22wO\n-----END CERTIFICATE-----\n",
+    "node": {
+      "capacity": 1,
+      "id": "legacy-01",
+      "model": "gemma-4-26b-a4b",
+      "revision": "legacy-rev",
+      "upstream_model": "gemma-4-26b-a4b",
+      "url": "https://127.0.0.1:8081"
+    }
+  },
+  "private_key": "-----BEGIN PRIVATE KEY-----\nMC4CAQAwBQYDK2VwBCIEID/Pf6dxzOYF4TuK3Wyy+bJEB1LTvAWRSWFeOm9UXFj+\n-----END PRIVATE KEY-----\n"
+}

@@ -17,6 +17,13 @@ jobs:
       - run: node --check internal/webui/assets/app.js
       - run: node --check internal/webui/assets/agent.js
       - run: node scripts/dashboard_stream_test.cjs
+      - run: node scripts/dashboard_scaling_test.cjs
       - run: go vet ./...
       - run: go test -race -count=1 -timeout=60s ./...
       - run: go build ./cmd/ki-basis
+      - name: Load test (mock backend)
+        if: runner.os == 'Linux'
+        run: |
+          mkdir -p bin
+          go build -o bin/ki-basis ./cmd/ki-basis
+          python3 scripts/load_test.py --start-gateway bin/ki-basis --concurrency 1,32 --requests-per-level 40 --fail-on-error
