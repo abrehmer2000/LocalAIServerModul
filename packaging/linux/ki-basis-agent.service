@@ -1,0 +1,20 @@
+# Managed by KI-Basis setup
+[Unit]
+Description=KI-Basis model agent
+Wants=network-online.target
+After=network-online.target
+[Service]
+Type=simple
+User=ki-basis
+Group=ki-basis
+SupplementaryGroups=video render
+StateDirectory=ki-basis
+NoNewPrivileges=true
+PrivateTmp=true
+ExecStart="/usr/bin/ki-basis" agent-ui --dir "/var/lib/ki-basis/agent" --port 3100 --open-browser=false --quiet-setup
+Restart=on-failure
+RestartSec=5
+KillMode=control-group
+TimeoutStopSec=20
+[Install]
+WantedBy=multi-user.target

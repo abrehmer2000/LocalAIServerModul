@@ -70,6 +70,11 @@ func prepareFile(path string) (string, error) {
 		return "", err
 	}
 	f.Close()
+	return absoluteURIPath(path)
+}
+
+// absoluteURIPath converts path to the slash-separated absolute form a file: URI needs.
+func absoluteURIPath(path string) (string, error) {
 	absolute, err := filepath.Abs(path)
 	if err != nil {
 		return "", err

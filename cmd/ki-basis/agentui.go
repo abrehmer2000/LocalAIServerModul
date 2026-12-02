@@ -209,7 +209,10 @@ func listenSetup(port int) (net.Listener, error) {
 	return listener, err
 }
 
-func agentUICommand(args []string) error {
+func agentUICommand(args []string) error { return runAgentUI(context.Background(), args) }
+
+// runAgentUI serves the agent until parent ends or the process is signalled; a Windows service stops it through parent.
+func runAgentUI(parent context.Context, args []string) error {
 	opts, err := parseAgentUIFlags(args)
 	if err != nil {
 		return err
@@ -223,7 +226,7 @@ func agentUICommand(args []string) error {
 		return err
 	}
 	defer release()
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	ctx, stop := signal.NotifyContext(parent, os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	a, err := newLocalAgent(ctx, stop, dir)
 	if err != nil {

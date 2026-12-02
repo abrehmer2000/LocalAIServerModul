@@ -17,7 +17,7 @@ import (
 )
 
 const usage = "KI-Basis: serve | quickstart | zentrale | agent-ui | agent-bootstrap | restore | agent join|run | keygen | " +
-	"audit-verify | audit-export | init-tls | join-token | node-list | node-revoke | admin-key"
+	"audit-verify | audit-export | init-tls | join-token | node-list | node-revoke | admin-key | service | open"
 
 func main() {
 	if err := run(); err != nil && !errors.Is(err, flag.ErrHelp) {
@@ -38,6 +38,8 @@ func commands() map[string]func(args []string) error {
 		"restore":         restoreCommand,
 		"agent-bootstrap": agentBootstrapCommand,
 		"admin-key":       adminKeyCommand,
+		"service":         serviceMain,
+		"open":            openCommand,
 		"agent-ui":        agentUICommand,
 		"quickstart":      quickstartCommand,
 		"zentrale":        quickstartCommand,

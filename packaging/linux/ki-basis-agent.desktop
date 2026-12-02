@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=KI-Basis Server hinzufügen
+Comment=Set up this computer as a KI-Basis model server
+Exec=ki-basis agent-ui
+Terminal=false
+Categories=Network;

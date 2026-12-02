@@ -1,0 +1,25 @@
+#!/bin/sh
+# Creates the hidden service account, the data and log directories and starts the Zentrale (needs no configuration);
+# the agent stays stopped until a server has been set up from the dashboard.
+set -e
+USER_NAME=_kibasis
+if ! dscl . -read "/Users/$USER_NAME" >/dev/null 2>&1; then
+    uid=399
+    while dscl . -list /Users UniqueID | awk '{print $2}' | grep -qx "$uid"; do uid=$((uid - 1)); done
+    dscl . -create "/Users/$USER_NAME"
+    dscl . -create "/Users/$USER_NAME" UserShell /usr/bin/false
+    dscl . -create "/Users/$USER_NAME" RealName "KI-Basis service"
+    dscl . -create "/Users/$USER_NAME" UniqueID "$uid"
+    dscl . -create "/Users/$USER_NAME" PrimaryGroupID 20
+    dscl . -create "/Users/$USER_NAME" NFSHomeDirectory /var/empty
+    dscl . -create "/Users/$USER_NAME" IsHidden 1
+fi
+for dir in Zentrale Agent; do
+    install -d -o "$USER_NAME" -g wheel -m 0700 "/Library/Application Support/KI-Basis/$dir"
+done
+install -d -o "$USER_NAME" -g wheel -m 0755 /Library/Logs/KI-Basis
+chown root:wheel /Library/LaunchDaemons/de.ki-basis.zentrale.plist /Library/LaunchDaemons/de.ki-basis.agent.plist
+chmod 644 /Library/LaunchDaemons/de.ki-basis.zentrale.plist /Library/LaunchDaemons/de.ki-basis.agent.plist
+launchctl bootout system/de.ki-basis.zentrale >/dev/null 2>&1 || true
+launchctl bootstrap system /Library/LaunchDaemons/de.ki-basis.zentrale.plist || true
+exit 0

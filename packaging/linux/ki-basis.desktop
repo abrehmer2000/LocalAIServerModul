@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=KI-Basis öffnen
+Comment=Open the KI-Basis dashboard
+Exec=ki-basis open
+Terminal=false
+Categories=Network;

@@ -1,0 +1,38 @@
+# Built with: VERSION=1.0.0 ARCH=amd64 nfpm pkg -f packaging/linux/nfpm.yaml -p deb|rpm
+name: ki-basis
+arch: ${ARCH}
+platform: linux
+version: ${VERSION}
+section: net
+priority: optional
+maintainer: KI-Basis <noreply@ki-basis.invalid>
+description: |
+  KI-Basis Zentrale and model agent as systemd services.
+  The services are installed but not started; see /usr/share/doc/ki-basis/BETRIEB.md.
+license: Proprietary
+contents:
+  - src: ${BINARY}
+    expand: true
+    dst: /usr/bin/ki-basis
+    file_info:
+      mode: 0755
+  - src: packaging/linux/ki-basis-zentrale.service
+    dst: /lib/systemd/system/ki-basis-zentrale.service
+  - src: packaging/linux/ki-basis-agent.service
+    dst: /lib/systemd/system/ki-basis-agent.service
+  - src: packaging/linux/ki-basis.desktop
+    dst: /usr/share/applications/ki-basis.desktop
+  - src: packaging/linux/ki-basis-agent.desktop
+    dst: /usr/share/applications/ki-basis-agent.desktop
+  - src: work/docs/
+    dst: /usr/share/doc/ki-basis/
+    type: tree
+  - dst: /var/lib/ki-basis
+    type: dir
+    file_info:
+      mode: 0750
+      owner: ki-basis
+      group: ki-basis
+scripts:
+  postinstall: packaging/linux/postinst.sh
+  preremove: packaging/linux/prerm.sh
