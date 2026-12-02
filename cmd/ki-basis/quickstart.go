@@ -11,6 +11,7 @@ import (
 	"flag"
 	"fmt"
 	"localaiserver/internal/audit"
+	"localaiserver/internal/catalog"
 	"localaiserver/internal/config"
 	"localaiserver/internal/control"
 	"localaiserver/internal/gateway"
@@ -116,17 +117,33 @@ func localConfiguration(dir string, port int) (config.Config, string, error) {
 	}
 	return c, access.Key, nil
 }
+
+// loadQuickstartCatalog loads catalog.local.json (default: inside dir, like config.json for serve).
+func loadQuickstartCatalog(dir, path string) error {
+	if path == "" {
+		path = filepath.Join(dir, "catalog.local.json")
+	}
+	if err := catalog.LoadLocal(path); err != nil {
+		return fmt.Errorf("model catalog invalid (fix or remove the file): %w", err)
+	}
+	return nil
+}
+
 func quickstartCommand(args []string) error {
 	flags := flag.NewFlagSet("quickstart", flag.ContinueOnError)
 	dir := flags.String("dir", "data/local-preview", "private local state")
 	port := flags.Int("port", 3000, "browser port")
 	backendPort := flags.Int("gateway-port", 8443, "local gateway TLS port")
 	launch := flags.Bool("open-browser", false, "open local browser")
+	catalogPath := flags.String("catalog", "", "optional local model catalog (default: catalog.local.json in --dir; missing file is fine)")
 	if err := flags.Parse(args); err != nil {
 		return err
 	}
 	if *port < 1 || *port > 65535 || *backendPort < 1 || *backendPort > 65535 || *port == *backendPort {
 		return errors.New("two distinct valid ports required")
+	}
+	if err := loadQuickstartCatalog(*dir, *catalogPath); err != nil {
+		return err
 	}
 	c, key, err := localConfiguration(*dir, *backendPort)
 	if err != nil {

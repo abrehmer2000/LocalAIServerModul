@@ -359,6 +359,24 @@ Der Downloadkatalog ist eine feste Allowlist. Eingebaut ist die Gemma-4-Familie 
 ```
 
 - Der Betreiber prüft Lizenz und Quelle selbst, bevor er einen Eintrag aufnimmt. KI-Basis verifiziert sie nicht; heruntergeladen wird nur, was auf einen festen Commit und SHA-256 aufgelöst werden kann.
-- Gateway und Agent müssen dieselbe Datei laden (`--catalog <Pfad>`; Standard: `catalog.local.json` neben der Konfiguration bzw. neben dem Agent-Zustand, eine fehlende Datei ist in Ordnung). Die Datei darf unter Linux und macOS nicht für Gruppe oder andere beschreibbar sein (`chmod go-w`). Die Allowlist des Agenten bleibt lokal und ist damit eine Sicherheitseigenschaft: Das Gateway kann dem Agenten kein Modell aufzwingen, das dort nicht freigegeben wurde.
+- Gateway (`serve`), Agent und `quickstart` laden dieselbe Datei (`--catalog <Pfad>`; Standard: `catalog.local.json` neben der Konfiguration, neben dem Agent-Zustand bzw. im `--dir` von `quickstart`; eine fehlende Datei ist in Ordnung, eine ungültige bricht mit klarer Meldung ab). Dateiprüfungen unter Linux und macOS: Die Datei ist keine Symlink, ein normales File, nicht für Gruppe/andere beschreibbar (`chmod go-w`) und gehört dem aktuellen Benutzer oder root; das übergeordnete Verzeichnis darf ebenfalls nicht für Gruppe/andere beschreibbar sein und muss dem Benutzer oder root gehören. Unter Windows entfallen diese Prüfungen.
+- Optionales Pinning: Ein Eintrag (auch lokal) kann `commit` (40 Hex-Zeichen, klein) und `sha256` (64 Hex-Zeichen, klein) tragen. Dann löst das Gateway exakt diesen Commit auf (HF-API-Revision), bricht bei abweichendem Commit/Hash ab, und der Agent lehnt jeden Plan mit anderem Commit oder Hash ab – ein kompromittiertes Gateway kann so keinen älteren Commit oder eine andere Datei im freigegebenen Repository erzwingen. Die eingebauten Einträge sind nicht gepinnt; Betreiber pinnen eigene Einträge, hier mit klar erfundenen Werten:
+
+```json
+[
+  {
+    "name": "Beispielmodell 70B",
+    "alias": "beispiel-modell-70b",
+    "class": "gross",
+    "repository": "beispiel-org/beispiel-modell-GGUF",
+    "filename": "beispiel-modell-q4.gguf",
+    "license": "Beispiel-Lizenz",
+    "commit": "0123456789abcdef0123456789abcdef01234567",
+    "sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+  }
+]
+```
+
+- `recommended_ctx_per_slot`: 0/weggelassen = keine Empfehlung, sonst 512 bis 131072 (Engine-Grenze). Die Allowlist des Agenten bleibt lokal und ist damit eine Sicherheitseigenschaft: Das Gateway kann dem Agenten kein Modell aufzwingen, das dort nicht freigegeben wurde.
 - Ungültige Einträge (Repository ohne `owner/name`, Dateiname mit Pfadtrennern oder ohne `.gguf`, doppelter Alias, unbekannte Klasse, fehlende Lizenz) lassen den Start mit Fehler abbrechen.
 - Das Dashboard zeigt den Katalog nach Klasse (Standard / Groß) mit Mindestanforderungen und warnt, wenn ein Server weniger RAM/VRAM meldet.
