@@ -51,7 +51,9 @@ func realDetectHardware() Hardware {
 	h.RAMBytes = detectRAM()
 	if gpus := parseNvidiaGPUs(runTool("nvidia-smi", "--query-gpu=name,memory.total", "--format=csv,noheader,nounits")); len(gpus) > 0 {
 		h.setGPUs(gpus, engine.BackendCUDA)
-	} else if gpus := parseRocmGPUs(runTool("rocm-smi", "--showmeminfo", "vram", "--json"), runTool("rocm-smi", "--showproductname", "--json")); len(gpus) > 0 {
+	} else if gpus := parseRocmGPUs(
+		runTool("rocm-smi", "--showmeminfo", "vram", "--json"), runTool("rocm-smi", "--showproductname", "--json"),
+	); len(gpus) > 0 {
 		h.setGPUs(gpus, engine.BackendROCm)
 	} else if runtime.GOOS == "darwin" && runtime.GOARCH == "arm64" && h.RAMBytes > 0 {
 		name := parseAppleBrand(runTool("sysctl", "-n", "machdep.cpu.brand_string"))

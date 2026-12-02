@@ -29,6 +29,7 @@ func TestReadinessRequiresConfiguredModel(t *testing.T) {
 		t.Fatal("wrong model accepted")
 	}
 }
+
 func TestManagedEngineRejectsChangedModelBeforeExecution(t *testing.T) {
 	file := filepath.Join(t.TempDir(), "model.gguf")
 	if err := os.WriteFile(file, []byte("changed"), 0600); err != nil {

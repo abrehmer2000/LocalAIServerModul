@@ -21,6 +21,7 @@ import (
 type roundTripFunc func(*http.Request) (*http.Response, error)
 
 func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
 func TestResumedDownloadVerifiedAndCorruptionRejected(t *testing.T) {
 	body := []byte("test model fixture, not model weights")
 	hash := sha256.Sum256(body)
@@ -73,6 +74,7 @@ func TestResumedDownloadVerifiedAndCorruptionRejected(t *testing.T) {
 		t.Fatal("corrupt partial retained")
 	}
 }
+
 func TestRejectArbitraryModelSourcesAndRedirects(t *testing.T) {
 	m := NewModelManager(t.TempDir(), "", "http://127.0.0.1:8082", catalog.DefaultAlias, 1)
 	req, _ := http.NewRequest("GET", "http://127.0.0.1/metadata", nil)

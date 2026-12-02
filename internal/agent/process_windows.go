@@ -8,6 +8,7 @@ import (
 )
 
 func configureProcess(cmd *exec.Cmd) {}
+
 func killProcessTree(cmd *exec.Cmd) error {
 	if cmd.Process == nil {
 		return nil

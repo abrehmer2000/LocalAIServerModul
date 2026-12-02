@@ -41,8 +41,10 @@ type diagnostics struct {
 	best int // index into diagRules; len(diagRules) = none
 }
 
+// newDiagnostics returns a scanner with no match yet.
 func newDiagnostics() *diagnostics { return &diagnostics{best: len(diagRules)} }
 
+// Write scans p for diagnostic fragments and always reports it as fully consumed.
 func (d *diagnostics) Write(p []byte) (int, error) {
 	d.mu.Lock()
 	defer d.mu.Unlock()

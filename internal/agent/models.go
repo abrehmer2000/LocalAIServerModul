@@ -3,14 +3,12 @@ package agent
 import (
 	"context"
 	"errors"
-	"log/slog"
 	"net"
 	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
 	"runtime"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -48,8 +46,8 @@ type Option func(*ModelManager)
 // engineRun describes the engine process set currently owned by execute.
 type engineRun struct {
 	profiles   []engine.Profile // the plan: one per engine instance
-	profile    engine.Profile   // profiles[0]
-	alive      int              // instance processes currently started
+	profile    engine.Profile
+	alive      int // instance processes currently started
 	props      []instanceProps
 	codes      []string // per instance: error code it was given up with ("" = still supervised or cancelled)
 	overrides  engine.Overrides
@@ -66,7 +64,7 @@ type instanceProps struct {
 	version    string
 }
 
-// stateUpdate is one report state change; it replaces the former positional arguments.
+// stateUpdate is one report state change.
 type stateUpdate struct {
 	State      string
 	Error      string
@@ -75,26 +73,53 @@ type stateUpdate struct {
 	SHA256     string
 }
 
+// NewModelManager creates a manager that owns the engine processes and model files under dir.
 func NewModelManager(dir, binary, engineURL, alias string, capacity int, opts ...Option) *ModelManager {
-	m := &ModelManager{dir: dir, binary: binary, engine: engineURL, alias: alias, capacity: capacity, policy: defaultPolicy(), detect: detectHardware}
-	m.client = &http.Client{Transport: &http.Transport{Proxy: http.ProxyFromEnvironment, DialContext: (&net.Dialer{Timeout: 10 * time.Second}).DialContext, TLSHandshakeTimeout: 10 * time.Second, ResponseHeaderTimeout: 30 * time.Second}, CheckRedirect: func(req *http.Request, via []*http.Request) error {
-		host := req.URL.Hostname()
-		if len(via) > 8 || req.URL.Scheme != "https" || !(host == "huggingface.co" || strings.HasSuffix(host, ".huggingface.co") || strings.HasSuffix(host, ".hf.co")) {
-			return errors.New("download_redirect_rejected")
-		}
-		return nil
-	}}
+	m := &ModelManager{
+		dir: dir, binary: binary, engine: engineURL, alias: alias, capacity: capacity,
+		policy: defaultPolicy(), detect: detectHardware,
+	}
+	m.client = newDownloadClient()
 	for _, o := range opts {
 		o(m)
 	}
 	hw := m.detect()
 	m.hw = hw
-	m.report = management.Report{OS: runtime.GOOS, Arch: runtime.GOARCH, CPUs: runtime.NumCPU(), GPU: hw.GPU, VRAMBytes: hw.VRAMBytes, RAMBytes: hw.RAMBytes, Backend: hw.Backend, State: management.StateIdle}
+	m.report = management.Report{
+		OS: runtime.GOOS, Arch: runtime.GOARCH, CPUs: runtime.NumCPU(), GPU: hw.GPU,
+		VRAMBytes: hw.VRAMBytes, RAMBytes: hw.RAMBytes, Backend: hw.Backend, State: management.StateIdle,
+	}
 	m.startWatch()
 	return m
 }
 
-func (m *ModelManager) Report() management.Report { m.mu.Lock(); defer m.mu.Unlock(); return m.report }
+// newDownloadClient follows redirects only to HTTPS Hugging Face hosts, the sole download allowlist.
+func newDownloadClient() *http.Client {
+	transport := &http.Transport{
+		Proxy:                 http.ProxyFromEnvironment,
+		DialContext:           (&net.Dialer{Timeout: 10 * time.Second}).DialContext,
+		TLSHandshakeTimeout:   10 * time.Second,
+		ResponseHeaderTimeout: 30 * time.Second,
+	}
+	return &http.Client{Transport: transport, CheckRedirect: func(req *http.Request, via []*http.Request) error {
+		host := req.URL.Hostname()
+		allowed := host == "huggingface.co" || strings.HasSuffix(host, ".huggingface.co") || strings.HasSuffix(host, ".hf.co")
+		if len(via) > 8 || req.URL.Scheme != "https" || !allowed {
+			return errors.New("download_redirect_rejected")
+		}
+		return nil
+	}}
+}
+
+// Report returns a snapshot of the current report.
+func (m *ModelManager) Report() management.Report {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.report
+}
+
+// Close cancels the running plan, waits for its engine processes and stops hardware re-detection.
+
 func (m *ModelManager) Close() {
 	m.mu.Lock()
 	cancel, done := m.cancel, m.done
@@ -111,6 +136,7 @@ func (m *ModelManager) Close() {
 	}
 	m.client.CloseIdleConnections()
 }
+
 func (m *ModelManager) update(gen string, u stateUpdate) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -128,6 +154,8 @@ func (m *ModelManager) update(gen string, u stateUpdate) {
 		m.report.Instances, m.report.Constrained = 0, false
 	}
 }
+
+// Apply starts executing plan p unless its generation is already current; a previous plan is cancelled first.
 func (m *ModelManager) Apply(ctx context.Context, p *management.Plan) {
 	if p == nil {
 		return
@@ -169,6 +197,7 @@ func (m *ModelManager) fail(p management.Plan, code string, downloaded int64, ha
 	m.update(p.Generation, stateUpdate{State: management.StateError, Error: code, Downloaded: downloaded, Total: p.Model.Size, SHA256: hash})
 }
 
+// execute reconciles the plan generation against local state: prepareModel, then startEngine for "start".
 func (m *ModelManager) execute(ctx context.Context, p management.Plan) {
 	if p.Action == "stop" {
 		m.update(p.Generation, stateUpdate{State: management.StateStopped})
@@ -188,7 +217,7 @@ func (m *ModelManager) execute(ctx context.Context, p management.Plan) {
 	}
 	switch p.Action {
 	case "download":
-		m.update(p.Generation, stateUpdate{State: management.StateDownloaded, Downloaded: p.Model.Size, Total: p.Model.Size, SHA256: p.Model.SHA256})
+		m.update(p.Generation, modelUpdate(p, management.StateDownloaded))
 	case "start":
 		m.startEngine(ctx, p, path)
 	}
@@ -220,203 +249,6 @@ func (m *ModelManager) prepareModel(ctx context.Context, p management.Plan) (str
 		return "", false
 	}
 	return path, true
-}
-
-// startEngine plans, launches and supervises the engine instances until cancelled or given up.
-func (m *ModelManager) startEngine(ctx context.Context, p management.Plan, path string) {
-	if m.binary == "" {
-		m.fail(p, management.ErrEngineMissing, p.Model.Size, p.Model.SHA256)
-		return
-	}
-	overrides := engine.Overrides{Slots: p.Slots, CtxPerSlot: p.CtxPerSlot, MaxSlots: m.capacity, ForceCPU: p.GPU == "cpu", Model: loadModelMeta(path)}
-	m.update(p.Generation, stateUpdate{State: management.StateStarting, Downloaded: p.Model.Size, Total: p.Model.Size, SHA256: p.Model.SHA256})
-	code := ""
-	for ctx.Err() == nil {
-		// The plan is made once per start, from the current hardware, and used for the port check and the launch.
-		m.mu.Lock()
-		profs := engine.PlanInstances(m.hw.Info(), p.Model.Size, overrides)
-		m.mu.Unlock()
-		// Ports of the new plan are checked before every (re)start. Our own previous instances are already
-		// stopped (they are free); a check that races with their socket teardown is retried once.
-		if portInUse(m.engine, len(profs)) {
-			select {
-			case <-ctx.Done():
-				return
-			case <-time.After(time.Second):
-			}
-			if portInUse(m.engine, len(profs)) {
-				m.update(p.Generation, stateUpdate{State: management.StateError, Error: management.ErrExternalEngineRunning})
-				return
-			}
-		}
-		runCtx, stopRun := context.WithCancel(ctx)
-		run := &engineRun{profiles: profs, profile: profs[0], overrides: overrides, modelBytes: p.Model.Size, auto: p.GPU != "cpu", cancel: stopRun,
-			props: make([]instanceProps, len(profs)), codes: make([]string, len(profs))}
-		m.mu.Lock()
-		m.run = run
-		if m.report.Generation == p.Generation {
-			for _, pr := range profs {
-				m.report.Constrained = m.report.Constrained || pr.Constrained
-			}
-		}
-		m.mu.Unlock()
-		slog.Info("engine starting", "instances", len(profs), "backend", profs[0].Backend, "slots", profs[0].Slots,
-			"ctx_per_slot", profs[0].CtxPerSlot, "kv_type", profs[0].KVCacheType, "constrained", profs[0].Constrained)
-		var wg sync.WaitGroup
-		for i := range profs {
-			wg.Add(1)
-			go func() {
-				defer wg.Done()
-				m.runInstance(runCtx, p, path, run, i)
-			}()
-		}
-		wg.Wait()
-		stopRun()
-		m.mu.Lock()
-		restarted := run.restart
-		code = pickCode(run.codes)
-		m.run = nil
-		m.mu.Unlock()
-		if ctx.Err() != nil {
-			return
-		}
-		if !restarted {
-			break
-		}
-		// Deliberate restart (hardware change), not a crash: no backoff, fresh retry budget.
-		m.update(p.Generation, stateUpdate{State: management.StateStarting, Downloaded: p.Model.Size, Total: p.Model.Size, SHA256: p.Model.SHA256})
-	}
-	if ctx.Err() == nil {
-		if code == "" {
-			code = management.ErrEngineFailed
-		}
-		slog.Error("engine stopped, all instances failed", "code", code)
-		m.update(p.Generation, stateUpdate{State: management.StateError, Error: code, Downloaded: p.Model.Size, Total: p.Model.Size, SHA256: p.Model.SHA256})
-	}
-}
-
-// pickCode returns the most informative failure code: a specific diagnosis beats the generic engine_failed.
-func pickCode(codes []string) string {
-	best := ""
-	for _, c := range codes {
-		if c != "" && (best == "" || best == management.ErrEngineFailed) {
-			best = c
-		}
-	}
-	return best
-}
-
-// portInUse reports whether any of the n instance ports (engine port + i) already has a
-// listener, i.e. a foreign process would collide with an instance we are about to start.
-func portInUse(engineURL string, n int) bool {
-	base, err := url.Parse(engineURL)
-	if err != nil {
-		return false
-	}
-	for i := 0; i < max(n, 1); i++ {
-		conn, err := net.DialTimeout("tcp", instanceURL(base, i).Host, time.Second)
-		if err == nil {
-			conn.Close()
-			return true
-		}
-	}
-	return false
-}
-
-// instanceURL returns the loopback URL of instance i: the configured engine port plus i.
-func instanceURL(base *url.URL, i int) *url.URL {
-	u := *base
-	if port, err := strconv.Atoi(base.Port()); err == nil {
-		u.Host = net.JoinHostPort(base.Hostname(), strconv.Itoa(port+i))
-	}
-	return &u
-}
-
-// runInstance supervises engine instance i. When it gives up (crash budget exhausted or a deterministic
-// failure) the other instances keep running and the report's Instances shrinks accordingly.
-func (m *ModelManager) runInstance(runCtx context.Context, p management.Plan, path string, run *engineRun, i int) {
-	base, _ := url.Parse(m.engine)
-	u := instanceURL(base, i)
-	var stopProps context.CancelFunc
-	s := supervisor{
-		binary: m.binary,
-		keys:   &m.keys, hostport: u.Host,
-		args:   engine.Args(run.profiles[i], path, m.alias, u.Hostname(), u.Port()),
-		policy: m.policy,
-		log:    slog.With("instance", i),
-		onStart: func() {
-			m.mu.Lock()
-			run.alive++
-			if m.report.Generation == p.Generation && m.report.State != management.StateRunning {
-				m.mu.Unlock()
-				// Actual readiness is checked by Runner.Ready, not this process-start event.
-				m.update(p.Generation, stateUpdate{State: management.StateRunning, Downloaded: p.Model.Size, Total: p.Model.Size, SHA256: p.Model.SHA256})
-				m.mu.Lock()
-			}
-			m.syncInstances(run, p.Generation)
-			m.mu.Unlock()
-			var propsCtx context.Context
-			propsCtx, stopProps = context.WithCancel(runCtx)
-			go m.collectInstanceProps(propsCtx, p.Generation, p.GPU, u.String(), run, i)
-		},
-		onExit: func() {
-			if stopProps != nil {
-				stopProps()
-			}
-			m.mu.Lock()
-			run.alive--
-			run.props[i] = instanceProps{}
-			m.syncInstances(run, p.Generation)
-			m.aggregate(run, p.Generation, p.GPU)
-			m.mu.Unlock()
-		},
-	}
-	code := s.run(runCtx)
-	if code == "" {
-		return
-	}
-	m.mu.Lock()
-	run.codes[i] = code
-	remaining := run.alive
-	m.mu.Unlock()
-	if remaining > 0 {
-		slog.Warn("engine instance given up, continuing with the remaining instances", "instance", i, "code", code, "remaining", remaining)
-	}
-}
-
-// syncInstances publishes the running process count. Caller holds m.mu.
-func (m *ModelManager) syncInstances(run *engineRun, gen string) {
-	if m.report.Generation == gen && m.report.State == management.StateRunning {
-		m.report.Instances = run.alive
-	}
-}
-
-// aggregate sums slots and takes the minimum per-slot context over instances that reported props. Caller holds m.mu.
-func (m *ModelManager) aggregate(run *engineRun, gen, planGPU string) {
-	if m.report.Generation != gen || m.report.State != management.StateRunning {
-		return
-	}
-	slots, per, ver := 0, 0, ""
-	for _, ip := range run.props {
-		if !ip.ok {
-			continue
-		}
-		slots += ip.slots
-		if per == 0 || ip.per < per {
-			per = ip.per
-		}
-		if ver == "" {
-			ver = ip.version
-		}
-	}
-	m.report.Slots, m.report.CtxPerSlot, m.report.EngineVersion = slots, per, ver
-	if slots == 0 {
-		return
-	}
-	m.report.Backend = backendFor(planGPU, m.report.GPU)
-	if m.report.Backend == engine.BackendCUDA && m.hw.Backend != "" && m.hw.Backend != engine.BackendCPU {
-		m.report.Backend = m.hw.Backend
-	}
 }
 
 // InstanceURLs lists the local URLs of the engine instances of the current run; the configured engine URL when none.
