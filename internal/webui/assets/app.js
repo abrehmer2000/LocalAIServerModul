@@ -66,6 +66,7 @@ window.KB = {
     S.session += 1;
     S.apiKey = "";
     S.userId = "";
+    forget();
     byId("api-key").value = "";
     byId("ready-count").textContent = "—";
     byId("model-count").textContent = "—";
@@ -77,8 +78,45 @@ window.KB = {
     ctx.emit("clear");
     message("Zugangsdaten aus diesem Tab entfernt.");
   }
+  // sessionStorage is per tab and dies with it; the admin key stays off disk and out of other tabs.
+  // Reload survives, which is the point on a loopback dashboard; shared machines untick the box.
+  const KEY_SLOT = "ki-basis.session";
+  function authHeaders() {
+    const h = { Authorization: "Bearer " + S.apiKey };
+    if (S.userId) h["X-User-ID"] = S.userId;
+    return h;
+  }
+  function remember() {
+    try {
+      if (byId("remember-key").checked)
+        sessionStorage.setItem(KEY_SLOT, JSON.stringify({ key: S.apiKey, user: S.userId }));
+      else sessionStorage.removeItem(KEY_SLOT);
+    } catch {
+      /* storage blocked: stay in-memory only */
+    }
+  }
+  function forget() {
+    try {
+      sessionStorage.removeItem(KEY_SLOT);
+    } catch {
+      /* ignore */
+    }
+  }
+  function restore() {
+    try {
+      const saved = JSON.parse(sessionStorage.getItem(KEY_SLOT) || "null");
+      if (saved && typeof saved.key === "string" && saved.key) {
+        S.apiKey = saved.key;
+        S.userId = typeof saved.user === "string" ? saved.user : "";
+        byId("user-id").value = S.userId;
+        void load();
+      }
+    } catch {
+      forget();
+    }
+  }
   async function load() {
-    if (loading || !S.apiKey || !S.userId) return;
+    if (loading || !S.apiKey) return;
     loading = true;
     const currentSession = S.session;
     byId("connect-button").disabled = true;
@@ -86,7 +124,7 @@ window.KB = {
     try {
       const response = await fetch("/v1/status", {
         cache: "no-store",
-        headers: { Authorization: "Bearer " + S.apiKey, "X-User-ID": S.userId },
+        headers: authHeaders(),
         signal: AbortSignal.timeout(10000),
       });
       if (!response.ok) {
@@ -103,7 +141,8 @@ window.KB = {
       if (currentSession !== S.session) return;
       document.body.classList.add("connected-dashboard");
       byId("dashboard-nav").hidden = false;
-      byId("signed-in-as").textContent = " · " + S.userId;
+      byId("signed-in-as").textContent = S.userId ? " · " + S.userId : "";
+      remember();
       byId("ready-count").textContent = data.nodes.filter(
         (node) => node.state === "ready",
       ).length;
@@ -160,8 +199,7 @@ window.KB = {
     const response = await fetch(path, {
       method: body ? "POST" : "GET",
       headers: {
-        Authorization: "Bearer " + S.apiKey,
-        "X-User-ID": S.userId,
+        ...authHeaders(),
         "Content-Type": "application/json",
       },
       body: body ? JSON.stringify(body) : undefined,
@@ -241,7 +279,7 @@ window.KB = {
     event.preventDefault();
     S.session += 1;
     S.apiKey = byId("api-key").value;
-    S.userId = byId("user-id").value;
+    S.userId = byId("user-id").value.trim();
     byId("api-key").value = "";
     void load();
   });
@@ -255,6 +293,7 @@ window.KB = {
   ctx.labels = { states, modelErrors };
   function start() {
     for (const init of Object.values(KB.modules)) init(ctx);
+    restore();
     if (startupFragment.startsWith("#access=")) {
       try {
         const raw = startupFragment

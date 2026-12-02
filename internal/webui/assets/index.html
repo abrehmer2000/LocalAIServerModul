@@ -19,8 +19,7 @@
   <body>
     <header>
       <a class="brand" href="/" aria-label="KI-Basis Startseite"
-        ><span class="mark">K</span> KI-Basis
-        <span class="version">Entwicklung</span></a
+        ><span class="mark">K</span> KI-Basis</a
       ><span class="local"><span class="dot"></span> Eigene Infrastruktur</span>
     </header>
     <main>
@@ -31,7 +30,7 @@
         hidden
       >
         <div>
-          <strong>Deine KI-Zentrale</strong><span id="signed-in-as"></span>
+          <strong>Ihre KI-Zentrale</strong><span id="signed-in-as"></span>
         </div>
         <div class="actions">
           <button type="button" id="new-server">+ Server hinzufügen</button
@@ -46,13 +45,13 @@
         </div>
         <p id="dashboard-message" role="status" aria-live="polite"></p>
       </nav>
-      <div class="eyebrow">DEIN LOKALES KI-BACKEND</div>
+      <div class="eyebrow">IHR LOKALES KI-BACKEND</div>
       <div class="intro">
         <div>
           <h1>Ein Zugang.<br />Mehr Möglichkeiten.</h1>
           <p>
-            Modelle auf deinen Servern. Eine gemeinsame API.<br />Nachvollziehbar,
-            erweiterbar und unter deiner Kontrolle.
+            Modelle auf Ihren Servern. Eine gemeinsame API.<br />Nachvollziehbar,
+            erweiterbar und unter Ihrer Kontrolle.
           </p>
         </div>
         <div
@@ -92,8 +91,9 @@
             <span class="badge">API-Zugang</span>
           </div>
           <p class="muted">
-            API-Key und pseudonyme Benutzer-ID werden für Statusabfragen
-            benötigt. Der Key bleibt nur im Arbeitsspeicher dieses Tabs.
+            Der API-Key wird für Statusabfragen benötigt, eine Benutzer-ID ist
+            optional. Der Key bleibt nur in diesem Tab (nicht auf der
+            Festplatte) und geht beim Schließen des Tabs verloren.
           </p>
           <form id="connect-form">
             <label for="api-key">API-Key</label
@@ -103,14 +103,17 @@
               autocomplete="off"
               placeholder="kb_…"
               required
-            /><label for="user-id">Benutzer-ID</label
+            /><label for="user-id">Benutzer-ID (optional)</label
             ><input
               id="user-id"
               autocomplete="off"
               placeholder="z. B. admin-01"
               pattern="[a-zA-Z0-9][a-zA-Z0-9._:\-]{0,127}"
-              required
             />
+            <label class="check"
+              ><input type="checkbox" id="remember-key" checked /> In diesem
+              Tab merken (Reload bleibt angemeldet)</label
+            >
             <div class="actions">
               <button type="submit" id="connect-button">
                 Status laden <span>↗</span></button
@@ -126,24 +129,21 @@
         </section>
         <section class="panel model-panel">
           <div class="panel-heading">
-            <h2>Dein Standardmodell</h2>
+            <h2>Ihr Standardmodell</h2>
             <span class="badge purple">Standardprofil</span>
           </div>
-          <div class="model-icon">G<span>4</span></div>
-          <h3>Gemma 4 <span>26B A4B</span></h3>
-          <p class="muted">Mixture-of-Experts · Instruction-tuned</p>
-          <div class="model-tags">
-            <span>GGUF</span><span>QAT Q4_0</span><span>llama.cpp</span>
-          </div>
+          <div class="model-icon">K</div>
+          <h3>Empfehlung abhängig von der Hardware</h3>
+          <p class="muted">Das Modell wird bei der Einrichtung gewählt.</p>
           <p class="model-note">
-            Als Standard vorgesehen. Das Modell ist erst verfügbar, wenn es
-            heruntergeladen und auf einem bereiten Knoten gestartet wurde.
+            Ein Modell ist erst verfügbar, wenn es heruntergeladen und auf
+            einem bereiten Knoten gestartet wurde.
           </p>
           <a
-            href="https://huggingface.co/google/gemma-4-26B-A4B-it-qat-q4_0-gguf"
+            href="https://huggingface.co/models?library=gguf"
             target="_blank"
             rel="noopener noreferrer"
-            >Offizielle Modelldateien ↗</a
+            >Modellkatalog (Hugging Face) ↗</a
           >
         </section>
       </div>
@@ -159,7 +159,7 @@
           </button>
         </div>
         <div id="nodes" class="empty">
-          Verbinde dich mit dem Gateway, um die registrierten Knoten zu sehen.
+          Verbinden Sie sich mit dem Gateway, um die registrierten Knoten zu sehen.
         </div>
       </section>
       <section class="panel" id="admin-tools" hidden>
@@ -191,7 +191,7 @@
           </ol>
           <form id="enroll-server">
             <section data-server-step="0">
-              <h3>Welchen Rechner möchtest du verbinden?</h3>
+              <h3>Welchen Rechner möchten Sie verbinden?</h3>
               <label for="connection-kind">Verbindungsweg</label>
               <select id="connection-kind">
                 <option value="ssh">Linux-Server über SSH einrichten</option>
@@ -211,7 +211,7 @@
                 pattern="[a-zA-Z0-9][a-zA-Z0-9._:\-]{0,127}"
                 required
               />
-              <label for="gateway-address">Adresse deiner Zentrale</label>
+              <label for="gateway-address">Adresse Ihrer Zentrale</label>
               <input
                 id="gateway-address"
                 type="url"
@@ -231,13 +231,7 @@
             </section>
             <section data-server-step="1" hidden>
               <h3>Welches Modell soll auf dem Server laufen?</h3>
-              <div class="choice-card">
-                <strong>Gemma 4 · 26B A4B</strong>
-                <p>
-                  Q4_0 · etwa 14,44 GB Download. Zusätzlicher Arbeitsspeicher
-                  wird für den Betrieb benötigt.
-                </p>
-              </div>
+              <div id="model-choice"></div>
               <label for="setup-gpu">Ausführung</label
               ><select id="setup-gpu">
                 <option value="auto">
@@ -394,7 +388,7 @@
       <section class="panel" id="test-panel" hidden>
         <h2>API ausprobieren</h2>
         <p class="muted">
-          Die Anfrage verwendet deinen verbundenen API-Zugang und deine
+          Die Anfrage verwendet Ihren verbundenen API-Zugang und Ihre
           Benutzer-ID. Im Audit werden ausschließlich Metadaten gespeichert.
         </p>
         <form id="test-form">
@@ -423,7 +417,7 @@
       <section class="api-section">
         <div>
           <div class="eyebrow">API ZUERST</div>
-          <h2>Bereit für deine Anwendung.</h2>
+          <h2>Bereit für Ihre Anwendung.</h2>
           <p>
             OpenAI-kompatible Chat-Completions mit Streaming.<br />Ein Modell
             pro Server, zusätzliche Kapazität durch weitere Knoten.
@@ -431,7 +425,6 @@
         </div>
         <pre><code>POST /v1/chat/completions
 Authorization: Bearer &lt;API-Key&gt;
-X-User-ID: &lt;Benutzer-ID&gt;
 
 {
   "model": "gemma-4-26b-a4b",

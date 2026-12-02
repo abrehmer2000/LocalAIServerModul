@@ -3,6 +3,8 @@ package webui
 import (
 	"net/http"
 	"net/http/httptest"
+	"regexp"
+	"strings"
 	"testing"
 )
 
@@ -40,5 +42,22 @@ func TestHandlerServesUIAssets(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestLoginFormHasNoRequiredUserID(t *testing.T) {
+	t.Parallel()
+	rec := httptest.NewRecorder()
+	Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/", nil))
+	body := rec.Body.String()
+	input := regexp.MustCompile(`(?s)<input\s[^>]*id="user-id"[^>]*>`).FindString(body)
+	if input == "" {
+		t.Fatal("user-id input missing")
+	}
+	if strings.Contains(input, "required") {
+		t.Fatalf("user-id must stay optional: %s", input)
+	}
+	if !strings.Contains(body, `id="remember-key"`) || !strings.Contains(body, `id="model-choice"`) {
+		t.Fatal("remember-key checkbox or model-choice container missing")
 	}
 }

@@ -47,7 +47,7 @@ func TestPreviewOnlyForwardsAuthenticatedReadRoutes(t *testing.T) {
 	}
 	w := httptest.NewRecorder()
 	handler.ServeHTTP(w, httptest.NewRequest("GET", "/", nil))
-	if w.Code != 200 || !strings.Contains(w.Body.String(), "Gemma 4") {
+	if w.Code != 200 || !strings.Contains(w.Body.String(), "KI-Basis") {
 		t.Fatal("UI missing")
 	}
 	if w.Header().Get("Content-Security-Policy") == "" || w.Header().Get("Cache-Control") != "no-store" {
