@@ -19,6 +19,8 @@ type Event struct {
 	DurationMS       int64  `json:"duration_ms,omitempty"`
 	PromptTokens     *int64 `json:"prompt_tokens,omitempty"`
 	CompletionTokens *int64 `json:"completion_tokens,omitempty"`
+	// IgnoredFields names request fields that were accepted but dropped; never their values.
+	IgnoredFields string `json:"ignored_fields,omitempty"`
 }
 
 type contextKey struct{}
