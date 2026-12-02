@@ -32,11 +32,8 @@ func (m *ModelManager) startWatch() {
 	}()
 }
 
-// redetect re-reads the hardware. A change is acted on only after two consecutive identical observations that
-// differ from the current hardware (a single failed nvidia-smi under load must not read as "CPU"). While a GPU
-// engine runs, "no GPU detected" is never treated as a change. A changed GPU/VRAM/RAM updates the report; if an
-// engine started with GPU mode "auto" is running and the new automatic profile differs in backend or slots, the
-// engine is restarted once with that profile. Identical hardware does nothing, so there is no restart loop.
+// redetect re-reads the hardware and restarts an "auto" engine once when a confirmed change alters its profile.
+// A change needs two identical consecutive observations; "no GPU" while a GPU engine runs is ignored.
 func (m *ModelManager) redetect() {
 	h := m.detect()
 	m.mu.Lock()

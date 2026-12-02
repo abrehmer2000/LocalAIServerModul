@@ -1,0 +1,245 @@
+package agent
+
+import (
+	"context"
+	"log/slog"
+	"net"
+	"net/url"
+	"strconv"
+	"sync"
+	"time"
+
+	"localaiserver/internal/engine"
+	"localaiserver/internal/management"
+)
+
+// startEngine plans, launches and supervises the engine instances until cancelled or given up.
+func (m *ModelManager) startEngine(ctx context.Context, p management.Plan, path string) {
+	if m.binary == "" {
+		m.fail(p, management.ErrEngineMissing, p.Model.Size, p.Model.SHA256)
+		return
+	}
+	overrides := engine.Overrides{
+		Slots: p.Slots, CtxPerSlot: p.CtxPerSlot, MaxSlots: m.capacity, ForceCPU: p.GPU == "cpu", Model: loadModelMeta(path),
+	}
+	m.updateStarting(p)
+	code := ""
+	for ctx.Err() == nil {
+		run, runCtx, ok := m.beginRun(ctx, p, overrides)
+		if !ok {
+			return
+		}
+		var wg sync.WaitGroup
+		for i := range run.profiles {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				m.runInstance(runCtx, p, path, run, i)
+			}()
+		}
+		wg.Wait()
+		run.cancel()
+		var restarted bool
+		restarted, code = m.endRun(run)
+		if ctx.Err() != nil {
+			return
+		}
+		if !restarted {
+			break
+		}
+		// Deliberate restart (hardware change), not a crash: no backoff, fresh retry budget.
+		m.updateStarting(p)
+	}
+	if ctx.Err() == nil {
+		m.failEngine(p, code)
+	}
+}
+
+// modelUpdate is the update for a plan whose model file is complete and verified.
+func modelUpdate(p management.Plan, state string) stateUpdate {
+	return stateUpdate{State: state, Downloaded: p.Model.Size, Total: p.Model.Size, SHA256: p.Model.SHA256}
+}
+
+func (m *ModelManager) updateStarting(p management.Plan) {
+	m.update(p.Generation, modelUpdate(p, management.StateStarting))
+}
+
+// failEngine reports that every instance gave up; a missing diagnosis becomes the generic engine_failed.
+func (m *ModelManager) failEngine(p management.Plan, code string) {
+	if code == "" {
+		code = management.ErrEngineFailed
+	}
+	slog.Error("engine stopped, all instances failed", "code", code)
+	u := modelUpdate(p, management.StateError)
+	u.Error = code
+	m.update(p.Generation, u)
+}
+
+// beginRun plans the instances from the current hardware, checks their ports and publishes the run.
+// It returns false when the run must not start (cancelled or a foreign engine owns a port).
+func (m *ModelManager) beginRun(ctx context.Context, p management.Plan, overrides engine.Overrides) (*engineRun, context.Context, bool) {
+	// The plan is made once per start and used for both the port check and the launch.
+	m.mu.Lock()
+	profs := engine.PlanInstances(m.hw.Info(), p.Model.Size, overrides)
+	m.mu.Unlock()
+	// Our own previous instances are already stopped; a check racing with their socket teardown is retried once.
+	if portInUse(m.engine, len(profs)) {
+		select {
+		case <-ctx.Done():
+			return nil, nil, false
+		case <-time.After(time.Second):
+		}
+		if portInUse(m.engine, len(profs)) {
+			m.update(p.Generation, stateUpdate{State: management.StateError, Error: management.ErrExternalEngineRunning})
+			return nil, nil, false
+		}
+	}
+	runCtx, stopRun := context.WithCancel(ctx)
+	run := &engineRun{
+		profiles: profs, profile: profs[0], overrides: overrides, modelBytes: p.Model.Size, auto: p.GPU != "cpu",
+		cancel: stopRun, props: make([]instanceProps, len(profs)), codes: make([]string, len(profs)),
+	}
+	m.mu.Lock()
+	m.run = run
+	if m.report.Generation == p.Generation {
+		for _, pr := range profs {
+			m.report.Constrained = m.report.Constrained || pr.Constrained
+		}
+	}
+	m.mu.Unlock()
+	slog.Info("engine starting", "instances", len(profs), "backend", profs[0].Backend, "slots", profs[0].Slots,
+		"ctx_per_slot", profs[0].CtxPerSlot, "kv_type", profs[0].KVCacheType, "constrained", profs[0].Constrained)
+	return run, runCtx, true
+}
+
+// endRun unpublishes the run and returns whether a restart was requested plus the best failure code.
+func (m *ModelManager) endRun(run *engineRun) (restarted bool, code string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.run = nil
+	return run.restart, pickCode(run.codes)
+}
+
+// pickCode returns the most informative failure code: a specific diagnosis beats the generic engine_failed.
+func pickCode(codes []string) string {
+	best := ""
+	for _, c := range codes {
+		if c != "" && (best == "" || best == management.ErrEngineFailed) {
+			best = c
+		}
+	}
+	return best
+}
+
+// portInUse reports whether any of the n instance ports (engine port + i) already has a
+// listener, i.e. a foreign process would collide with an instance we are about to start.
+func portInUse(engineURL string, n int) bool {
+	base, err := url.Parse(engineURL)
+	if err != nil {
+		return false
+	}
+	for i := 0; i < max(n, 1); i++ {
+		conn, err := net.DialTimeout("tcp", instanceURL(base, i).Host, time.Second)
+		if err == nil {
+			conn.Close()
+			return true
+		}
+	}
+	return false
+}
+
+// instanceURL returns the loopback URL of instance i: the configured engine port plus i.
+func instanceURL(base *url.URL, i int) *url.URL {
+	u := *base
+	if port, err := strconv.Atoi(base.Port()); err == nil {
+		u.Host = net.JoinHostPort(base.Hostname(), strconv.Itoa(port+i))
+	}
+	return &u
+}
+
+// runInstance supervises engine instance i. When it gives up (crash budget exhausted or a deterministic
+// failure) the other instances keep running and the report's Instances shrinks accordingly.
+func (m *ModelManager) runInstance(runCtx context.Context, p management.Plan, path string, run *engineRun, i int) {
+	base, _ := url.Parse(m.engine)
+	u := instanceURL(base, i)
+	var stopProps context.CancelFunc
+	s := supervisor{
+		binary: m.binary,
+		keys:   &m.keys, hostport: u.Host,
+		args:   engine.Args(run.profiles[i], path, m.alias, u.Hostname(), u.Port()),
+		policy: m.policy,
+		log:    slog.With("instance", i),
+		onStart: func() {
+			m.mu.Lock()
+			run.alive++
+			if m.report.Generation == p.Generation && m.report.State != management.StateRunning {
+				m.mu.Unlock()
+				// Actual readiness is checked by Runner.Ready, not this process-start event.
+				m.update(p.Generation, modelUpdate(p, management.StateRunning))
+				m.mu.Lock()
+			}
+			m.syncInstances(run, p.Generation)
+			m.mu.Unlock()
+			var propsCtx context.Context
+			propsCtx, stopProps = context.WithCancel(runCtx)
+			go m.collectInstanceProps(propsCtx, p.Generation, p.GPU, u.String(), run, i)
+		},
+		onExit: func() {
+			if stopProps != nil {
+				stopProps()
+			}
+			m.mu.Lock()
+			run.alive--
+			run.props[i] = instanceProps{}
+			m.syncInstances(run, p.Generation)
+			m.aggregate(run, p.Generation, p.GPU)
+			m.mu.Unlock()
+		},
+	}
+	code := s.run(runCtx)
+	if code == "" {
+		return
+	}
+	m.mu.Lock()
+	run.codes[i] = code
+	remaining := run.alive
+	m.mu.Unlock()
+	if remaining > 0 {
+		slog.Warn("engine instance given up, continuing with the remaining instances", "instance", i, "code", code, "remaining", remaining)
+	}
+}
+
+// syncInstances publishes the running process count. Caller holds m.mu.
+func (m *ModelManager) syncInstances(run *engineRun, gen string) {
+	if m.report.Generation == gen && m.report.State == management.StateRunning {
+		m.report.Instances = run.alive
+	}
+}
+
+// aggregate sums slots and takes the minimum per-slot context over instances that reported props. Caller holds m.mu.
+func (m *ModelManager) aggregate(run *engineRun, gen, planGPU string) {
+	if m.report.Generation != gen || m.report.State != management.StateRunning {
+		return
+	}
+	slots, per, ver := 0, 0, ""
+	for _, ip := range run.props {
+		if !ip.ok {
+			continue
+		}
+		slots += ip.slots
+		if per == 0 || ip.per < per {
+			per = ip.per
+		}
+		if ver == "" {
+			ver = ip.version
+		}
+	}
+	m.report.Slots, m.report.CtxPerSlot, m.report.EngineVersion = slots, per, ver
+	if slots == 0 {
+		return
+	}
+	m.report.Backend = backendFor(planGPU, m.report.GPU)
+	if m.report.Backend == engine.BackendCUDA && m.hw.Backend != "" && m.hw.Backend != engine.BackendCPU {
+		m.report.Backend = m.hw.Backend
+	}
+}

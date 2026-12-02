@@ -22,6 +22,7 @@ import (
 	"time"
 )
 
+// State is the persisted enrollment: gateway origin, node identity and private key.
 type State struct {
 	Gateway    string              `json:"gateway"`
 	Identity   management.Identity `json:"identity"`
@@ -37,8 +38,11 @@ func client(ca []byte, pair *tls.Certificate) (*http.Client, error) {
 	if pair != nil {
 		tc.Certificates = []tls.Certificate{*pair}
 	}
-	return &http.Client{Timeout: 10 * time.Second, Transport: &http.Transport{TLSClientConfig: tc, Proxy: nil, DialContext: (&net.Dialer{Timeout: 5 * time.Second}).DialContext}, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}, nil
+	transport := &http.Transport{TLSClientConfig: tc, Proxy: nil, DialContext: (&net.Dialer{Timeout: 5 * time.Second}).DialContext}
+	noRedirect := func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	return &http.Client{Timeout: 10 * time.Second, Transport: transport, CheckRedirect: noRedirect}, nil
 }
+
 func post(ctx context.Context, c *http.Client, endpoint string, in, out any) error {
 	b, err := json.Marshal(in)
 	if err != nil {
@@ -59,13 +63,17 @@ func post(ctx context.Context, c *http.Client, endpoint string, in, out any) err
 	}
 	return json.NewDecoder(io.LimitReader(resp.Body, 32<<10)).Decode(out)
 }
+
 func gatewayURL(raw string) error {
 	u, err := url.Parse(raw)
-	if err != nil || u.Scheme != "https" || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" || u.Path != "" {
+	if err != nil || u.Scheme != "https" || u.Host == "" ||
+		u.User != nil || u.RawQuery != "" || u.Fragment != "" || u.Path != "" {
 		return errors.New("gateway must be HTTPS origin without path or credentials")
 	}
 	return nil
 }
+
+// Join enrolls this device at the gateway with a one-time token and writes the state file to path.
 func Join(ctx context.Context, gateway, token, caFile, path string) error {
 	if err := gatewayURL(gateway); err != nil {
 		return err
@@ -113,6 +121,8 @@ func Join(ctx context.Context, gateway, token, caFile, path string) error {
 	}
 	return closeErr
 }
+
+// Load reads and decodes the state file at path.
 func Load(path string) (State, error) {
 	var s State
 	f, err := os.Open(path)
@@ -128,6 +138,7 @@ func Load(path string) (State, error) {
 	_, err = validate(s)
 	return s, err
 }
+
 func validate(s State) (tls.Certificate, error) {
 	if err := gatewayURL(s.Gateway); err != nil {
 		return tls.Certificate{}, err
@@ -155,6 +166,7 @@ func validate(s State) (tls.Certificate, error) {
 	return pair, err
 }
 
+// Runner serves the authenticated gateway endpoint and forwards requests to the local engine instances.
 type Runner struct {
 	Manager   *ModelManager
 	keys      keyring // API key of the engine started by RunEngine
@@ -169,6 +181,7 @@ type Runner struct {
 	slotsFn   func() []int      // test seam for per-instance slots
 }
 
+// New loads the enrollment state from path and builds a Runner for the loopback engine at engineURL.
 func New(path, engineURL string) (*Runner, error) {
 	s, err := Load(path)
 	if err != nil {
@@ -184,14 +197,25 @@ func New(path, engineURL string) (*Runner, error) {
 	u, _ := url.Parse(engineURL)
 	// ResponseHeaderTimeout is 15 minutes (no overall request timeout exists): llama-server sends
 	// headers only after prompt processing, which can take minutes on CPU for long prompts.
-	return &Runner{state: s, pair: pair, path: path, upstream: u, transport: &http.Transport{Proxy: nil, DialContext: (&net.Dialer{Timeout: 3 * time.Second}).DialContext, ResponseHeaderTimeout: 15 * time.Minute, MaxConnsPerHost: s.Identity.Node.Capacity + 2, IdleConnTimeout: 30 * time.Second}}, nil
+	transport := &http.Transport{
+		Proxy:                 nil,
+		DialContext:           (&net.Dialer{Timeout: 3 * time.Second}).DialContext,
+		ResponseHeaderTimeout: 15 * time.Minute,
+		MaxConnsPerHost:       s.Identity.Node.Capacity + 2,
+		IdleConnTimeout:       30 * time.Second,
+	}
+	return &Runner{state: s, pair: pair, path: path, upstream: u, transport: transport}, nil
 }
+
+// Close stops the model manager, if any, and releases idle upstream connections.
 func (r *Runner) Close() {
 	if r.Manager != nil {
 		r.Manager.Close()
 	}
 	r.transport.CloseIdleConnections()
 }
+
+// TLSConfig returns the server config that requires a client certificate issued by the enrolled CA.
 func (r *Runner) TLSConfig() (*tls.Config, error) {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
@@ -199,18 +223,24 @@ func (r *Runner) TLSConfig() (*tls.Config, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &tls.Config{MinVersion: tls.VersionTLS12, ClientAuth: tls.RequireAndVerifyClientCert, ClientCAs: roots, GetCertificate: func(*tls.ClientHelloInfo) (*tls.Certificate, error) {
-		r.mu.RLock()
-		defer r.mu.RUnlock()
-		pair := r.pair
-		return &pair, nil
-	}, VerifyConnection: func(cs tls.ConnectionState) error {
-		if len(cs.PeerCertificates) == 0 || cs.PeerCertificates[0].Subject.CommonName != pki.GatewayIdentity {
-			return errors.New("gateway identity required")
-		}
-		return nil
-	}}, nil
+	return &tls.Config{
+		MinVersion: tls.VersionTLS12, ClientAuth: tls.RequireAndVerifyClientCert, ClientCAs: roots,
+		GetCertificate: func(*tls.ClientHelloInfo) (*tls.Certificate, error) {
+			r.mu.RLock()
+			defer r.mu.RUnlock()
+			pair := r.pair
+			return &pair, nil
+		},
+		VerifyConnection: func(cs tls.ConnectionState) error {
+			if len(cs.PeerCertificates) == 0 || cs.PeerCertificates[0].Subject.CommonName != pki.GatewayIdentity {
+				return errors.New("gateway identity required")
+			}
+			return nil
+		},
+	}, nil
 }
+
+// Heartbeat sends one status report, including the model manager report, to the gateway.
 func (r *Runner) Heartbeat(ctx context.Context, ready bool) error {
 	r.mu.RLock()
 	state, pair := r.state, r.pair
@@ -280,6 +310,8 @@ func (r *Runner) Heartbeat(ctx context.Context, ready bool) error {
 	r.mu.Unlock()
 	return nil
 }
+
+// RunHeartbeats sends a heartbeat every 5 seconds until ctx ends; failures go to onError.
 func (r *Runner) RunHeartbeats(ctx context.Context, onError func(error)) {
 	timer := time.NewTicker(5 * time.Second)
 	defer timer.Stop()
@@ -295,9 +327,11 @@ func (r *Runner) RunHeartbeats(ctx context.Context, onError func(error)) {
 	}
 }
 
+// ValidateEngineURL accepts only a plain HTTP loopback origin with an explicit port.
 func ValidateEngineURL(raw string) error {
 	u, err := url.Parse(raw)
-	if err != nil || u.Scheme != "http" || !config.IsLoopback(u.Hostname()) || u.Port() == "" || u.User != nil || u.Path != "" || u.RawQuery != "" || u.Fragment != "" {
+	if err != nil || u.Scheme != "http" || !config.IsLoopback(u.Hostname()) || u.Port() == "" ||
+		u.User != nil || u.Path != "" || u.RawQuery != "" || u.Fragment != "" {
 		return errors.New("engine must be an HTTP loopback IP origin with port")
 	}
 	return nil

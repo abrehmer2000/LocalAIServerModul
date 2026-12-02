@@ -85,7 +85,8 @@ func backendFor(planGPU, detectedGPU string) string {
 // collectInstanceProps polls one instance's /props, then records it and re-aggregates the report.
 // Without a run (single, unmanaged use) the values are written directly.
 func (m *ModelManager) collectInstanceProps(ctx context.Context, gen, planGPU, base string, run *engineRun, idx int) {
-	client := &http.Client{Timeout: 5 * time.Second, Transport: &http.Transport{Proxy: nil, DialContext: (&net.Dialer{Timeout: 2 * time.Second}).DialContext}}
+	transport := &http.Transport{Proxy: nil, DialContext: (&net.Dialer{Timeout: 2 * time.Second}).DialContext}
+	client := &http.Client{Timeout: 5 * time.Second, Transport: transport}
 	defer client.CloseIdleConnections()
 	deadline := time.NewTimer(15 * time.Minute)
 	defer deadline.Stop()

@@ -107,6 +107,7 @@ func (r *Runner) pick(key string) *url.URL {
 	return all[best]
 }
 
+// Handler returns the inference endpoint (chat completions and messages) that reverse-proxies to a picked instance.
 func (r *Runner) Handler() http.Handler {
 	proxy := &httputil.ReverseProxy{Rewrite: func(pr *httputil.ProxyRequest) {
 		target, _ := pr.In.Context().Value(targetKey{}).(*url.URL)
@@ -197,7 +198,8 @@ func (r *Runner) Ready(ctx context.Context) bool {
 }
 
 func (r *Runner) instanceReady(ctx context.Context, base *url.URL) bool {
-	c := &http.Client{Transport: r.transport, Timeout: 3 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	noRedirect := func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	c := &http.Client{Transport: r.transport, Timeout: 3 * time.Second, CheckRedirect: noRedirect}
 	req, _ := http.NewRequestWithContext(ctx, "GET", base.String()+"/health", nil)
 	r.authorize(req, base)
 	resp, err := c.Do(req)

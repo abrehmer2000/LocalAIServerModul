@@ -9,7 +9,6 @@ import (
 	"runtime"
 	"strings"
 	"testing"
-	"time"
 
 	"localaiserver/internal/catalog"
 	"localaiserver/internal/engine"
@@ -73,20 +72,25 @@ func TestRedetectRestartsOnceOnChange(t *testing.T) {
 	counter := filepath.Join(dir, "starts")
 	bin := filepath.Join(dir, "fake-engine")
 	os.WriteFile(bin, []byte("#!/bin/sh\necho x >> "+counter+"\nexec sleep 30\n"), 0700)
+	var m *ModelManager
 	starts := func() int { b, _ := os.ReadFile(counter); return strings.Count(string(b), "x") }
 	waitStarts := func(n int) {
 		t.Helper()
-		for i := 0; i < 200 && starts() < n; i++ {
-			time.Sleep(25 * time.Millisecond)
-		}
+		waitFor(t, func() bool { return starts() >= n })
 		if starts() != n {
 			t.Fatalf("starts=%d want %d", starts(), n)
 		}
 	}
+	// restartRequested reads the flag redetect sets synchronously, so no wait is needed to prove "no restart".
+	restartRequested := func() bool {
+		m.mu.Lock()
+		defer m.mu.Unlock()
+		return m.run != nil && m.run.restart
+	}
 	cpu := Hardware{RAMBytes: 64 << 30, PhysicalCores: 8, Backend: engine.BackendCPU}
 	gpu := Hardware{RAMBytes: 64 << 30, VRAMBytes: 24 << 30, GPU: "RTX 4090", PhysicalCores: 8, Backend: engine.BackendCUDA}
 	cur := cpu
-	m := NewModelManager(dir, bin, "http://127.0.0.1:1", catalog.DefaultAlias, 0, withDetect(func() Hardware { return cur }))
+	m = NewModelManager(dir, bin, "http://127.0.0.1:1", catalog.DefaultAlias, 0, withDetect(func() Hardware { return cur }))
 	defer m.Close()
 	m.ExistingModel = model
 	m.report.Generation = "g"
@@ -99,8 +103,7 @@ func TestRedetectRestartsOnceOnChange(t *testing.T) {
 	}()
 	waitStarts(1)
 	m.redetect() // unchanged: no restart
-	time.Sleep(200 * time.Millisecond)
-	if starts() != 1 {
+	if restartRequested() || starts() != 1 {
 		t.Fatal("restart without change")
 	}
 	cur = cpu
@@ -108,14 +111,12 @@ func TestRedetectRestartsOnceOnChange(t *testing.T) {
 	m.redetect()
 	cur = cpu
 	m.redetect() // observations never repeat consecutively: no restart
-	time.Sleep(200 * time.Millisecond)
-	if starts() != 1 {
+	if restartRequested() || starts() != 1 {
 		t.Fatal("restart on single observation")
 	}
 	cur = gpu
 	m.redetect() // first GPU observation: not yet acted on
-	time.Sleep(200 * time.Millisecond)
-	if starts() != 1 {
+	if restartRequested() || starts() != 1 {
 		t.Fatal("restart on single GPU observation")
 	}
 	m.redetect()
@@ -128,8 +129,7 @@ func TestRedetectRestartsOnceOnChange(t *testing.T) {
 	m.redetect()
 	cur = gpu
 	m.redetect() // same hardware again: still exactly one restart
-	time.Sleep(300 * time.Millisecond)
-	if starts() != 2 {
+	if restartRequested() || starts() != 2 {
 		t.Fatalf("restart loop: %d", starts())
 	}
 	cancel()

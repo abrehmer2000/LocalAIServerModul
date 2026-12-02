@@ -25,7 +25,8 @@ func newEngineKey() string {
 type keyring struct{ m sync.Map }
 
 func (k *keyring) set(hostport, key string) { k.m.Store(hostport, key) }
-func (k *keyring) drop(hostport string)     { k.m.Delete(hostport) }
+
+func (k *keyring) drop(hostport string) { k.m.Delete(hostport) }
 
 // get returns the key of the instance, "" when it is not managed here (external engine).
 func (k *keyring) get(hostport string) string {
