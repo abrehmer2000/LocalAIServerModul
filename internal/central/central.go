@@ -7,7 +7,9 @@ import (
 	"localaiserver/internal/catalog"
 	"localaiserver/internal/config"
 	"localaiserver/internal/store"
+	"log/slog"
 	"path/filepath"
+	"strconv"
 	"time"
 )
 
@@ -43,6 +45,7 @@ func Run(ctx context.Context, o Options) error {
 		return err
 	}
 	defer st.Close()
+	recordUIPort(ctx, st, o)
 	c, err := assemble(cfg, st)
 	if err != nil {
 		return err
@@ -53,6 +56,16 @@ func Run(ctx context.Context, o Options) error {
 		outcome = "local_preview"
 	}
 	return c.serve(ctx, o, adminKey, outcome)
+}
+
+// recordUIPort publishes the dashboard port so `ki-basis open` finds it; best effort.
+func recordUIPort(ctx context.Context, st *store.Store, o Options) {
+	if o.Dir == "" || !o.UI {
+		return
+	}
+	if err := st.SetSetting(ctx, "ui_port", strconv.Itoa(o.UIPort)); err != nil {
+		slog.Warn("ui port not recorded", "error", err)
+	}
 }
 
 // loadConfiguration loads the model catalog and the configuration of the selected mode.

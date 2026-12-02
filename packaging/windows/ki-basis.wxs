@@ -1,0 +1,89 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- WiX v4. Build: wix build -arch x64 -d Version=1.0.0 -d Binary=work/ki-basis.exe -d DocsDir=work/docs
+       -ext WixToolset.UI.wixext -ext WixToolset.Firewall.wixext packaging/windows/ki-basis.wxs -o KI-Basis.msi -->
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs"
+     xmlns:ui="http://wixtoolset.org/schemas/v4/wxs/ui"
+     xmlns:fw="http://wixtoolset.org/schemas/v4/wxs/firewall">
+  <Package Name="KI-Basis" Manufacturer="KI-Basis" Version="$(Version)" Scope="perMachine"
+           UpgradeCode="6b0c6f0e-6a1e-4e44-9d57-3d2a8f7e5c10" Language="1031">
+    <MajorUpgrade DowngradeErrorMessage="Eine neuere Version von KI-Basis ist bereits installiert." />
+    <MediaTemplate EmbedCab="yes" />
+    <WixVariable Id="WixUILicenseRtf" Value="packaging/windows/license.rtf" />
+    <ui:WixUI Id="WixUI_FeatureTree" />
+
+    <StandardDirectory Id="ProgramFiles64Folder">
+      <Directory Id="INSTALLFOLDER" Name="KI-Basis" />
+    </StandardDirectory>
+    <StandardDirectory Id="ProgramMenuFolder">
+      <Directory Id="MenuFolder" Name="KI-Basis" />
+    </StandardDirectory>
+
+    <!-- ki-basis.exe is built with -H=windowsgui: no console window for services or shortcuts. -->
+    <ComponentGroup Id="CoreFiles" Directory="INSTALLFOLDER">
+      <Component Id="MainExe">
+        <File Id="KiBasisExe" Source="$(Binary)" KeyPath="yes" />
+      </Component>
+    </ComponentGroup>
+
+    <ComponentGroup Id="DocFiles" Directory="INSTALLFOLDER">
+      <Files Include="$(DocsDir)\**" />
+    </ComponentGroup>
+
+    <!-- The API port rule exists only with the Zentrale feature. -->
+    <ComponentGroup Id="ZentraleFirewall" Directory="INSTALLFOLDER">
+      <Component Id="ApiFirewall" Guid="2f4d6b52-0c43-4d8c-8a5e-7a1f3d9b6e01">
+        <RegistryValue Root="HKLM" Key="Software\KI-Basis" Name="Zentrale" Type="integer" Value="1" KeyPath="yes" />
+        <fw:FirewallException Id="ApiPort" Name="KI-Basis API" Port="8443" Protocol="tcp" Scope="any" IgnoreFailure="yes" />
+      </Component>
+    </ComponentGroup>
+
+    <ComponentGroup Id="AgentMarker" Directory="INSTALLFOLDER">
+      <Component Id="AgentFeatureMarker" Guid="4e8c2a17-3b95-4f60-a1d4-6c0e9b7d3f04">
+        <RegistryValue Root="HKLM" Key="Software\KI-Basis" Name="Agent" Type="integer" Value="1" KeyPath="yes" />
+      </Component>
+    </ComponentGroup>
+
+    <ComponentGroup Id="MenuShortcuts" Directory="MenuFolder">
+      <Component Id="OpenShortcut" Guid="7c1a9e34-5f27-4b0e-b0f3-1d6a2c8e4f02">
+        <Shortcut Id="OpenDashboard" Name="KI-Basis öffnen" Target="[INSTALLFOLDER]ki-basis.exe" Arguments="open" />
+        <RemoveFolder Id="RemoveMenuFolder" On="uninstall" />
+        <RegistryValue Root="HKCU" Key="Software\KI-Basis" Name="OpenShortcut" Type="integer" Value="1" KeyPath="yes" />
+      </Component>
+      <Component Id="AgentShortcut" Guid="9d3b5f61-8a24-4c7d-93e1-4b7c0a5d2e03">
+        <Shortcut Id="AddServer" Name="KI-Basis Server hinzufügen" Target="[INSTALLFOLDER]ki-basis.exe" Arguments="agent-ui" />
+        <RegistryValue Root="HKCU" Key="Software\KI-Basis" Name="AgentShortcut" Type="integer" Value="1" KeyPath="yes" />
+      </Component>
+    </ComponentGroup>
+
+    <Feature Id="Core" Title="KI-Basis" Level="1" Absent="disallow" AllowAdvertise="no">
+      <ComponentGroupRef Id="CoreFiles" />
+      <ComponentGroupRef Id="DocFiles" />
+      <ComponentGroupRef Id="MenuShortcuts" />
+      <Feature Id="FeatureZentrale" Title="Zentrale (Dienst)" Level="1" AllowAdvertise="no"
+               Description="Dashboard und Gateway als Windows-Dienst; öffnet die Firewall für den API-Port.">
+        <ComponentGroupRef Id="ZentraleFirewall" />
+      </Feature>
+      <Feature Id="FeatureAgent" Title="Agent (Dienst)" Level="1" AllowAdvertise="no"
+               Description="Modell-Server dieses Rechners als Windows-Dienst. Für GPU-Zugriff bei Bedarf unter einem anderen Konto starten.">
+        <ComponentGroupRef Id="AgentMarker" />
+      </Feature>
+    </Feature>
+
+    <!-- Deferred actions run as SYSTEM so they may register services. -->
+    <CustomAction Id="InstallZentrale" Directory="INSTALLFOLDER" Execute="deferred" Impersonate="no" Return="check"
+                  ExeCommand="&quot;[INSTALLFOLDER]ki-basis.exe&quot; service install zentrale" />
+    <CustomAction Id="InstallAgent" Directory="INSTALLFOLDER" Execute="deferred" Impersonate="no" Return="check"
+                  ExeCommand="&quot;[INSTALLFOLDER]ki-basis.exe&quot; service install agent --no-start" />
+    <CustomAction Id="UninstallZentrale" Directory="INSTALLFOLDER" Execute="deferred" Impersonate="no" Return="ignore"
+                  ExeCommand="&quot;[INSTALLFOLDER]ki-basis.exe&quot; service uninstall zentrale" />
+    <CustomAction Id="UninstallAgent" Directory="INSTALLFOLDER" Execute="deferred" Impersonate="no" Return="ignore"
+                  ExeCommand="&quot;[INSTALLFOLDER]ki-basis.exe&quot; service uninstall agent" />
+
+    <InstallExecuteSequence>
+      <Custom Action="UninstallZentrale" Before="RemoveFiles" Condition="REMOVE=&quot;ALL&quot; AND NOT UPGRADINGPRODUCTCODE" />
+      <Custom Action="UninstallAgent" Before="RemoveFiles" Condition="REMOVE=&quot;ALL&quot; AND NOT UPGRADINGPRODUCTCODE" />
+      <Custom Action="InstallZentrale" After="InstallFiles" Condition="&amp;FeatureZentrale=3" />
+      <Custom Action="InstallAgent" After="InstallFiles" Condition="&amp;FeatureAgent=3" />
+    </InstallExecuteSequence>
+  </Package>
+</Wix>

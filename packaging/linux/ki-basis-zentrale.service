@@ -1,0 +1,20 @@
+# Managed by KI-Basis setup
+[Unit]
+Description=KI-Basis Zentrale
+Wants=network-online.target
+After=network-online.target
+[Service]
+Type=simple
+User=ki-basis
+Group=ki-basis
+StateDirectory=ki-basis
+ExecStart="/usr/bin/ki-basis" service run zentrale --dir "/var/lib/ki-basis/zentrale"
+Restart=on-failure
+RestartSec=5
+TimeoutStopSec=90
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+[Install]
+WantedBy=multi-user.target

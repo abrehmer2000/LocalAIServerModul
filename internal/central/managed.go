@@ -13,8 +13,8 @@ import (
 	"path/filepath"
 )
 
-// accessFileNames are the credential files a managed directory may hold, in lookup order.
-func accessFileNames() []string {
+// AccessFileNames are the credential files a managed directory may hold, in lookup order.
+func AccessFileNames() []string {
 	return []string{"admin-access.json", "access.json", "new-api-key.json"}
 }
 
@@ -48,7 +48,7 @@ func existingConfiguration(dir, configPath string) (config.Config, string, error
 		return config.Config{}, "", err
 	}
 	WarnLegacyLimits(existing)
-	for _, name := range accessFileNames() {
+	for _, name := range AccessFileNames() {
 		var access accessFile
 		raw, err := os.ReadFile(filepath.Join(dir, name))
 		if err != nil || json.Unmarshal(raw, &access) != nil {

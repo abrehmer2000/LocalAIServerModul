@@ -2,15 +2,12 @@ package main
 
 import (
 	"context"
-	"encoding/base64"
-	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
 	"localaiserver/internal/central"
 	"os"
 	"os/signal"
-	"strings"
 	"syscall"
 )
 
@@ -50,10 +47,5 @@ func announce(address, key string, launch bool) {
 	if !launch {
 		return
 	}
-	browserURL := address
-	if strings.HasPrefix(key, "kb_") {
-		login, _ := json.Marshal(map[string]string{"key": key, "user": "local-preview"})
-		browserURL += "/#access=" + base64.RawURLEncoding.EncodeToString(login)
-	}
-	openBrowser(browserURL)
+	openBrowser(loginURL(address, key))
 }
