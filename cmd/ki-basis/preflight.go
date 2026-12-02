@@ -19,6 +19,7 @@ import (
 
 	"localaiserver/internal/agent"
 	"localaiserver/internal/control"
+	"localaiserver/internal/runtimes"
 )
 
 type setupCheck struct {
@@ -78,7 +79,11 @@ func inspectSetup(ctx context.Context, settings agentSettings, bundle *control.B
 }
 
 func (o *setupInspection) checkRuntime(ctx context.Context, settings agentSettings) {
-	if settings.Binary == "" || !filepath.IsAbs(settings.Binary) {
+	if settings.Binary == "" {
+		o.checkAutoRuntime(runtime.GOOS, runtime.GOARCH)
+		return
+	}
+	if !filepath.IsAbs(settings.Binary) {
 		o.add("runtime", "error", "Keine Laufzeit gefunden. llama.cpp-Paket importieren oder unter Erweitert auswählen.")
 		return
 	}
@@ -97,6 +102,17 @@ func (o *setupInspection) checkRuntime(ctx context.Context, settings agentSettin
 		return
 	}
 	o.add("runtime", "ok", "llama-server kann gestartet werden.")
+}
+
+// checkAutoRuntime accepts a missing runtime when a pinned build exists for the platform: the first model start downloads it.
+func (o *setupInspection) checkAutoRuntime(goos, goarch string) {
+	entry, err := runtimes.Select(goos, goarch, "", "")
+	if err != nil {
+		o.add("runtime", "error", "Keine Laufzeit gefunden. llama.cpp-Paket importieren oder unter Erweitert auswählen.")
+		return
+	}
+	o.add("runtime", "warning", fmt.Sprintf(
+		"Wird beim ersten Modellstart automatisch geladen (llama.cpp %s, ~%d MB).", entry.Version, (entry.Size+500000)/1000000))
 }
 
 func (o *setupInspection) checkPort(settings agentSettings, registered bool) {

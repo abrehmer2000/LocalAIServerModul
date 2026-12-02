@@ -115,7 +115,7 @@ func TestPreflightRejectsExpiredGrantAndOccupiedPort(t *testing.T) {
 			codes[c.ID] = true
 		}
 	}
-	if !codes["runtime"] || !codes["port"] || !codes["connection"] {
+	if codes["runtime"] || !codes["port"] || !codes["connection"] {
 		t.Fatalf("missing failures: %+v", report)
 	}
 }
