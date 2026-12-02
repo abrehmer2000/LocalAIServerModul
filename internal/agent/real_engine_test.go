@@ -16,6 +16,7 @@ import (
 	"localaiserver/internal/catalog"
 	"localaiserver/internal/engine"
 	"localaiserver/internal/management"
+	"localaiserver/internal/runtimes"
 )
 
 // TestRealEngine launches a real llama-server through the managed supervision path. It is skipped unless
@@ -30,7 +31,7 @@ func TestRealEngine(t *testing.T) {
 		t.Fatal(err)
 	}
 	sum := sha256.Sum256(data)
-	if ok, err := checkEngineVersion(context.Background(), bin); err != nil || !ok {
+	if ok, err := runtimes.CheckBinary(context.Background(), bin, RuntimeEnvironment(bin)); err != nil || !ok {
 		t.Fatalf("version check: known=%v err=%v", ok, err)
 	}
 	meta := loadModelMeta(model)

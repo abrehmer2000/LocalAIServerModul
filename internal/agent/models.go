@@ -2,19 +2,18 @@ package agent
 
 import (
 	"context"
-	"errors"
 	"net"
 	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
 	"runtime"
-	"strings"
 	"sync"
 	"time"
 
 	"localaiserver/internal/catalog"
 	"localaiserver/internal/engine"
+	"localaiserver/internal/fetch"
 	"localaiserver/internal/management"
 )
 
@@ -93,7 +92,7 @@ func NewModelManager(dir, binary, engineURL, alias string, capacity int, opts ..
 	return m
 }
 
-// newDownloadClient follows redirects only to HTTPS Hugging Face hosts, the sole download allowlist.
+// newDownloadClient follows redirects only to downloadHosts.
 func newDownloadClient() *http.Client {
 	transport := &http.Transport{
 		Proxy:                 http.ProxyFromEnvironment,
@@ -101,14 +100,7 @@ func newDownloadClient() *http.Client {
 		TLSHandshakeTimeout:   10 * time.Second,
 		ResponseHeaderTimeout: 30 * time.Second,
 	}
-	return &http.Client{Transport: transport, CheckRedirect: func(req *http.Request, via []*http.Request) error {
-		host := req.URL.Hostname()
-		allowed := host == "huggingface.co" || strings.HasSuffix(host, ".huggingface.co") || strings.HasSuffix(host, ".hf.co")
-		if len(via) > 8 || req.URL.Scheme != "https" || !allowed {
-			return errors.New("download_redirect_rejected")
-		}
-		return nil
-	}}
+	return &http.Client{Transport: transport, CheckRedirect: fetch.RedirectPolicy("", downloadHosts)}
 }
 
 // Report returns a snapshot of the current report.
