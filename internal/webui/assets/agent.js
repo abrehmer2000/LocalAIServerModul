@@ -89,14 +89,22 @@
       ["existing-model", "existing_model"],
     ])
       $(id).value = s[key] || "";
-    $("runtime-note").textContent = s.binary
-      ? "Vorhandene Laufzeit erkannt. Beim nächsten Schritt wird ihr Start geprüft."
-      : "Noch keine Laufzeit erkannt. Ein passendes Paket importieren oder unter Erweitert eine vorhandene Installation auswählen.";
+    $("runtime-note").textContent = runtimeText({
+      mode: s.binary ? "manual" : "",
+    });
+  }
+  function runtimeText(rt) {
+    const backend = { cuda: "CUDA", vulkan: "Vulkan", metal: "Metal", cpu: "CPU", rocm: "ROCm" }[rt.backend] || rt.backend;
+    if (rt.mode === "manual") return "Laufzeit: eigene Laufzeit (importiert)";
+    if (rt.mode === "auto")
+      return "Laufzeit: automatisch (" + backend + ", " + rt.version + ")";
+    return "Laufzeit: wird beim ersten Modellstart automatisch geladen.";
   }
   async function status() {
     try {
       const s = await api("/setup/status");
       connected = s.connected;
+      if (s.runtime) $("runtime-note").textContent = runtimeText(s.runtime);
       $("restart-mode").textContent = {
         systemd:
           "Systemdienst eingerichtet: Start nach Serverneustart und Neustart bei Prozessfehlern konfiguriert. Einen echten Serverneustart im Betrieb testen.",
@@ -124,7 +132,9 @@
         ? "Verbunden: " +
           s.node_id +
           "\nModellstatus: " +
-          (s.report.state || "idle")
+          (s.report.state === "runtime_downloading"
+            ? "Laufzeit wird geladen"
+            : s.report.state || "idle")
         : "Noch nicht verbunden.";
       $("machine-label").textContent =
         "Agent-Einrichtung · " +

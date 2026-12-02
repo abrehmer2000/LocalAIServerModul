@@ -64,7 +64,8 @@ func (a *localAgent) start() error {
 		return errors.New("outbound_identity_required")
 	}
 	node := s.Identity.Node
-	r.Manager = agent.NewModelManager(a.settings.Models, a.settings.Binary, a.settings.Engine, node.UpstreamModel, node.Capacity)
+	r.Manager = agent.NewModelManager(a.settings.Models, a.settings.Binary, a.settings.Engine, node.UpstreamModel, node.Capacity,
+		agent.WithRuntimeDir(filepath.Join(a.dir, "runtimes")))
 	r.Manager.ExistingModel = a.settings.ExistingModel
 	ctx, cancel := context.WithCancel(a.ctx)
 	a.cancel = cancel

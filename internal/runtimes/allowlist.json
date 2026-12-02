@@ -1,0 +1,100 @@
+{
+  "version": "b12900",
+  "entries": [
+    {
+      "id": "b12900-linux-amd64-cpu",
+      "version": "b12900",
+      "os": "linux",
+      "arch": "amd64",
+      "backend": "cpu",
+      "url": "https://github.com/ggml-org/llama.cpp/releases/download/b12900/llama-b12900-bin-ubuntu-x64.tar.gz",
+      "size": 23627829,
+      "sha256": "a2030e4080284c345ff31209ca4db1221ff31c3e9fa418a326f5740682d73ed2",
+      "binary": "llama-server"
+    },
+    {
+      "id": "b12900-linux-amd64-vulkan",
+      "version": "b12900",
+      "os": "linux",
+      "arch": "amd64",
+      "backend": "vulkan",
+      "url": "https://github.com/ggml-org/llama.cpp/releases/download/b12900/llama-b12900-bin-ubuntu-vulkan-x64.tar.gz",
+      "size": 38182592,
+      "sha256": "e33a84fb9eaf3302a4a9ad2eeaba16d923de477de53e2f3e543c4d28d7c43c62",
+      "binary": "llama-server"
+    },
+    {
+      "id": "b12900-linux-arm64-cpu",
+      "version": "b12900",
+      "os": "linux",
+      "arch": "arm64",
+      "backend": "cpu",
+      "url": "https://github.com/ggml-org/llama.cpp/releases/download/b12900/llama-b12900-bin-ubuntu-arm64.tar.gz",
+      "size": 19163978,
+      "sha256": "15223d1dce71e02a18582f52339846de090aa5e3297f254c3ddcf94270eabbbb",
+      "binary": "llama-server"
+    },
+    {
+      "id": "b12900-windows-amd64-cpu",
+      "version": "b12900",
+      "os": "windows",
+      "arch": "amd64",
+      "backend": "cpu",
+      "url": "https://github.com/ggml-org/llama.cpp/releases/download/b12900/llama-b12900-bin-win-cpu-x64.zip",
+      "size": 25441198,
+      "sha256": "a42bf47b04636cc41a7bde6f3c8da2ce42435d8d8f5403123dc172aaf64316cc",
+      "binary": "llama-server.exe"
+    },
+    {
+      "id": "b12900-windows-amd64-cuda",
+      "version": "b12900",
+      "os": "windows",
+      "arch": "amd64",
+      "backend": "cuda",
+      "url": "https://github.com/ggml-org/llama.cpp/releases/download/b12900/llama-b12900-bin-win-cuda-12.4-x64.zip",
+      "size": 375058337,
+      "sha256": "2425c09f4dfe5883c48130494448c01d76693b0d469f2ef8fa5be209a6d89039",
+      "binary": "llama-server.exe",
+      "extra": [
+        {
+          "url": "https://github.com/ggml-org/llama.cpp/releases/download/b12900/cudart-llama-bin-win-cuda-12.4-x64.zip",
+          "size": 391443627,
+          "sha256": "8c79a9b226de4b3cacfd1f83d24f962d0773be79f1e7b75c6af4ded7e32ae1d6"
+        }
+      ]
+    },
+    {
+      "id": "b12900-windows-amd64-vulkan",
+      "version": "b12900",
+      "os": "windows",
+      "arch": "amd64",
+      "backend": "vulkan",
+      "url": "https://github.com/ggml-org/llama.cpp/releases/download/b12900/llama-b12900-bin-win-vulkan-x64.zip",
+      "size": 40135059,
+      "sha256": "7434b12aca65439475cf5c91d7cc48d08c3e4ee13ca804aaab0dc21aae9e4585",
+      "binary": "llama-server.exe"
+    },
+    {
+      "id": "b12900-darwin-arm64-metal",
+      "version": "b12900",
+      "os": "darwin",
+      "arch": "arm64",
+      "backend": "metal",
+      "url": "https://github.com/ggml-org/llama.cpp/releases/download/b12900/llama-b12900-bin-macos-arm64.tar.gz",
+      "size": 16989766,
+      "sha256": "bdd085f886c173251c0b5eb7481581e1bab1a631dcd3a07584c5344cfda8cb5e",
+      "binary": "llama-server"
+    },
+    {
+      "id": "b12900-darwin-amd64-cpu",
+      "version": "b12900",
+      "os": "darwin",
+      "arch": "amd64",
+      "backend": "cpu",
+      "url": "https://github.com/ggml-org/llama.cpp/releases/download/b12900/llama-b12900-bin-macos-x64.tar.gz",
+      "size": 12714632,
+      "sha256": "f8e3f9149e8988cb0ab8daaea4e1f078bbe3da7276c346b62937a30180346806",
+      "binary": "llama-server"
+    }
+  ]
+}

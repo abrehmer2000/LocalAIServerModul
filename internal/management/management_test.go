@@ -18,6 +18,7 @@ func TestValidStateAndError(t *testing.T) {
 		StateRunning,
 		StateStopped,
 		StateError,
+		StateRuntimeDownloading,
 	} {
 		if !ValidState(s) {
 			t.Errorf("state %q rejected", s)
@@ -42,6 +43,9 @@ func TestValidStateAndError(t *testing.T) {
 		ErrExternalEngineRunning,
 		ErrInvalidModel,
 		ErrModelNotDownloaded,
+		ErrRuntimeUnsupported,
+		ErrRuntimeDownloadFailed,
+		ErrRuntimeHashMismatch,
 	} {
 		if !ValidError(c) {
 			t.Errorf("error %q rejected", c)

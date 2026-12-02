@@ -8,7 +8,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -50,6 +52,9 @@ type Request struct {
 // File downloads r.URL to r.Dest+".part" (resuming it), verifies size and SHA-256 and renames it to r.Dest.
 // On a hash mismatch only the partial file is removed; an existing Dest is never touched.
 func File(ctx context.Context, r Request) error {
+	if r.Size <= 0 || !secureURL(r.URL) {
+		return ErrFailed
+	}
 	part := r.Dest + ".part"
 	f, err := os.OpenFile(part, os.O_CREATE|os.O_RDWR, 0600)
 	if err != nil {
@@ -80,6 +85,19 @@ func File(ctx context.Context, r Request) error {
 		return err
 	}
 	return verifyAndActivate(ctx, r, part)
+}
+
+// secureURL accepts https only; plain http is tolerated for loopback so tests can serve files without TLS.
+func secureURL(raw string) bool {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return false
+	}
+	if u.Scheme == "https" {
+		return true
+	}
+	ip := net.ParseIP(u.Hostname())
+	return u.Scheme == "http" && (u.Hostname() == "localhost" || (ip != nil && ip.IsLoopback()))
 }
 
 // resumeOffset returns the usable size of the partial file; an oversized one is discarded.

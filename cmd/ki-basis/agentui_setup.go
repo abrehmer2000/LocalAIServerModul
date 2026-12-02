@@ -40,6 +40,8 @@ func (a *localAgent) setupStatus(w http.ResponseWriter, r *http.Request) {
 		}
 		result["node_id"] = s.Identity.Node.ID
 		result["report"] = a.runner.Manager.Report()
+		mode, backend, version := a.runner.Manager.RuntimeSource()
+		result["runtime"] = map[string]string{"mode": mode, "backend": backend, "version": version}
 	}
 	writeLocalJSON(w, 200, result)
 }

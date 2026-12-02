@@ -14,6 +14,21 @@ import (
 	"time"
 )
 
+func TestFileRejectsInsecureURLAndEmptySize(t *testing.T) {
+	t.Parallel()
+	for name, r := range map[string]Request{
+		"plain http remote": {URL: "http://example.com/a", Size: 1},
+		"ftp":               {URL: "ftp://example.com/a", Size: 1},
+		"zero size":         {URL: "https://example.com/a", Size: 0},
+		"negative size":     {URL: "https://example.com/a", Size: -1},
+	} {
+		r.Dest = filepath.Join(t.TempDir(), "f")
+		if err := File(context.Background(), r); !errors.Is(err, ErrFailed) {
+			t.Errorf("%s: err = %v, want ErrFailed", name, err)
+		}
+	}
+}
+
 var body = []byte("0123456789abcdef-fixture-bytes")
 
 func sum(b []byte) string {
