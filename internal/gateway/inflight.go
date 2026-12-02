@@ -40,6 +40,7 @@ func (g *Gateway) track(h http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		g.inflight.enter()
 		defer g.inflight.leave()
+		defer func() { g.met.endpoints.Delete(w.Header().Get("X-Request-ID")) }()
 		h(w, r)
 	}
 }

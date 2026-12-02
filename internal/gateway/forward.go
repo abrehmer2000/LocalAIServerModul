@@ -115,6 +115,7 @@ func (g *Gateway) acquire(r *http.Request, model string, e event.Event, tokens i
 	if strings.EqualFold(strings.TrimSpace(r.Header.Get("X-Priority")), "background") {
 		class = pool.Background
 	}
+	arrived := time.Now()
 	ctx, cancel := context.WithCancel(r.Context())
 	defer cancel()
 	stop := context.AfterFunc(g.shutCtx, cancel)
@@ -126,6 +127,7 @@ func (g *Gateway) acquire(r *http.Request, model string, e event.Event, tokens i
 		Affinity:     affinity,
 		PromptTokens: tokens, // conservative text-only estimate, see analyze
 	})
+	g.observeQueueWait(model, time.Since(arrived))
 	if err != nil && r.Context().Err() == nil && g.shutCtx.Err() != nil && errors.Is(err, context.Canceled) {
 		err = errShuttingDown
 	}

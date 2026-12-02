@@ -144,3 +144,24 @@ Die Zentrale hält ihren Zustand im Datenverzeichnis: Konfiguration, `pki/`, die
 - Batch-Werkzeuge mit `X-Priority: background` senden lassen ([README.md](README.md#claude-code-anbinden)).
 - Ein Knoten mit wenig Kontext bedient nur kurze Prompts; lange Prompts warten dann auf passende Knoten.
 - Widerruf (`node-revoke` oder Dashboard) wirkt bei der nächsten Zuweisung, auch wenn er per CLI von außen erfolgt. Laufende Antworten dürfen zu Ende laufen.
+
+## Monitoring (/admin/metrics)
+
+`GET /admin/metrics` liefert Prometheus-Text (`text/plain; version=0.0.4`). Zugriff nur mit Admin-Key (`Authorization: Bearer ...`) und, wie bei allen Admin-Routen, einem `X-User-ID`-Header. Die Zähler liegen im Speicher und beginnen nach einem Neustart bei 0. Es gibt keine Nutzer-IDs, Key-IDs oder Inhalte; `model` stammt aus der Konfiguration (sonst `other`).
+
+- `kibasis_requests_total{model,endpoint,status_class,outcome}`: beendete Anfragen (`endpoint` = chat oder messages)
+- `kibasis_request_duration_seconds{model}` (Histogramm), `kibasis_queue_wait_seconds{model}` (Histogramm: Wartezeit bis zum Slot)
+- `kibasis_tokens_total{model,kind=prompt|completion}`
+- `kibasis_node_capacity`, `kibasis_node_active`, `kibasis_node_state{state}`, `kibasis_node_tokens_per_second` je `{node,model}`; `kibasis_queue_waiting{model}`
+
+Zeit für mehr Server: `kibasis_queue_waiting` oft über 0, `kibasis_queue_wait_seconds` wächst, `outcome="model_busy"` (429) nimmt zu, `kibasis_node_active` liegt dauerhaft bei `kibasis_node_capacity`.
+
+```yaml
+scrape_configs:
+  - job_name: ki-basis
+    scheme: https
+    metrics_path: /admin/metrics
+    authorization: { type: Bearer, credentials_file: /etc/prometheus/ki-basis-admin.token }
+    http_headers: { X-User-ID: { values: [prometheus] } }   # Prometheus >= 2.55
+    static_configs: [{ targets: ["gateway.example:8443"] }]
+```

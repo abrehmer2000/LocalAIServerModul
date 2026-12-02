@@ -166,6 +166,7 @@ func quickstartCommand(args []string) error {
 	defer controller.Close()
 	mux := http.NewServeMux()
 	mux.Handle("/internal/", controller.Handler())
+	mux.Handle("GET /admin/metrics", g.Admin(g.MetricsHandler()))
 	mux.Handle("/admin/", g.Admin(controller.AdminHandler()))
 	mux.Handle("/", g.Handler())
 	backend := &http.Server{Handler: mux, TLSConfig: controller.TLSConfig(), ReadHeaderTimeout: 10 * time.Second, ReadTimeout: 30 * time.Second, IdleTimeout: 30 * time.Second, MaxHeaderBytes: 16 << 10}
