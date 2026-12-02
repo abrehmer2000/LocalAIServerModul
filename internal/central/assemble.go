@@ -1,6 +1,7 @@
 package central
 
 import (
+	"context"
 	"localaiserver/internal/config"
 	"localaiserver/internal/control"
 	"localaiserver/internal/gateway"
@@ -23,6 +24,10 @@ func assemble(cfg config.Config, st *store.Store) (*central, error) {
 	if err != nil {
 		return nil, err
 	}
+	if err = loadKeyRing(context.Background(), cfg, st, g.Keys()); err != nil {
+		g.Close()
+		return nil, err
+	}
 	c := &central{cfg: cfg, store: st, gw: g, handler: g.Handler()}
 	if cfg.ControlCACert == "" {
 		return c, nil
@@ -31,6 +36,7 @@ func assemble(cfg config.Config, st *store.Store) (*central, error) {
 		g.Close()
 		return nil, err
 	}
+	c.ctl.SetKeyRing(g.Keys())
 	c.handler = c.apiMux()
 	return c, nil
 }

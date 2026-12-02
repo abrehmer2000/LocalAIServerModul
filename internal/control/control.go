@@ -50,6 +50,7 @@ type Service struct {
 	seen        map[string]time.Time
 	warned      map[string]bool
 	rev         revocations
+	keyAdmin    keyAdmin
 	resolve     func(context.Context, *http.Client, string) (management.Model, error) // network catalog lookup
 }
 

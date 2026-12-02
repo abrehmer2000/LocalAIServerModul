@@ -11,4 +11,7 @@ func (s *Service) adminRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /admin/nodes/{id}/revoke", s.revoke)
 	mux.HandleFunc("GET /admin/audit", s.recentAudit)
 	mux.HandleFunc("GET /admin/backup", s.backup)
+	mux.HandleFunc("GET /admin/keys", s.listKeys)
+	mux.HandleFunc("POST /admin/keys", s.createKey)
+	mux.HandleFunc("POST /admin/keys/{id}/revoke", s.revokeKey)
 }

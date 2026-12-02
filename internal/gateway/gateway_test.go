@@ -180,7 +180,6 @@ func TestValidationAndAuditFailClosed(t *testing.T) {
 		status                int
 	}{
 		{"missing key", "", "u", chat, false, 401},
-		{"missing user", testKey, "", chat, false, 400},
 		{"invalid user", testKey, "bad user", chat, false, 400},
 		{"unknown parameter", testKey, "u", `{"model":"chat","messages":[],"tools":[]}`, false, 400},
 		{"oversized", testKey, "u", strings.Repeat("x", 5000), false, 400},

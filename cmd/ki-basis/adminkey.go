@@ -11,7 +11,6 @@ import (
 	"localaiserver/internal/config"
 	"localaiserver/internal/store"
 	"os"
-	"path/filepath"
 )
 
 // admin-key is an explicit local operator action; existing application keys are never elevated.
@@ -35,10 +34,6 @@ func adminKeyCommand(args []string) error {
 	}
 	// The id reuses the first four random bytes (8 hex digits after the prefix).
 	id := "admin-" + key[len(apikey.Prefix):len(apikey.Prefix)+8]
-	cfg.Keys = append(cfg.Keys, config.Key{ID: id, SHA256: hash, Admin: true})
-	if err = cfg.Validate(); err != nil {
-		return err
-	}
 	if err = writeCredentialFile(*out, key, id); err != nil {
 		return err
 	}
@@ -47,16 +42,11 @@ func adminKeyCommand(args []string) error {
 		return err
 	}
 	defer st.Close()
-	if err = st.Append(
-		context.Background(),
-		store.Event{Type: "admin.key_created", Actor: actor(), KeyID: id, Outcome: "configuration_update_requested"},
-	); err != nil {
+	rec := apikey.Record{ID: id, Owner: id, Admin: true, SHA256: hash}
+	if err = st.CreateKey(context.Background(), rec, actor()); err != nil {
 		return err
 	}
-	if err = writeConfigAtomic(*path, cfg); err != nil {
-		return err
-	}
-	fmt.Fprintln(os.Stdout, "Administratorzugang gespeichert. Gateway neu starten. Zugangsdaten bleiben in der angegebenen privaten Datei.")
+	fmt.Fprintln(os.Stdout, "Administratorzugang gespeichert und sofort gültig. Zugangsdaten bleiben in der angegebenen privaten Datei.")
 	return nil
 }
 
@@ -71,28 +61,4 @@ func writeCredentialFile(path, key, id string) error {
 		return err
 	}
 	return output.Sync()
-}
-
-// writeConfigAtomic replaces the config through a synced temp file so a crash never leaves a partial file.
-func writeConfigAtomic(path string, cfg config.Config) error {
-	data, _ := json.MarshalIndent(cfg, "", "  ")
-	tmp, err := os.CreateTemp(filepath.Dir(path), ".config-*")
-	if err != nil {
-		return err
-	}
-	defer os.Remove(tmp.Name())
-	if _, err = tmp.Write(data); err == nil {
-		err = tmp.Sync()
-	}
-	closeErr := tmp.Close()
-	if err != nil {
-		return err
-	}
-	if closeErr != nil {
-		return closeErr
-	}
-	if err = os.Rename(tmp.Name(), path); err != nil {
-		return err
-	}
-	return nil
 }

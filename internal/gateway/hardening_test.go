@@ -313,7 +313,7 @@ func TestShutdownRejectsQueuedWaitersAndLetsRunningFinish(t *testing.T) {
 		t.Fatalf("queued waiter: %+v", r)
 	}
 	waitEvent(t, a, func(e event.Event) bool {
-		return e.Type == "request.rejected" && e.Outcome == "shutting_down" && e.Status == 503 && e.UserID == "user-02"
+		return e.Type == "request.rejected" && e.Outcome == "shutting_down" && e.Status == 503 && e.SubUser == "user-02"
 	})
 	if code, _ := post(t, url, "/v1/chat/completions", chatBody); code != 503 {
 		t.Fatalf("new request during shutdown: %d", code)

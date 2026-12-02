@@ -98,7 +98,15 @@ func isCapacityError(err error) bool { return errors.Is(err, tunnel.ErrCapacity)
 
 // fairnessKey only feeds the conversation-affinity hash (key+user, so users sharing one tool
 // key keep separate affinity). Queue fairness itself uses the event's Key and User.
-func fairnessKey(e event.Event) string { return e.KeyID + "\x00" + e.UserID }
+func fairnessKey(e event.Event) string { return e.KeyID + "\x00" + fairnessUser(e) }
+
+// fairnessUser is the end user inside a key: the client-named sub-user if any, else the key owner.
+func fairnessUser(e event.Event) string {
+	if e.SubUser != "" {
+		return e.SubUser
+	}
+	return e.UserID
+}
 
 // acquire waits in the fair model queue. Requests marked "X-Priority: background" only use
 // capacity that no interactive request is waiting for. The wait is also cancelled when the
@@ -124,8 +132,8 @@ func (g *Gateway) acquire(
 	stop := context.AfterFunc(g.shutCtx, cancel)
 	defer stop()
 	n, rel, err := g.pool.AcquireWait(ctx, model, pool.Request{
-		Key:          e.KeyID,  // fairness level 1: API key (one application)
-		User:         e.UserID, // fairness level 2: pseudonymous user within that key
+		Key:          e.KeyID,         // fairness level 1: API key (one application)
+		User:         fairnessUser(e), // fairness level 2: pseudonymous user within that key
 		Class:        class,
 		Affinity:     affinity,
 		PromptTokens: tokens, // conservative text-only estimate, see analyze

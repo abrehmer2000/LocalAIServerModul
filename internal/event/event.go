@@ -10,6 +10,7 @@ type Event struct {
 	Type             string `json:"type"`
 	KeyID            string `json:"key_id,omitempty"`
 	UserID           string `json:"user_id,omitempty"`
+	SubUser          string `json:"sub_user,omitempty"`
 	Model            string `json:"model,omitempty"`
 	Revision         string `json:"revision,omitempty"`
 	NodeID           string `json:"node_id,omitempty"`

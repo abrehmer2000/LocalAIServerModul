@@ -46,6 +46,11 @@ func Run(ctx context.Context, o Options) error {
 	}
 	defer st.Close()
 	recordUIPort(ctx, st, o)
+	if o.Dir != "" {
+		if err = importConfigKeys(ctx, cfg, st); err != nil {
+			return err
+		}
+	}
 	c, err := assemble(cfg, st)
 	if err != nil {
 		return err

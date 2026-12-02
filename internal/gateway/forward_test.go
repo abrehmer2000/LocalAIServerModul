@@ -52,7 +52,7 @@ func TestCancelWhileQueuedIsAudited(t *testing.T) {
 	for time.Now().Before(deadline) {
 		a.mu.Lock()
 		for _, e := range a.events {
-			if e.Type == "request.rejected" && e.Status == 499 && e.Outcome == "client_cancelled" && e.UserID == "user-02" {
+			if e.Type == "request.rejected" && e.Status == 499 && e.Outcome == "client_cancelled" && e.SubUser == "user-02" {
 				a.mu.Unlock()
 				return
 			}
