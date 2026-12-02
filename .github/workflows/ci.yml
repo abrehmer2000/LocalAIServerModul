@@ -19,6 +19,7 @@ jobs:
         run: find internal/webui/assets -name '*.js' -print0 | xargs -0 -n1 node --check
       - run: node scripts/dashboard_stream_test.cjs
       - run: node scripts/dashboard_scaling_test.cjs
+      - run: node scripts/clients_snippet_test.cjs
       - run: go vet ./...
       - name: golangci-lint
         if: runner.os == 'Linux'
