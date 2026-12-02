@@ -113,7 +113,7 @@ func (s *Service) enroll(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// Enrollment files may only name the gateway certificate's actual host.
-	if s.gatewayCert.VerifyHostname(u.Hostname()) != nil {
+	if s.gatewayCert.Load().VerifyHostname(u.Hostname()) != nil {
 		respond(w, 400, map[string]string{"error": "gateway_certificate_host_mismatch"})
 		return
 	}

@@ -22,6 +22,7 @@ import (
 	"net/url"
 	"strconv"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -38,7 +39,7 @@ const (
 // Service is the control plane: enrollment, heartbeats, tunnel tasks and the admin API.
 type Service struct {
 	config      config.Config
-	gatewayCert *x509.Certificate
+	gatewayCert atomic.Pointer[x509.Certificate] // swapped when the gateway certificate is reissued
 	reports     map[string]management.Report
 	broker      *tunnel.Broker
 	store       *store.Store
@@ -85,19 +86,19 @@ func New(c config.Config, store *store.Store, p *pool.Pool) (*Service, error) {
 		return nil, err
 	}
 	s := &Service{
-		config:      c,
-		gatewayCert: cert,
-		reports:     map[string]management.Report{},
-		broker:      tunnel.New(),
-		store:       store,
-		pool:        p,
-		authority:   a,
-		states:      map[string]bool{},
-		seen:        map[string]time.Time{},
-		warned:      map[string]bool{},
-		resolve:     catalog.Resolve,
-		clientTLS:   &tls.Config{MinVersion: tls.VersionTLS12, RootCAs: roots, ClientCAs: roots, Certificates: []tls.Certificate{pair}},
+		config:    c,
+		reports:   map[string]management.Report{},
+		broker:    tunnel.New(),
+		store:     store,
+		pool:      p,
+		authority: a,
+		states:    map[string]bool{},
+		seen:      map[string]time.Time{},
+		warned:    map[string]bool{},
+		resolve:   catalog.Resolve,
+		clientTLS: &tls.Config{MinVersion: tls.VersionTLS12, RootCAs: roots, ClientCAs: roots, Certificates: []tls.Certificate{pair}},
 	}
+	s.gatewayCert.Store(cert)
 	devices, err := store.Devices(context.Background())
 	if err != nil {
 		return nil, err
@@ -111,6 +112,9 @@ func New(c config.Config, store *store.Store, p *pool.Pool) (*Service, error) {
 	}
 	return s, nil
 }
+
+// SetGatewayCertificate makes cert the one enrollment host checks run against.
+func (s *Service) SetGatewayCertificate(cert *x509.Certificate) { s.gatewayCert.Store(cert) }
 
 // TLSConfig permits API clients without certificates but verifies any presented device certificate.
 func (s *Service) TLSConfig() *tls.Config {

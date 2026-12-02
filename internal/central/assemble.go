@@ -2,12 +2,15 @@ package central
 
 import (
 	"context"
+	"crypto/tls"
 	"fmt"
 	"localaiserver/internal/config"
 	"localaiserver/internal/control"
 	"localaiserver/internal/gateway"
 	"localaiserver/internal/store"
 	"net/http"
+	"sync"
+	"sync/atomic"
 )
 
 // central holds the assembled services of one Zentrale.
@@ -17,6 +20,12 @@ type central struct {
 	gw      *gateway.Gateway
 	ctl     *control.Service // nil without a control CA (plain gateway)
 	handler http.Handler
+
+	managed   bool                            // managed mode: the Zentrale owns its directory and may change its own network exposure
+	certs     atomic.Pointer[tls.Certificate] // API certificate, swapped on reissue
+	api       *apiRunner
+	uiHandler atomic.Pointer[http.Handler]
+	netMu     sync.Mutex // serializes network setting changes
 }
 
 // assemble builds the gateway, the control plane (only with a control CA) and the API mux.
@@ -30,6 +39,14 @@ func assemble(cfg config.Config, st *store.Store) (*central, error) {
 		return nil, fmt.Errorf("load key ring: %w", err)
 	}
 	c := &central{cfg: cfg, store: st, gw: g, handler: g.Handler()}
+	if cfg.TLSCert != "" {
+		pair, err := tls.LoadX509KeyPair(cfg.TLSCert, cfg.TLSKey)
+		if err != nil {
+			g.Close()
+			return nil, fmt.Errorf("load gateway certificate: %w", err)
+		}
+		c.certs.Store(&pair)
+	}
 	if cfg.ControlCACert == "" {
 		return c, nil
 	}
