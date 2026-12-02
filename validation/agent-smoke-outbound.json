@@ -13,11 +13,11 @@
   "agent_withdrawal_verified": true,
   "engine_shutdown_verified": true,
   "audit": {
-    "head_hash": "77faba8ebbac1149a765b7b5ada998445a8b6714219d4466dd32bc2649e6dbec",
-    "sequence": 50,
+    "head_hash": "04ab7a5a1bd5809801c18ce349f10de6f9f47275132e4a4fb92c93b9d7fb6593",
+    "sequence": 51,
     "valid": true
   },
   "engine": "llama-server built from llama.cpp master 779b413 (version 1.1.0-dev), CPU",
   "model": "TinyStories 15M (scripts/prepare_test_model.py), technical fixture only",
-  "date": "2026-12-01"
+  "date": "2026-12-02"
 }
