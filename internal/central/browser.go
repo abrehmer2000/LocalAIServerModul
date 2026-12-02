@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/tls"
 	"crypto/x509"
+	"encoding/json"
 	"errors"
 	"localaiserver/internal/config"
 	"localaiserver/internal/webui"
@@ -35,6 +36,8 @@ func BrowserHandler(backend string, caFile string, management bool) (http.Handle
 		switch {
 		case management && (strings.HasPrefix(r.URL.Path, "/admin/") || r.URL.Path == "/v1/chat/completions"):
 			forwardManagement(proxy, w, r)
+		case strings.HasPrefix(r.URL.Path, "/v1/") && r.URL.Path != "/v1/models" && r.URL.Path != "/v1/status":
+			writeUseAPIPort(w, r)
 		case r.URL.Path == "/healthz" || r.URL.Path == "/v1/models" || r.URL.Path == "/v1/status":
 			forwardRead(proxy, w, r)
 		default:
@@ -118,4 +121,19 @@ func forwardRead(proxy *httputil.ReverseProxy, w http.ResponseWriter, r *http.Re
 	r = r.WithContext(ctx)
 	r.Body = nil
 	proxy.ServeHTTP(w, r)
+}
+
+// writeUseAPIPort tells clients that the dashboard port does not serve the model API.
+func writeUseAPIPort(w http.ResponseWriter, r *http.Request) {
+	host, _, err := net.SplitHostPort(r.Host)
+	if err != nil {
+		host = r.Host
+	}
+	body, _ := json.Marshal(map[string]any{"error": map[string]string{
+		"type": "use_api_port", "message": "API-Port verwenden: https://" + host + ":8443",
+	}})
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Allow", "GET")
+	w.WriteHeader(http.StatusMethodNotAllowed)
+	_, _ = w.Write(body)
 }
