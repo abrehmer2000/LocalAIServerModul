@@ -36,6 +36,9 @@ func installService(o serviceOptions) error {
 	if err = writeUnit(o, executable); err != nil {
 		return err
 	}
+	if err = writeGPUGroupDropIn(o.role, existingGroups(gpuGroups)); err != nil {
+		return err
+	}
 	name := "ki-basis-" + o.role + ".service"
 	if !serviceCommand("daemon-reload") || !serviceCommand("enable", name) {
 		return errors.New("systemctl enable failed")
@@ -100,4 +103,40 @@ func chownTree(dir string) error {
 		}
 		return os.Lchown(path, uid, gid)
 	})
+}
+
+// gpuGroups are the device groups an engine may need; a group missing on the host must not stop the unit.
+var gpuGroups = []string{"video", "render"}
+
+func existingGroups(names []string) []string {
+	var found []string
+	for _, name := range names {
+		if _, err := user.LookupGroup(name); err == nil {
+			found = append(found, name)
+		}
+	}
+	return found
+}
+
+func removeDropIn(path string) error {
+	if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
+		return err
+	}
+	return nil
+}
+
+// writeGPUGroupDropIn lists only groups that exist, or removes the drop-in when none does.
+func writeGPUGroupDropIn(role string, groups []string) error {
+	if role != roleAgent {
+		return nil
+	}
+	dir := unitPath(role) + ".d"
+	path := filepath.Join(dir, "10-gpu-groups.conf")
+	if len(groups) == 0 {
+		return removeDropIn(path)
+	}
+	if err := os.MkdirAll(dir, 0755); err != nil {
+		return err
+	}
+	return writePrivate(path, []byte("[Service]\nSupplementaryGroups="+strings.Join(groups, " ")+"\n"))
 }

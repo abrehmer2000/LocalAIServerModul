@@ -8,7 +8,8 @@ priority: optional
 maintainer: KI-Basis <noreply@ki-basis.invalid>
 description: |
   KI-Basis Zentrale and model agent as systemd services.
-  The services are installed but not started; see /usr/share/doc/ki-basis/BETRIEB.md.
+  The Zentrale starts after installation; the model agent stays off until a server is set up
+  (application menu, "KI-Basis Server hinzufügen"). See /usr/share/doc/ki-basis/BETRIEB.md.
 license: Proprietary
 contents:
   - src: ${BINARY}
@@ -24,6 +25,8 @@ contents:
     dst: /usr/share/applications/ki-basis.desktop
   - src: packaging/linux/ki-basis-agent.desktop
     dst: /usr/share/applications/ki-basis-agent.desktop
+  - src: packaging/linux/de.ki-basis.policy
+    dst: /usr/share/polkit-1/actions/de.ki-basis.policy
   - src: work/docs/
     dst: /usr/share/doc/ki-basis/
     type: tree
