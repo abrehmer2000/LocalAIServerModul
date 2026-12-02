@@ -56,25 +56,25 @@ node scripts/dashboard_stream_test.cjs
 ## Kommentare
 
 1. **Warum, nie Was.** Der Code zeigt das Was durch Namen.
-   - Schlecht: `internal/pool/queue.go:222` (erzählt `add`/`remove`/`take` nach).
-   - Gut: `internal/tunnel/tunnel.go:188-191` (erklärt, warum kein Header-Timeout gesetzt wird).
+   - Schlecht: `// add appends w, remove deletes it, take pops the next one` (erzählt die Methoden nach).
+   - Gut: `// no response-header timeout: the first byte can wait for a queued engine` (erklärt, warum etwas fehlt).
 2. **Maximal 3 Zeilen**, Ziel 1 Zeile. Längere Algorithmen gehören in `ARCHITECTURE.md`; der Kommentar verweist mit einem Satz.
-   - Schlecht: `internal/pool/queue.go:349-363` (15 Zeilen Algorithmus an `dispatchLocked`).
+   - Schlecht: 15 Zeilen Fairness-Algorithmus als Kommentar über `dispatchLocked`.
    - Gut: `// Fairness-Reihenfolge und Reservierung: siehe ARCHITECTURE.md, Queue-Algorithmus.`
 3. **Doc-Kommentar auf jedem exportierten Bezeichner**: 1 bis 2 Sätze, beginnt mit dem Namen. Paketkommentar: 1 Satz zur Verantwortung.
-   - Schlecht: `internal/gateway/gateway.go:25` (`Auditor` ohne Doc).
+   - Schlecht: `type Auditor interface{...}` ohne Doc-Kommentar.
    - Gut: `// ValidID reports whether id is a safe node identifier.`
 4. **Keine Historie** („früher“, „ersetzt“, Commit-Bezüge); das gehört in Git und `CHANGELOG.md`.
-   - Schlecht: `internal/agent/models.go:69` (`it replaces the former positional arguments`).
+   - Schlecht: `// it replaces the former positional arguments`.
    - Gut: `// stateUpdate carries one report state change.`
 5. **Nicht offensichtlicher Code braucht ein Warum**: Sicherheitsprüfung, Magic Number, Reihenfolge-Abhängigkeit, Lock-Regel.
-   - Schlecht: `internal/control/admin.go:113` (Literal `"catalog-gemma4-q4_0-v1"` ohne Begründung).
+   - Schlecht: `Revision: "catalog-gemma4-q4_0-v1"` ohne Begründung des Wertes.
    - Gut: `// p.mu must be held.` an `dispatchLocked`.
 6. **Falsche Kommentare sind Bugs.** Bei jeder Änderung den benachbarten Kommentar prüfen.
-   - Schlecht: `internal/engine/auto.go:16` (Kapazität „from config“, sie kommt aus der Freigabe).
+   - Schlecht: `// capacity from config`, obwohl der Wert aus der Freigabe kommt.
    - Gut: Kommentar im selben Commit wie der Code angepasst.
 7. **Lieber eine benannte Hilfsfunktion als ein Blockkommentar.**
-   - Schlecht: `internal/agent/models.go:51` (`// profiles[0]` erzählt das Was).
+   - Schlecht: `// profiles[0]` über `p := profiles[0]`.
    - Gut: `validateNode(n)` statt Kommentar über einem Validierungsblock.
 
 ## Arbeitspakete

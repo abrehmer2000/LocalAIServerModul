@@ -52,10 +52,7 @@ func Run(ctx context.Context, o Options) error {
 	if o.Dir != "" {
 		outcome = "local_preview"
 	}
-	if err = st.Append(ctx, store.Event{Type: "gateway.started", Outcome: outcome}); err != nil {
-		return err
-	}
-	return c.serve(ctx, o, adminKey)
+	return c.serve(ctx, o, adminKey, outcome)
 }
 
 // loadConfiguration loads the model catalog and the configuration of the selected mode.

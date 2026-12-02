@@ -1,0 +1,122 @@
+package control
+
+import (
+	"context"
+	"localaiserver/internal/config"
+	"localaiserver/internal/management"
+	"log/slog"
+	"net/http"
+	"strconv"
+	"time"
+
+	"localaiserver/internal/store"
+)
+
+// heartbeat holds s.mu across the store writes so one node's audit events keep report order.
+func (s *Service) heartbeat(w http.ResponseWriter, r *http.Request) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	n, _, err := s.authenticate(r)
+	if err != nil {
+		deny(w, 401)
+		return
+	}
+	var h management.Heartbeat
+	if err = decodeAgent(w, r, &h); err != nil {
+		deny(w, 400)
+		return
+	}
+	if h.Report != nil {
+		if status := s.applyReport(r.Context(), n, h.Report); status != 0 {
+			deny(w, status)
+			return
+		}
+	}
+	if !s.applyReadiness(r.Context(), n, h.Ready) {
+		deny(w, 503)
+		return
+	}
+	s.respondPlan(w, r, n)
+}
+
+// applyReport validates and stores a report and returns 0, or the HTTP status to reject with.
+func (s *Service) applyReport(ctx context.Context, n config.Node, rep *management.Report) int {
+	s.normalizeReport(n.ID, rep)
+	if !validReport(*rep) {
+		return 400
+	}
+	old := s.reports[n.ID]
+	if old.State != rep.State || old.Generation != rep.Generation || old.Error != rep.Error {
+		e := store.Event{Type: "model.state_changed", NodeID: n.ID, Actor: "device:" + n.ID, Outcome: rep.State, Revision: rep.Generation}
+		if s.store.Append(ctx, e) != nil {
+			return 503
+		}
+	}
+	s.reports[n.ID] = *rep
+	if rep.State == management.StateRunning && rep.Slots > 0 && !s.applyCapacity(ctx, n.ID, rep) {
+		return 503
+	}
+	return 0
+}
+
+// applyCapacity applies the measured engine profile and reports false if the audit write failed.
+func (s *Service) applyCapacity(ctx context.Context, id string, rep *management.Report) bool {
+	old, now, ok := s.pool.SetCapacity(id, rep.Slots, rep.CtxPerSlot)
+	if ok {
+		s.broker.SetCapacity(id, now)
+	}
+	if !ok || old == now {
+		return true
+	}
+	slog.Info("node capacity changed", "node", id, "old_slots", old, "new_slots", now)
+	e := store.Event{Type: "node.capacity_changed", NodeID: id, Actor: "device:" + id, Outcome: "slots=" + strconv.Itoa(now)}
+	return s.store.Append(ctx, e) == nil
+}
+
+// applyReadiness records readiness changes and the lease; it reports false if the audit write failed.
+func (s *Service) applyReadiness(ctx context.Context, n config.Node, ready bool) bool {
+	if n.Connection == "outbound" {
+		ready = ready && s.broker.Online(n.ID)
+	}
+	previous, known := s.states[n.ID]
+	if !known || previous != ready {
+		outcome := "unready"
+		if ready {
+			outcome = "ready"
+		}
+		e := store.Event{Type: "node.readiness_changed", NodeID: n.ID, Actor: "device:" + n.ID, Outcome: outcome}
+		if s.store.Append(ctx, e) != nil {
+			return false
+		}
+		s.states[n.ID] = ready
+	}
+	s.seen[n.ID] = time.Now()
+	s.pool.Heartbeat(n.ID, ready, Lease)
+	return true
+}
+
+func (s *Service) respondPlan(w http.ResponseWriter, r *http.Request, n config.Node) {
+	plan, _ := s.store.Plan(r.Context(), n.ID)
+	respond(w, 200, management.HeartbeatResponse{Lease: int(Lease / time.Second), Plan: plan})
+}
+
+// normalizeReport maps codes this gateway does not know (from a newer agent) to fixed values;
+// all size and range bounds stay strict in validReport.
+func (s *Service) normalizeReport(id string, rep *management.Report) {
+	unknown := 0
+	if !management.ValidState(rep.State) {
+		unknown = len(rep.State)
+		rep.State = stateUnknown
+	}
+	if !management.ValidError(rep.Error) {
+		unknown = len(rep.Error)
+		rep.Error = errorUnknown
+	}
+	if !management.ValidBackend(rep.Backend) {
+		rep.Backend = ""
+	}
+	if unknown > 0 && !s.warned[id] {
+		s.warned[id] = true
+		slog.Warn("agent report has unknown code", "node", id, "code_length", unknown)
+	}
+}

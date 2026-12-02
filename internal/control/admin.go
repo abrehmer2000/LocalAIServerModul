@@ -93,9 +93,6 @@ func (s *Service) overview(w http.ResponseWriter, r *http.Request) {
 	respond(w, 200, map[string]any{"devices": out, "nodes": s.pool.Snapshot(), "catalog": catalog.List()})
 }
 
-// resolveModel is a variable so tests can stub the network lookup.
-var resolveModel = catalog.Resolve
-
 func (s *Service) enroll(w http.ResponseWriter, r *http.Request) {
 	var in struct {
 		ID       string `json:"id"`
@@ -226,7 +223,7 @@ func (s *Service) pinModel(ctx context.Context, n config.Node) (m management.Mod
 	if err != nil {
 		rctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 		defer cancel()
-		m, err = resolveModel(rctx, &http.Client{Timeout: 20 * time.Second}, n.Model)
+		m, err = s.resolve(rctx, &http.Client{Timeout: 20 * time.Second}, n.Model)
 		if err != nil {
 			return m, 502, err.Error()
 		}
@@ -300,7 +297,7 @@ func validBounds(r management.Report) bool {
 func validProfile(r management.Report) bool {
 	if r.Slots < 0 || r.Slots > management.MaxSlots ||
 		!(r.CtxPerSlot == 0 || (r.CtxPerSlot >= management.MinCtxPerSlot && r.CtxPerSlot <= management.MaxCtxPerSlot)) ||
-		!management.ValidBackend(r.Backend) || len(r.EngineVersion) > 32 {
+		len(r.EngineVersion) > 32 {
 		return false
 	}
 	for _, c := range r.EngineVersion {

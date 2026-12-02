@@ -65,5 +65,5 @@ func (a *localAgent) backup(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Content-Type", "application/zip")
 	w.Header().Set("Content-Disposition", `attachment; filename="ki-basis-agent-backup.zip"`)
-	w.Write(buffer.Bytes())
+	_, _ = w.Write(buffer.Bytes()) // headers are sent; a failed write means the client left
 }

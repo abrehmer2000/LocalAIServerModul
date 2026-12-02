@@ -16,11 +16,7 @@ const (
 	Background
 )
 
-// Request describes who is asking for a slot.
-//
-// Fairness is two-level round-robin: across API keys first, then across users within a
-// key. Each key may hold at most queue_max_per_key waiters per model; further requests
-// of that key get ErrQueueFull while other keys are unaffected.
+// Request describes who is asking for a slot; fairness rules are in ARCHITECTURE.md.
 type Request struct {
 	Key   string // API key identity (fairness level 1, per-key admission limit)
 	User  string // end user within the key (fairness level 2); may be empty
@@ -33,7 +29,7 @@ type Request struct {
 }
 
 var (
-	// ErrQueueFull and ErrWaitTimeout are the queue admission failures.
+	// ErrQueueFull means the key already holds queue_max_per_key waiters for the model.
 	ErrQueueFull = errors.New("model queue full")
 	// ErrWaitTimeout is returned when a waiter exceeds its queue deadline.
 	ErrWaitTimeout = errors.New("timed out waiting for model capacity")
@@ -375,7 +371,6 @@ func (p *Pool) dispatchLocked(model string, allowed map[*Node]Auth) {
 	for q.n > 0 {
 		ws := q.scanLocked()
 		if build {
-			build = false
 			reserved, isRes = p.reservedNodesLocked(model, ws)
 		}
 		granted := -1

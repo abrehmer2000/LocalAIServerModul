@@ -6,9 +6,7 @@ import (
 	"net/http"
 )
 
-// SetResolverForTest replaces the network catalog lookup; it returns a restore func.
-func SetResolverForTest(f func(ctx context.Context, c *http.Client, alias string) (management.Model, error)) func() {
-	old := resolveModel
-	resolveModel = f
-	return func() { resolveModel = old }
+// SetResolverForTest replaces the network catalog lookup of s.
+func SetResolverForTest(s *Service, f func(ctx context.Context, c *http.Client, alias string) (management.Model, error)) {
+	s.resolve = f
 }

@@ -47,7 +47,7 @@ func (s *Service) backup(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/zip")
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Content-Disposition", `attachment; filename="ki-basis-zentrale-backup.zip"`)
-	w.Write(archive)
+	_, _ = w.Write(archive) // headers are sent; a failed write means the client left
 }
 
 // backupZip assembles the portable central backup (config, database snapshot, PKI, access files and manifest).

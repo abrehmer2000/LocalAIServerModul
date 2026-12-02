@@ -39,14 +39,12 @@ func (h Hardware) Info() engine.HardwareInfo {
 	return info
 }
 
-// detectHardware is a variable so tests can inject hardware.
-var detectHardware = realDetectHardware
-
 // appleUnifiedShare is the fraction of unified memory assumed usable as VRAM
 // (Metal's default working-set limit is roughly two thirds to three quarters).
 const appleUnifiedShare = 0.70
 
-func realDetectHardware() Hardware {
+// detectHardware probes the host; models gets it through a field so tests can inject hardware.
+func detectHardware() Hardware {
 	h := Hardware{PhysicalCores: engine.PhysicalCores(), Backend: engine.BackendCPU}
 	h.RAMBytes = detectRAM()
 	if gpus := parseNvidiaGPUs(runTool("nvidia-smi", "--query-gpu=name,memory.total", "--format=csv,noheader,nounits")); len(gpus) > 0 {

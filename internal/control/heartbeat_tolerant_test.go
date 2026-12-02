@@ -68,6 +68,8 @@ func TestHeartbeatTolerantReader(t *testing.T) {
 		{"unknown report field", `{"report":{"state":"idle","cpus":2,"new_thing":true}}`, 200, "idle", ""},
 		{"unknown error code", `{"report":{"state":"error","error":"brand_new_failure"}}`, 200, "error", "unknown_error"},
 		{"unknown state", `{"report":{"state":"hibernating"}}`, 200, "unknown", ""},
+		{"unknown backend", `{"report":{"state":"idle","backend":"quantum"}}`, 200, "idle", ""},
+		{"bad engine version", `{"report":{"state":"idle","engine_version":"b1 evil"}}`, 400, "", ""},
 		{"oversized gpu", `{"report":{"state":"idle","gpu":"` + strings.Repeat("g", 513) + `"}}`, 400, "", ""},
 		{"out of range cpus", `{"report":{"state":"idle","cpus":70000}}`, 400, "", ""},
 		{"trailing data", `{"ready":false} {}`, 400, "", ""},
@@ -83,6 +85,9 @@ func TestHeartbeatTolerantReader(t *testing.T) {
 			r := f.storedReport("tolerant-1")
 			if r["state"] != tt.state {
 				t.Fatalf("state %v, want %s", r["state"], tt.state)
+			}
+			if got, _ := r["backend"].(string); got != "" {
+				t.Fatalf("backend %q, want empty", got)
 			}
 			if got, _ := r["error"].(string); got != tt.err {
 				t.Fatalf("error %q, want %q", got, tt.err)

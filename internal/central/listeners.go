@@ -5,6 +5,8 @@ import (
 	"crypto/tls"
 	"errors"
 	"fmt"
+	"localaiserver/internal/store"
+	"log/slog"
 	"net"
 	"net/http"
 	"time"
@@ -12,8 +14,9 @@ import (
 
 const uiShutdownTimeout = 5 * time.Second
 
-// serve opens the API listener and, if requested, the loopback UI listener, then blocks.
-func (c *central) serve(ctx context.Context, o Options, adminKey string) error {
+// serve binds the listeners, audits gateway.started, then blocks. Binding comes first so a busy
+// port never leaves a started event without its stopped counterpart.
+func (c *central) serve(ctx context.Context, o Options, adminKey, outcome string) error {
 	api, apiLn, err := c.apiServer(o)
 	if err != nil {
 		return err
@@ -27,6 +30,10 @@ func (c *central) serve(ctx context.Context, o Options, adminKey string) error {
 		}
 		defer uiLn.Close()
 	}
+	if err = c.store.Append(ctx, store.Event{Type: "gateway.started", Outcome: outcome}); err != nil {
+		return err
+	}
+	slog.Info("gateway listening", "address", apiLn.Addr().String())
 	if c.ctl != nil {
 		go c.ctl.Monitor(ctx)
 	}

@@ -2,8 +2,6 @@
 
 KI-Basis verteilt lokale KI-Anfragen (OpenAI-/Anthropic-kompatibel) fair auf die Server einer Organisation. Die **Zentrale** nimmt Anfragen von Clients entgegen, prüft Schlüssel, ordnet sie in eine faire Warteschlange ein und leitet sie an einen **Agenten** weiter. Jeder Agent läuft auf einem GPU-/CPU-Server, startet dort `llama-server` und verbindet sich ausschließlich ausgehend mit der Zentrale. Es wird nie ein Prompt oder eine Antwort gespeichert; Audit enthält nur Metadaten.
 
-Teile, die noch nicht umgesetzt sind, sind mit **Ziel (geplant)** markiert.
-
 ## Überblick
 
 ```mermaid
@@ -37,21 +35,21 @@ flowchart LR
 
 | Paket | Verantwortung | darf importieren |
 |---|---|---|
-| `cmd/ki-basis` | Flags, Aufruf der Startpfade, Setup-Oberfläche des Agenten | alle |
-| `central` (Ziel, geplant) | ein Startpfad `central.Run`, Listener, PKI, Verdrahtung | `gateway`, `control`, `pool`, `store`, `pki`, `config`, `webui` |
-| `agent` | Enrollment, Reconciler, lokaler Engine-Zugang | `engine`, `runtimes`, `fetch`, `catalog`, `management`, `pki` |
-| `gateway` | Authentifizierung, API-Dialekte, Weiterleitung | `pool`, `tunnel`, `event`, `config`, `management` |
-| `control` | Enrollment, Heartbeat, Plan, Admin-API | `pool`, `store`, `pki`, `management`, `event` |
-| `pool` | faire Queue, Knotenwahl, Kapazität | `event`, `management` |
-| `store` (heute `audit`) | SQLite, Audit-Kette, Migrationen | `event` |
+| `cmd/ki-basis` | Flags, Aufruf der Startpfade, Setup-Oberfläche des Agenten | `agent`, `apikey`, `backup`, `catalog`, `central`, `config`, `control`, `pki`, `runtimes`, `store`, `webui` |
+| `central` | ein Startpfad `central.Run`, Listener, Verdrahtung, Audit `gateway.started`/`stopped` | `apikey`, `catalog`, `config`, `control`, `gateway`, `pki`, `store`, `webui` |
+| `agent` | Enrollment, Reconciler, lokaler Engine-Zugang | `catalog`, `config`, `engine`, `fetch`, `gguf`, `management`, `pki`, `runtimes`, `tunnel` |
+| `gateway` | Authentifizierung, API-Dialekte, Weiterleitung | `config`, `event`, `management`, `pool`, `tunnel`, `webui` |
+| `control` | Enrollment, Heartbeat, Plan, Admin-API | `backup`, `catalog`, `config`, `event`, `management`, `pki`, `pool`, `store`, `tunnel` |
+| `pool` | faire Queue, Knotenwahl, Kapazität, Knotengesundheit | `config` |
+| `store` | SQLite, Audit-Kette, Migrationen (Schema 4: `api_keys`, `settings`) | `config`, `event`, `management` |
+| `apikey`, `backup` | Schlüsselerzeugung und -Hash; Sicherungsarchiv | nur Standardbibliothek |
 | `tunnel` | Inferenz über agent-initiierte HTTPS-Requests | `management` |
-| `engine` | llama-server-Kommandozeile und -Prozess | `management`, `gguf` |
-| `runtimes`, `fetch` (Ziel, geplant) | Runtime-Allowlist, Download mit SHA-256-Prüfung | `management` |
-| `catalog` | Modell-Allowlist | `management` |
-| `pki` | lokale CA, Server- und Geräte-Zertifikate | nur Standardbibliothek |
-| `gguf` | Metadaten-Header lesen | nur Standardbibliothek |
-| `webui` | Browser-Oberfläche (statische Dateien) | nichts |
-| `management`, `event`, `config` | Wire-Typen, Audit-Vertrag, Betreiberkonfiguration | nichts Internes (heute hängt `management` noch an `config`; Ziel: lösen) |
+| `engine` | llama-server-Kommandozeile und -Prozess | `management` |
+| `runtimes`, `fetch` | Runtime-Allowlist, Download mit SHA-256-Prüfung | nur Standardbibliothek |
+| `catalog` | Modell-Allowlist | `config`, `management` |
+| `pki`, `gguf`, `event`, `management` | lokale CA und Zertifikate; GGUF-Header; Audit-Vertrag; Wire-Typen | nur Standardbibliothek |
+| `config` | Betreiberkonfiguration | `management` |
+| `webui` | Browser-Oberfläche (statische Dateien) | `catalog` |
 
 Richtung: `cmd → central/agent → gateway/control → pool/store/engine/runtimes/fetch → management/event/config`. Untere Pakete importieren nie obere.
 
@@ -60,7 +58,7 @@ Richtung: `cmd → central/agent → gateway/control → pool/store/engine/runti
 | Zustand | Ort |
 |---|---|
 | Audit-Kette, Geräte, Pläne, Pins | `store` (SQLite, eine Datei) |
-| API-Keys, Settings | `store`, Tabellen `api_keys`, `settings` (Ziel, geplant) |
+| API-Keys, Settings | `store`, Tabellen `api_keys`, `settings` (Schema 4) |
 | CA, Gateway-Zertifikat | `<dir>/pki/` (Dateien, 0600) |
 | Statische Betreiberkonfiguration | `config.json` (optional, Dateimodus) |
 | Agent-Identität und Einstellungen | Agent-Verzeichnis (`agent.json`, `settings.json`, Modelle) |
@@ -77,7 +75,7 @@ Richtung: `cmd → central/agent → gateway/control → pool/store/engine/runti
 
 ## Agent-Abgleich (Reconciler)
 
-Die Zentrale liefert im Heartbeat einen Soll-Plan mit steigender Generation. Der Agent gleicht Ist gegen Soll ab, jeder Schritt ist idempotent: `ensureRuntime` (Ziel, geplant) → `ensureModel` → `ensureEngine`. Das Ergebnis geht als Report mit festem Statuscode zurück (z. B. `downloading`, `ready`; Fehlercodes in `FEHLERCODES.md`). Kapazitätsänderung oder neue Runtime sind nur neue Soll-Felder.
+Die Zentrale liefert im Heartbeat einen Soll-Plan mit steigender Generation. Der Agent gleicht Ist gegen Soll ab, jeder Schritt ist idempotent: `ensureRuntime` → `ensureModel` → `ensureEngine`. Das Ergebnis geht als Report mit festem Statuscode zurück (z. B. `downloading`, `ready`; Fehlercodes in `FEHLERCODES.md`). Kapazitätsänderung oder neue Runtime sind nur neue Soll-Felder.
 
 ## Queue-Algorithmus
 
@@ -88,14 +86,23 @@ Die Zentrale liefert im Heartbeat einen Soll-Plan mit steigender Generation. Der
 - Ein nicht reservierter Wartender darf keinen Knoten nehmen, den ein reservierter Wartender gleicher oder höherer Klasse nutzen könnte; der Knoten bleibt frei, bis er den Reservierten bedient.
 - Reservierte selbst unterliegen keiner Einschränkung.
 - Die Mengen reservierter Knoten werden je Aufruf einmal gebaut und nur nach Vergabe an einen Reservierten neu berechnet.
+- Fairness: Schlüssel reihum, danach Benutzer innerhalb eines Schlüssels; je Schlüssel höchstens `queue_max_per_key` Wartende pro Modell, weitere Anfragen erhalten `ErrQueueFull`, andere Schlüssel bleiben unberührt.
 - Vergabe und Entfernen geschehen unter `p.mu`; Abbruch (`abandon`) prüft `granted` unter demselben Lock.
+
+## Knotengesundheit
+
+Allein `pool` wendet die Richtlinie an; das Gateway klassifiziert nur (`OutcomeOK`, `OutcomeNeutral`, `OutcomeFailure`) und führt keine Fehlerzähler.
+
+- `OutcomeOK`: setzt den Zähler aufeinanderfolgender Fehler zurück.
+- `OutcomeNeutral` (Client-Abbruch, Schreibfehler, 4xx, lokale Kapazitäts- oder Validierungsfehler): zählt weder für noch gegen den Knoten; eine halboffene Probe bleibt halboffen.
+- `OutcomeFailure` (Transportfehler, Timeout, Stillstand, Upstream-5xx): nach `unhealthyAfter` Fehlern in Folge ist ein statischer Knoten für `unhealthyCooldown` nicht verfügbar und danach halboffen (eine Probe); ein dynamischer Knoten wird `failBackoff` lang übersprungen und ebenso neu geprüft. Weniger Fehler lösen kein Backoff aus.
 
 ## Kompatibilitätsregeln
 
 - **Zentrale zuerst** aktualisieren; ein älterer Agent muss gegen die neue Zentrale weiterlaufen.
-- **Tolerant Reader** (Ziel, geplant): unbekannte Felder in Agent-Nachrichten ignorieren, unbekannte Codes als `unknown` behandeln.
+- **Tolerant Reader**: unbekannte Felder in Agent-Nachrichten werden ignoriert, unbekannte Status-, Fehler- und Backend-Codes als `unknown` bzw. leer behandelt (`normalizeReport`); alle Größen- und Bereichsgrenzen bleiben strikt.
 - JSON-Felder von `management.*`, `tunnel.Task`, `control.Bundle`, `/internal/*`, `/admin/*` nie umbenennen; neue Felder nur additiv mit `omitempty`.
-- `config.json`, `catalog.local.json`, `agent.json`, `settings.json` und `gateway.db` (Schema ≤ 3) müssen unverändert ladbar bleiben.
+- `config.json`, `catalog.local.json`, `agent.json`, `settings.json` und `gateway.db` (Schema ≤ 4) müssen unverändert ladbar bleiben.
 
 ## Verworfene Entscheidungen
 

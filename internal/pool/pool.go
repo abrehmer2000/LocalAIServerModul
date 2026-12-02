@@ -56,25 +56,16 @@ const (
 	fallbackMaxWait  = 120 * time.Second
 )
 
-// Outcome is how a finished request reflects on its node.
-//
-// Health policy (single place; the gateway only classifies, it keeps no streak):
-//   - OutcomeOK: the node answered correctly; resets the consecutive-failure counter.
-//   - OutcomeNeutral: nothing is known about the node (client cancel or write error, 4xx,
-//     local capacity/validation errors). It neither resets nor counts, and a half-open probe
-//     that ends neutrally stays half-open instead of healing the node.
-//   - OutcomeFailure: transport/timeout failure, idle stall or upstream 5xx. After
-//     unhealthyAfter consecutive failures a static node is unavailable for
-//     unhealthyCooldown and then half-open (one probe); a dynamic node is skipped for
-//     failBackoff and re-probed the same way. Fewer failures do not back off at all.
+// Outcome is how a finished request reflects on its node. The pool alone applies the health
+// policy (ARCHITECTURE.md, Knotengesundheit); the gateway only classifies.
 type Outcome int
 
 const (
-	// OutcomeOK and the following values classify how a request ended.
+	// OutcomeOK resets the node's consecutive-failure counter.
 	OutcomeOK Outcome = iota
-	// OutcomeNeutral neither counts for nor against the node.
+	// OutcomeNeutral neither counts for nor against the node, and keeps a half-open probe half-open.
 	OutcomeNeutral
-	// OutcomeFailure counts against the node.
+	// OutcomeFailure (transport error, stall, upstream 5xx) counts toward backing the node off.
 	OutcomeFailure
 )
 
@@ -86,9 +77,9 @@ const (
 	// AuthUnknown means the lookup failed or timed out: do not grant, but do not fail
 	// queued waiters either (the revocation state is merely not known right now).
 	AuthUnknown Auth = iota
-	// AuthYes grants the node; AuthRevoked removes it.
+	// AuthYes grants the node.
 	AuthYes
-	// AuthRevoked means the central withdrew the grant.
+	// AuthRevoked means the central withdrew the grant; the node is removed.
 	AuthRevoked
 )
 
@@ -129,12 +120,7 @@ func New(configs []config.Node) (*Pool, error) {
 			IdleConnTimeout:       60 * time.Second,
 			DisableCompression:    true,
 		}
-		p.nodes = append(p.nodes, &Node{Config: c, Client: &http.Client{Transport: transport, CheckRedirect: func(
-			*http.Request,
-			[]*http.Request,
-		) error {
-			return http.ErrUseLastResponse
-		}}})
+		p.nodes = append(p.nodes, &Node{Config: c, Client: &http.Client{Transport: transport, CheckRedirect: noRedirect}})
 	}
 	return p, nil
 }
@@ -570,3 +556,6 @@ func (p *Pool) SetTransport(id string, transport http.RoundTripper) {
 		}
 	}
 }
+
+// noRedirect makes node clients return redirect responses instead of following them.
+func noRedirect(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }

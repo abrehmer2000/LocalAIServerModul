@@ -12,6 +12,8 @@ linters:
     - lll
     - gocognit
     - misspell
+    - unused
+    - ineffassign
   settings:
     funlen:
       lines: 60
@@ -41,12 +43,7 @@ linters:
       # Best-effort cleanup, rollback and console output: the error cannot be acted on.
       - linters:
           - errcheck
-        text: "Error return value of `[^`]*\\.(Close|Remove|RemoveAll|Rollback|Release|Wait|Kill|Flock|Fprint|Fprintf|Fprintln|Write)` is not checked"
-      # The ssh exit status channel is received only to learn that the process ended.
-      - path: cmd/ki-basis/managed_tunnel\.go
-        linters:
-          - errcheck
-        text: "Error return value is not checked"
+        text: "Error return value of `[^`]*\\.(Close|Remove|RemoveAll|Rollback|Release|Wait|Kill|Flock|Fprint|Fprintf|Fprintln)` is not checked"
       # Test helpers write to httptest recorders and buffers; failures surface through assertions.
       - path: _test\.go
         linters:

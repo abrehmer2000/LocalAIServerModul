@@ -16,7 +16,6 @@ import (
 var (
 	errHashMismatch    = fetch.ErrHashMismatch
 	errDiskFull        = fetch.ErrDiskFull
-	errDownloadFailed  = fetch.ErrFailed
 	errDownloadStalled = fetch.ErrStalled
 )
 

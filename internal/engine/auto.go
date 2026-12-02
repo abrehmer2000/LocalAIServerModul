@@ -98,10 +98,8 @@ func cpuProfile(p Profile, h HardwareInfo, modelBytes int64, bpt int64, wantCtxC
 	return p
 }
 
-// fixedCtxSlots sizes the slots for an operator-forced context (automatic slots): the default context would give
-// the wrong count. It returns the slots and constrained flag to use.
+// fixedCtxSlots sizes automatic slots for an operator-forced context; the default context would give a wrong count.
 func fixedCtxSlots(h HardwareInfo, modelBytes, bpt int64, o Overrides, useGPU bool, p Profile) (int, bool) {
-	// Fixed context, automatic slots: size the slots for the forced context, not for the default one.
 	budget, wantSlots := int64(-1), maxAutoGPUSlots
 	if useGPU && int64(h.VRAMBytes)-modelBytes-vramReserve >= 0 {
 		budget = int64(h.VRAMBytes) - modelBytes - vramReserve

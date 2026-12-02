@@ -34,7 +34,7 @@ func TestAdminActionUsesCatalogLookup(t *testing.T) {
 	if err := catalog.LoadLocal(file); err != nil {
 		t.Fatal(err)
 	}
-	restore := control.SetResolverForTest(func(_ context.Context, _ *http.Client, alias string) (management.Model, error) {
+	control.SetResolverForTest(f.control, func(_ context.Context, _ *http.Client, alias string) (management.Model, error) {
 		return management.Model{
 			ID:         alias,
 			Repository: "beispiel-org/beispiel-modell-GGUF",
@@ -44,7 +44,6 @@ func TestAdminActionUsesCatalogLookup(t *testing.T) {
 			Size:       1 << 30,
 		}, nil
 	})
-	defer restore()
 	f.enrollOutbound("local-node", "beispiel-modell")
 	if status, data := f.admin("POST", "/admin/nodes/local-node/action", `{"action":"start"}`); status != 202 {
 		t.Fatalf("local alias: %d %s", status, data)

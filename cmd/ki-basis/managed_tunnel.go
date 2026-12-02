@@ -113,10 +113,10 @@ func (a *localAgent) startTunnel(ctx context.Context, p tunnelProfile) error {
 	}
 	// OpenSSH signals failure immediately for auth/forwarding errors. A brief
 	// startup grace is preferable to claiming an operational connection on Start.
-	result := make(chan error, 1)
-	go func() { result <- first.Wait() }()
+	exited := make(chan struct{})
+	go func() { _ = first.Wait(); close(exited) }()
 	select {
-	case <-result:
+	case <-exited:
 		cancel()
 		return fmt.Errorf("ssh_auth_failed_unlock_key")
 	case <-time.After(400 * time.Millisecond):
@@ -126,7 +126,7 @@ func (a *localAgent) startTunnel(ctx context.Context, p tunnelProfile) error {
 	a.tunnel.Browser = "http://127.0.0.1:" + strconv.Itoa(web)
 	a.tunnel.Gateway = "https://127.0.0.1:" + strconv.Itoa(gateway)
 	go a.watchTunnelReady(work, web)
-	go a.superviseTunnel(work, cancel, args, first, result)
+	go a.superviseTunnel(work, cancel, args, first, exited)
 	return nil
 }
 
@@ -159,7 +159,9 @@ func (a *localAgent) setTunnelState(state string) {
 }
 
 // superviseTunnel restarts ssh after unexpected exits until work is cancelled.
-func (a *localAgent) superviseTunnel(work context.Context, cancel context.CancelFunc, args []string, first *exec.Cmd, result chan error) {
+func (a *localAgent) superviseTunnel(
+	work context.Context, cancel context.CancelFunc, args []string, first *exec.Cmd, exited chan struct{},
+) {
 	defer func() {
 		cancel()
 		a.tunnel.mu.Lock()
@@ -171,9 +173,9 @@ func (a *localAgent) superviseTunnel(work context.Context, cancel context.Cancel
 		select {
 		case <-work.Done():
 			first.Process.Kill()
-			<-result
+			<-exited
 			return
-		case <-result:
+		case <-exited:
 		}
 		if work.Err() != nil {
 			return
@@ -188,8 +190,8 @@ func (a *localAgent) superviseTunnel(work context.Context, cancel context.Cancel
 		if e := first.Start(); e != nil {
 			return
 		}
-		result = make(chan error, 1)
-		go func(cmd *exec.Cmd, ch chan error) { ch <- cmd.Wait() }(first, result)
+		exited = make(chan struct{})
+		go func(cmd *exec.Cmd, ch chan struct{}) { _ = cmd.Wait(); close(ch) }(first, exited)
 		a.setTunnelState("connecting")
 	}
 }

@@ -56,7 +56,9 @@ func statusOK(c *http.Client, url string) bool {
 	return resp.StatusCode == http.StatusOK
 }
 
-func countStopped(t *testing.T, db string) int {
+func countStopped(t *testing.T, db string) int { return countEvents(t, db, "gateway.stopped") }
+
+func countEvents(t *testing.T, db, typ string) int {
 	t.Helper()
 	st, err := store.Open(db)
 	if err != nil {
@@ -65,7 +67,7 @@ func countStopped(t *testing.T, db string) int {
 	defer st.Close()
 	n := 0
 	_, err = st.Verify(context.Background(), func(r store.Record) error {
-		if r.Event.Type == "gateway.stopped" {
+		if r.Event.Type == typ {
 			n++
 		}
 		return nil
@@ -140,5 +142,28 @@ func TestFileModeStartsWithoutUIListener(t *testing.T) {
 	}
 	if n := countStopped(t, db); n != 1 {
 		t.Fatalf("gateway.stopped events: %d", n)
+	}
+}
+
+func TestBusyPortLeavesNoStartedEvent(t *testing.T) {
+	dir := t.TempDir()
+	busy, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer busy.Close()
+	port := busy.Addr().(*net.TCPAddr).Port
+	_, done := startRun(t, Options{Dir: dir, APIPort: port})
+	select {
+	case err = <-done:
+		if err == nil {
+			t.Fatal("expected a listen error")
+		}
+	case <-time.After(15 * time.Second):
+		t.Fatal("Run did not fail")
+	}
+	db := filepath.Join(dir, "gateway.db")
+	if n := countEvents(t, db, "gateway.started"); n != 0 {
+		t.Fatalf("gateway.started events: %d", n)
 	}
 }

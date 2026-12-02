@@ -11,6 +11,7 @@ import (
 // central holds the assembled services of one Zentrale.
 type central struct {
 	cfg     config.Config
+	store   *store.Store
 	gw      *gateway.Gateway
 	ctl     *control.Service // nil without a control CA (plain gateway)
 	handler http.Handler
@@ -22,7 +23,7 @@ func assemble(cfg config.Config, st *store.Store) (*central, error) {
 	if err != nil {
 		return nil, err
 	}
-	c := &central{cfg: cfg, gw: g, handler: g.Handler()}
+	c := &central{cfg: cfg, store: st, gw: g, handler: g.Handler()}
 	if cfg.ControlCACert == "" {
 		return c, nil
 	}

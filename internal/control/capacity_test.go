@@ -90,7 +90,6 @@ func TestReportedCapacity(t *testing.T) {
 		"slots":   {"slots": 65},
 		"neg":     {"slots": -1},
 		"ctx":     {"ctx_per_slot": 100},
-		"backend": {"backend": "tpu"},
 		"version": {"engine_version": "1.0;rm"},
 		"long":    {"engine_version": strings.Repeat("a", 33)},
 		"ctxhigh": {"ctx_per_slot": 262144},

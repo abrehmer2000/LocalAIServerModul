@@ -23,10 +23,8 @@ func ValidModel(m management.Model) bool {
 	if ok && p.SHA256 != "" && m.SHA256 != p.SHA256 {
 		return false
 	}
-	return ok && m.Repository == p.Repository && fileAllowed(
-		p,
-		m.Filename,
-	) && commitPattern.MatchString(m.Commit) && hashPattern.MatchString(m.SHA256) && m.Size > 0 && m.Size < 100<<30
+	pinned := commitPattern.MatchString(m.Commit) && hashPattern.MatchString(m.SHA256)
+	return ok && m.Repository == p.Repository && fileAllowed(p, m.Filename) && pinned && m.Size > 0 && m.Size < 100<<30
 }
 
 // fileAllowed accepts exactly the catalog filename, or, for entries whose file is
