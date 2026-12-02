@@ -16,8 +16,10 @@ import (
 	"time"
 )
 
+// GatewayIdentity is the certificate identity of the central gateway.
 const GatewayIdentity = "ki-basis-gateway"
 
+// Authority is the central certificate authority that signs agent and gateway certificates.
 type Authority struct {
 	Cert *x509.Certificate
 	Key  ed25519.PrivateKey
@@ -31,6 +33,8 @@ func serial() *big.Int {
 	}
 	return n
 }
+
+// PrivateKeyPEM encodes key as PKCS#8 PEM.
 func PrivateKeyPEM(key ed25519.PrivateKey) ([]byte, error) {
 	b, err := x509.MarshalPKCS8PrivateKey(key)
 	if err != nil {
@@ -38,6 +42,8 @@ func PrivateKeyPEM(key ed25519.PrivateKey) ([]byte, error) {
 	}
 	return pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: b}), nil
 }
+
+// New creates a fresh Authority with a new key pair.
 func New() (*Authority, error) {
 	pub, key, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
@@ -52,6 +58,8 @@ func New() (*Authority, error) {
 	cert, err := x509.ParseCertificate(der)
 	return &Authority{Cert: cert, Key: key, PEM: pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der})}, err
 }
+
+// Load reads an Authority from its certificate and private key files.
 func Load(certPath, keyPath string) (*Authority, error) {
 	pair, err := tls.LoadX509KeyPair(certPath, keyPath)
 	if err != nil {
@@ -67,6 +75,8 @@ func Load(certPath, keyPath string) (*Authority, error) {
 	}
 	return &Authority{Cert: c, Key: key, PEM: pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: c.Raw})}, nil
 }
+
+// Sign issues a client or gateway certificate for the CSR bound to id and host.
 func (a *Authority) Sign(csrPEM []byte, id, host string, gateway bool) ([]byte, error) {
 	block, _ := pem.Decode(csrPEM)
 	if block == nil {
@@ -106,6 +116,8 @@ func (a *Authority) Sign(csrPEM []byte, id, host string, gateway bool) ([]byte, 
 	}
 	return pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}), nil
 }
+
+// CSR generates a key pair and a certificate signing request; the key never leaves the caller.
 func CSR() (keyPEM, csrPEM []byte, err error) {
 	pub, key, err := ed25519.GenerateKey(rand.Reader)
 	_ = pub
@@ -151,6 +163,8 @@ func Init(dir, host string) error {
 	}
 	return nil
 }
+
+// Roots parses PEM data into a certificate pool.
 func Roots(data []byte) (*x509.CertPool, error) {
 	p := x509.NewCertPool()
 	if !p.AppendCertsFromPEM(data) {

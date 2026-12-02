@@ -1,6 +1,16 @@
 // Package management defines the small, versioned agent management protocol.
 package management
 
+// Plan actions and GPU modes carried in Plan.Action and Plan.GPU.
+const (
+	ActionDownload = "download"
+	ActionStart    = "start"
+	ActionStop     = "stop"
+	GPUAuto        = "auto"
+	GPUCPU         = "cpu"
+)
+
+// Model identifies one pinned model file.
 type Model struct {
 	ID         string `json:"id"`
 	Repository string `json:"repository"`
@@ -9,11 +19,13 @@ type Model struct {
 	SHA256     string `json:"sha256"`
 	Size       int64  `json:"size"`
 }
+
+// Plan tells an agent what to do with which model.
 type Plan struct {
 	Generation string `json:"generation"`
-	Action     string `json:"action"` // download, start, stop
+	Action     string `json:"action"` // one of the Action* constants
 	Model      Model  `json:"model"`
-	GPU        string `json:"gpu"` // auto or cpu
+	GPU        string `json:"gpu"` // GPUAuto or GPUCPU
 	// Optional operator overrides; 0 lets the agent choose from its hardware profile.
 	Slots      int `json:"slots,omitempty"`
 	CtxPerSlot int `json:"ctx_per_slot,omitempty"`

@@ -59,6 +59,8 @@ type job struct {
 	claimed   bool
 	delivered bool
 }
+
+// Broker relays HTTP requests to agents over their outbound poll connections.
 type Broker struct {
 	mu     sync.Mutex
 	jobs   map[string]*job
@@ -78,6 +80,7 @@ func (b *Broker) SetCapacity(node string, n int) {
 	b.limits[node] = n
 }
 
+// New returns a running Broker.
 func New() *Broker {
 	return &Broker{jobs: map[string]*job{}, queues: map[string]chan *job{}, seen: map[string]time.Time{}, limits: map[string]int{}}
 }
@@ -95,7 +98,10 @@ type transport struct {
 	node   string
 }
 
+// Transport returns a RoundTripper that sends requests through node's tunnel.
 func (b *Broker) Transport(node string) http.RoundTripper { return &transport{b, node} }
+
+// RoundTrip queues req for the node and waits for its response headers.
 func (t *transport) RoundTrip(req *http.Request) (*http.Response, error) {
 	body, err := io.ReadAll(io.LimitReader(req.Body, 16<<20+1))
 	req.Body.Close()
@@ -170,7 +176,10 @@ type bodyCloser struct {
 	cancel context.CancelFunc
 }
 
+// Close cancels the job together with closing the body.
 func (b *bodyCloser) Close() error { b.cancel(); return b.ReadCloser.Close() }
+
+// Poll blocks until a task is available for node or ctx ends.
 func (b *Broker) Poll(ctx context.Context, node string) (Task, error) {
 	b.mu.Lock()
 	q := b.queue(node)
@@ -211,6 +220,8 @@ func (b *Broker) Context(node, id string) (context.Context, bool) {
 	}
 	return j.ctx, true
 }
+
+// Deliver streams the agent response for the claimed job id back to the waiting request.
 func (b *Broker) Deliver(ctx context.Context, node, id string, status int, contentType string, body io.Reader) error {
 	if status < 100 || status > 599 {
 		return errors.New("invalid response status")
@@ -242,6 +253,8 @@ func (b *Broker) Deliver(ctx context.Context, node, id string, status int, conte
 	j.writer.CloseWithError(err)
 	return err
 }
+
+// CancelNode fails all pending and claimed jobs of node.
 func (b *Broker) CancelNode(node string) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -251,6 +264,8 @@ func (b *Broker) CancelNode(node string) {
 		}
 	}
 }
+
+// Close cancels all outstanding jobs.
 func (b *Broker) Close() {
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -259,8 +274,10 @@ func (b *Broker) Close() {
 	}
 }
 
+// PollTimeout is the long-poll duration the control endpoint grants one Poll call.
 const PollTimeout = 15 * time.Second
 
+// Online reports whether node polled within the last 20 seconds.
 func (b *Broker) Online(node string) bool {
 	b.mu.Lock()
 	defer b.mu.Unlock()

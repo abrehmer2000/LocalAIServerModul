@@ -3,6 +3,7 @@ package event
 
 import "context"
 
+// Event carries the metadata of one request for audit and logs; it never holds content.
 type Event struct {
 	Actor            string `json:"actor,omitempty"`
 	RequestID        string `json:"request_id,omitempty"`
@@ -21,7 +22,10 @@ type Event struct {
 
 type contextKey struct{}
 
+// WithContext returns ctx carrying e.
 func WithContext(ctx context.Context, e Event) context.Context {
 	return context.WithValue(ctx, contextKey{}, e)
 }
+
+// FromContext returns the Event stored in ctx, or the zero Event.
 func FromContext(ctx context.Context) Event { e, _ := ctx.Value(contextKey{}).(Event); return e }

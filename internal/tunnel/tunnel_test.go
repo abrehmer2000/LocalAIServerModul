@@ -69,6 +69,24 @@ func TestStreamingOwnershipAndCancellation(t *testing.T) {
 	}
 }
 
+// waitJobs blocks until n jobs are registered; the deadline only bounds a hung test.
+func waitJobs(t *testing.T, b *Broker, n int) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		b.mu.Lock()
+		got := len(b.jobs)
+		b.mu.Unlock()
+		if got >= n {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("jobs not queued: %d of %d", got, n)
+		}
+		time.Sleep(time.Millisecond)
+	}
+}
+
 func roundTripAsync(b *Broker, node string) chan error {
 	res := make(chan error, 1)
 	req, _ := http.NewRequest("POST", "https://agent.invalid/v1/chat/completions", strings.NewReader(`{}`))
@@ -87,12 +105,12 @@ func TestCancelNodeFailsPendingAndPickedUpJobs(t *testing.T) {
 	defer b.Close()
 	pending := roundTripAsync(b, "n")
 	pickedUp := roundTripAsync(b, "n")
+	waitJobs(t, b, 2)
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	if _, err := b.Poll(ctx, "n"); err != nil { // claims one job, delivers nothing
 		t.Fatal(err)
 	}
-	time.Sleep(20 * time.Millisecond)
 	b.CancelNode("n")
 	for i, c := range []chan error{pending, pickedUp} {
 		select {

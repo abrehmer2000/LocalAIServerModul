@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"localaiserver/internal/config"
+	"runtime"
 	"sync"
 	"testing"
 	"time"
@@ -20,15 +21,21 @@ func newQ(t *testing.T, capacity, maxQ int) *Pool {
 	return p
 }
 
+// eventually polls cond until it holds; the deadline only bounds a hung test, never orders events.
+func eventually(t *testing.T, what string, cond func() bool) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for !cond() {
+		if time.Now().After(deadline) {
+			t.Fatalf("timeout waiting for %s", what)
+		}
+		time.Sleep(time.Millisecond)
+	}
+}
+
 func waitQueued(t *testing.T, p *Pool, n int) {
 	t.Helper()
-	for i := 0; i < 600; i++ {
-		if p.Snapshot()[0].Queued == n {
-			return
-		}
-		time.Sleep(5 * time.Millisecond)
-	}
-	t.Fatalf("queued != %d: %+v", n, p.Snapshot())
+	eventually(t, fmt.Sprintf("%d queued waiters", n), func() bool { return p.Snapshot()[0].Queued == n })
 }
 
 func TestAcquireWaitManyWaiters(t *testing.T) {
@@ -49,7 +56,7 @@ func TestAcquireWaitManyWaiters(t *testing.T) {
 			cur++
 			peak = max(peak, cur)
 			mu.Unlock()
-			time.Sleep(time.Millisecond)
+			runtime.Gosched() // lets other holders overlap so peak concurrency is observable
 			mu.Lock()
 			cur--
 			done++
@@ -154,13 +161,10 @@ func TestCancelledWaiterLeaksNothing(t *testing.T) {
 			rel(OutcomeOK)
 		}
 		cc()
-		deadline := time.Now().Add(2 * time.Second)
-		for s := p.Snapshot()[0]; s.Active != 0 || s.Queued != 0; s = p.Snapshot()[0] {
-			if time.Now().After(deadline) {
-				t.Fatalf("iteration %d leak: %+v", i, s)
-			}
-			time.Sleep(time.Millisecond)
-		}
+		eventually(t, fmt.Sprintf("iteration %d to drain", i), func() bool {
+			s := p.Snapshot()[0]
+			return s.Active == 0 && s.Queued == 0
+		})
 	}
 }
 
