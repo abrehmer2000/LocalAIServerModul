@@ -179,8 +179,39 @@ jobs:
           name: macos-pkg
           path: dist/*.pkg
 
+  deb-smoke:
+    needs: [linux]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: linux-packages
+          path: dist
+      - name: Install the .deb in a systemd container
+        run: |
+          docker run -d --name smoke --privileged --cgroupns=host -v /sys/fs/cgroup:/sys/fs/cgroup:rw \
+            -v "$PWD/dist:/dist:ro" jrei/systemd-debian:12
+          for i in $(seq 30); do
+            docker exec smoke systemctl is-system-running 2>/dev/null | grep -Eq 'running|degraded' && break
+            sleep 2
+          done
+          docker exec smoke sh -c 'dpkg -i /dist/ki-basis_*_amd64.deb'
+      - name: Zentrale is active and healthy
+        run: |
+          docker exec smoke systemctl is-active ki-basis-zentrale
+          for i in $(seq 30); do
+            docker exec smoke sh -c 'command -v curl >/dev/null || (apt-get update -qq && apt-get install -y -qq curl >/dev/null)'
+            docker exec smoke curl -fsS http://127.0.0.1:3000/healthz && exit 0
+            sleep 2
+          done
+          docker exec smoke journalctl -u ki-basis-zentrale --no-pager | tail -50
+          exit 1
+      - name: Agent unit loads without a missing group
+        run: |
+          docker exec smoke sh -c 'systemctl start ki-basis-agent && sleep 3 && systemctl is-active ki-basis-agent'
+
   publish:
-    needs: [linux, windows, macos]
+    needs: [linux, windows, macos, deb-smoke]
     runs-on: ubuntu-latest
     permissions:
       contents: write

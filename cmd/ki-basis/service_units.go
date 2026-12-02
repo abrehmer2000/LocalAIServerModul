@@ -31,12 +31,12 @@ func agentExecPrefix(executable, dir string) string {
 	return "ExecStart=" + systemdQuote(executable) + " agent-ui --dir " + systemdQuote(dir) + " --port "
 }
 
-// agentUnit renders the agent unit; packaged adds the dedicated service user and GPU groups
+// agentUnit renders the agent unit; packaged adds the dedicated service user; GPU groups come from a drop-in
 // (the setup-written variant keeps running as root for existing installations).
 func agentUnit(executable, dir string, port int, packaged bool) string {
 	identity := ""
 	if packaged {
-		identity = "User=" + serviceUser + "\nGroup=" + serviceUser + "\nSupplementaryGroups=video render\nStateDirectory=ki-basis\n" +
+		identity = "User=" + serviceUser + "\nGroup=" + serviceUser + "\nStateDirectory=ki-basis\n" +
 			"NoNewPrivileges=true\nPrivateTmp=true\n"
 	}
 	return fmt.Sprintf(unitMarker+"[Unit]\nDescription=KI-Basis model agent\nWants=network-online.target\nAfter=network-online.target\n"+

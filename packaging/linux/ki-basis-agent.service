@@ -7,7 +7,6 @@ After=network-online.target
 Type=simple
 User=ki-basis
 Group=ki-basis
-SupplementaryGroups=video render
 StateDirectory=ki-basis
 NoNewPrivileges=true
 PrivateTmp=true

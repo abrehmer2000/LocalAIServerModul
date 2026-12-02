@@ -2,6 +2,6 @@
 Type=Application
 Name=KI-Basis Server hinzufügen
 Comment=Set up this computer as a KI-Basis model server
-Exec=ki-basis agent-ui
+Exec=ki-basis open --agent
 Terminal=false
 Categories=Network;

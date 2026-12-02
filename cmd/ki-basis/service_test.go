@@ -83,8 +83,8 @@ func TestUnitText(t *testing.T) {
 	if strings.Contains(legacy, "User=") || !strings.Contains(legacy, agentExecPrefix("/x/ki-basis", "/d")+"3100") {
 		t.Fatal("legacy agent unit changed shape")
 	}
-	if !strings.Contains(agentUnit("/x", "/d", 3100, true), "SupplementaryGroups=video render") {
-		t.Fatal("packaged agent unit lacks GPU groups")
+	if strings.Contains(agentUnit("/x", "/d", 3100, true), "SupplementaryGroups") {
+		t.Fatal("packaged agent unit must leave GPU groups to the drop-in")
 	}
 }
 

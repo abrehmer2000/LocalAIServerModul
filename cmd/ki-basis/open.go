@@ -13,24 +13,59 @@ import (
 	"strings"
 )
 
-// openCommand opens the loopback dashboard of the installed Zentrale.
+// openCommand opens the loopback dashboard of the installed Zentrale (or, with --agent, the setup page of the
+// agent service) through a one-time local login link; credentials the user cannot read come from an elevated helper.
 func openCommand(args []string) error {
 	flags := flag.NewFlagSet("open", flag.ContinueOnError)
-	dir := flags.String("dir", "", "Zentrale data directory (default: OS service directory)")
+	dir := flags.String("dir", "", "data directory (default: OS service directory)")
 	printOnly := flags.Bool("print", false, "print the address instead of opening a browser")
+	agentRole := flags.Bool("agent", false, "open the agent setup instead of the dashboard")
+	grant := flags.Bool("grant-json", false, "internal: print the login target as JSON (needs administrator rights)")
 	if err := flags.Parse(args); err != nil {
 		return err
 	}
-	if *dir == "" {
-		*dir = defaultZentraleDir()
+	role := roleZentrale
+	if *agentRole {
+		role = roleAgent
 	}
-	address := dashboardURL(*dir)
+	if *dir == "" {
+		*dir = defaultOpenDir(role)
+	}
+	if *grant {
+		return printGrant(os.Stdout, role, *dir)
+	}
 	if *printOnly {
-		_, err := fmt.Fprintln(os.Stdout, strings.SplitN(address, "#", 2)[0])
+		_, err := fmt.Fprintln(os.Stdout, strings.SplitN(localTarget(role, *dir), "#", 2)[0])
 		return err
 	}
-	openBrowser(address)
-	return nil
+	target := localTarget(role, *dir)
+	if !strings.Contains(target, "#") {
+		elevated, err := elevatedTarget(role, *dir)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "Anmeldung ohne Administratorrechte nicht möglich:", err)
+		} else {
+			target = elevated
+		}
+	}
+	return serveLoginRelay(target, openBrowser)
+}
+
+func defaultOpenDir(role string) string {
+	if role == roleAgent {
+		return defaultDataDir(roleAgent)
+	}
+	return defaultZentraleDir()
+}
+
+// localTarget returns the address with credentials when the current user may read them, else the bare address.
+func localTarget(role, dir string) string {
+	if role == roleAgent {
+		if link, ok := reuseSetupSession(dir); ok {
+			return link
+		}
+		return "http://127.0.0.1:" + strconv.Itoa(defaultAgentPort)
+	}
+	return dashboardURL(dir)
 }
 
 // defaultZentraleDir prefers the service directory and falls back to a quickstart directory.
