@@ -8,7 +8,11 @@ import (
 
 func TestArgs(t *testing.T) {
 	th := strconv.Itoa(PhysicalCores())
+	var baseCR func(cr, ctx, par string, fa bool, kv string, tail ...string) []string
 	base := func(ctx, par string, fa bool, kv string, tail ...string) []string {
+		return baseCR("256", ctx, par, fa, kv, tail...)
+	}
+	baseCR = func(cr, ctx, par string, fa bool, kv string, tail ...string) []string {
 		a := []string{
 			"--model",
 			"m.gguf",
@@ -23,6 +27,9 @@ func TestArgs(t *testing.T) {
 			"--parallel",
 			par,
 			"--kv-unified",
+		}
+		if cr != "" {
+			a = append(a, "--cache-reuse", cr)
 		}
 		if fa {
 			a = append(a, "-fa", "on")
@@ -42,6 +49,8 @@ func TestArgs(t *testing.T) {
 		{"clamp high", Profile{Slots: 100, CtxPerSlot: 999999}, base("1048576", "64", false, "q8_0", "--fit", "on")},
 		{"cpu", Profile{GPU: "cpu", FlashAttn: true}, base("8192", "1", true, "q8_0", "--n-gpu-layers", "0", "--fit", "off")},
 		{"bad kv", Profile{KVCacheType: "zzz"}, base("8192", "1", false, "q8_0", "--fit", "on")},
+		{"reuse custom", Profile{CacheReuse: 64}, baseCR("64", "8192", "1", false, "q8_0", "--fit", "on")},
+		{"reuse off", Profile{CacheReuse: -1}, baseCR("", "8192", "1", false, "q8_0", "--fit", "on")},
 		{"f16 moe", Profile{KVCacheType: "f16", CPUMoE: 6}, base("8192", "1", false, "f16", "--fit", "on", "--n-cpu-moe", "6")},
 	}
 	for _, tc := range tests {

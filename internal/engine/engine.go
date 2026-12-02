@@ -29,6 +29,10 @@ type Profile struct {
 	FlashAttn   bool   // -fa on
 	CPUMoE      int    // optional --n-cpu-moe override; 0 = let --fit decide
 
+	// CacheReuse is llama-server --cache-reuse: min chunk size (tokens) for
+	// reusing KV chunks of shifted prompt prefixes. 0 = default 256; negative = disabled.
+	CacheReuse int
+
 	Device string // optional llama.cpp --device (e.g. "CUDA1") pinning the process to one GPU
 
 	// Informational, set by Auto; ignored by Args.
@@ -73,6 +77,9 @@ func Defaults(p Profile) Profile {
 	default:
 		p.KVCacheType = "q8_0"
 	}
+	if p.CacheReuse == 0 {
+		p.CacheReuse = 256
+	}
 	if p.CPUMoE < 0 {
 		p.CPUMoE = 0
 	}
@@ -102,6 +109,9 @@ func Args(p Profile, model, alias, host, port string) []string {
 	}
 	a := []string{"--model", model, "--alias", alias, "--host", host, "--port", port,
 		"--ctx-size", strconv.Itoa(ctx), "--parallel", strconv.Itoa(p.Slots), "--kv-unified"}
+	if p.CacheReuse > 0 {
+		a = append(a, "--cache-reuse", strconv.Itoa(p.CacheReuse))
+	}
 	if p.FlashAttn {
 		a = append(a, "-fa", "on")
 	}
