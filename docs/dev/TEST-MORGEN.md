@@ -1,5 +1,7 @@
 # Begleiteter Test nach der Stabilisierung
 
+> Verlaufsdokument für Entwickler, nicht Teil der ausgelieferten Dokumentation und nicht fortgeschrieben. Aktueller Stand: [BETRIEB.md](../../BETRIEB.md), [CHANGELOG.md](../../CHANGELOG.md).
+
 ## Vorbereiten
 
 1. Das neue vollständige Manager-Paket aus dem aktuellen GitHub-Stand verwenden.

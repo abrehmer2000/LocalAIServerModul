@@ -15,12 +15,12 @@ Zwei Gruppen: Fehler, die API-Clients vom Gateway erhalten, und Fehlercodes, die
 
 | Status | `code` | Ursache | Maßnahme des Betreibers |
 |---|---|---|---|
-| 401 | `invalid_api_key` | `Authorization: Bearer <key>` fehlt oder der Key ist nicht in `keys`. Andere Header (`x-api-key`) werden nicht ausgewertet. | Key prüfen; bei Claude Code `ANTHROPIC_AUTH_TOKEN` statt `ANTHROPIC_API_KEY` setzen. Neuen Key mit `keygen` erzeugen und den Hash eintragen. |
-| 400 | `invalid_user_id` | `X-User-ID` fehlt, ist mehrfach gesetzt oder hat ein ungültiges Format (1–128 Zeichen: Buchstaben, Ziffern, `._:-`; Beginn mit Buchstabe oder Ziffer). | Client so konfigurieren, dass genau ein gültiger Header gesendet wird. |
+| 401 | `invalid_api_key` | `Authorization: Bearer <key>` fehlt oder der Key ist nicht in `keys`. Andere Header (`x-api-key`) werden nicht ausgewertet. | Key prüfen; bei Claude Code `ANTHROPIC_AUTH_TOKEN` statt `ANTHROPIC_API_KEY` setzen. Neuen Schlüssel im Dashboard (Bereich „API-Schlüssel“) erzeugen; bei Konfigurationsdatei-Betrieb mit `keygen` und Hash. |
+| 400 | `invalid_user_id` | `X-User-ID` ist mehrfach gesetzt oder hat ein ungültiges Format (1–128 Zeichen: Buchstaben, Ziffern, `._:-`; Beginn mit Buchstabe oder Ziffer). Der Header ist optional; ein leerer Header gilt als nicht gesetzt. | Genau einen gültigen Header senden oder ihn weglassen. Die Identität im Audit ist der Besitzer des Schlüssels. |
 | 415 | `invalid_content_type` | `Content-Type` ist nicht `application/json`. | Client korrigieren. |
 | 400 | `invalid_request` | Unbekannte Felder, ungültige Werte, nicht unterstützte Inhalte (Bilder, Dokumentblöcke), `n` ungleich 1, Ausgabelimit außerhalb von `max_output_tokens`, ungültige Tool-Definition. Auch ein von der Engine mit 400 abgelehnter Request, der kein Kontextproblem ist. | Anfrage prüfen. Die Meldung nennt bewusst keine Details; Gründe zeigt eine Probeanfrage mit minimalem Body. |
-| 413 | `invalid_request` | Body größer als `max_body_bytes`. | `max_body_bytes` erhöhen (Maximum 16 MiB) oder den Client Kontext verkleinern lassen. Für Claude Code siehe [README.md](README.md#claude-code-anbinden). |
-| 400 | `user_mismatch` | Nur `/v1/chat/completions`: das Body-Feld `user` weicht von `X-User-ID` ab. | Feld `user` weglassen oder identisch setzen. |
+| 413 | `invalid_request` | Body größer als `max_body_bytes`. | `max_body_bytes` erhöhen (Maximum 16 MiB) oder den Client Kontext verkleinern lassen. Für Claude Code siehe [README.md](README.md#claude-code-verbinden). |
+| 400 | `user_mismatch` | Nur `/v1/chat/completions`: das Body-Feld `user` weicht vom gesetzten `X-User-ID` ab. | Feld `user` weglassen oder identisch setzen. |
 | 404 | `model_not_found` | Der Modellalias existiert nicht (weder statisch noch von einem Agenten). | `GET /v1/models` prüfen; Alias in Client und Konfiguration abgleichen. |
 | 404 | `not_found` | Unbekannter Endpunkt. | Nur die dokumentierten Endpunkte verwenden. |
 | 404 | `not_supported` | `POST /v1/messages/count_tokens` ist nicht implementiert (Antwort im Anthropic-Format). Claude Code kommt ohne diesen Endpunkt aus. | Keine. |
@@ -38,7 +38,7 @@ Zwei Gruppen: Fehler, die API-Clients vom Gateway erhalten, und Fehlercodes, die
 | 502 | `stream_interrupted` | Der Upstream-Stream brach nach Antwortbeginn ab, lieferte ungültige Ereignisse oder 60 Sekunden keine Daten. Im Stream erscheint ein Fehlerereignis ohne `[DONE]`. | Der Client muss die Anfrage neu stellen; es gibt keine automatische Wiederholung. Bei Wiederholung die Engine-Leistung prüfen. |
 | 504 | `timeout_or_cancelled` | `timeout_seconds` überschritten oder Abbruch, bevor die Engine antwortete. | Auf CPU: `timeout_seconds` erhöhen, kleineren Kontext verwenden oder einen GPU-Knoten ergänzen. |
 | 500 | `internal_error` | Die Upstream-Anfrage konnte nicht aufgebaut werden. | Fehler melden. |
-| 403 | `admin_required` | Nur `/admin/…`: der Key hat keine Administratorrechte. | Administratorzugang mit `admin-key` erzeugen. |
+| 403 | `admin_required` | Nur `/admin/…`: der Key hat keine Administratorrechte. | Mit einem Administratorschlüssel anmelden (Dashboard „API-Schlüssel“, oder lokal `ki-basis admin-key --config … --out …`). |
 | 403 | `cross_site_request` | Nur `/admin/…`: schreibende Anfrage mit `Sec-Fetch-Site: cross-site`. | Das Dashboard nur direkt (same-origin) verwenden. |
 
 ### Wiederholen: 429 oder 503?
@@ -58,14 +58,20 @@ Der Agent meldet feste Kennungen, nie rohen Engine- oder Download-Text. Sie steh
 | `download_stalled` | Seit 2 Minuten kam kein Byte an; der Download wird erneut versucht und endet bei Erfolglosigkeit mit diesem Code. | Bandbreite und Proxy prüfen, wiederholen. |
 | `disk_full` | Zu wenig freier Plattenplatz oder das Datenverzeichnis ist nicht beschreibbar. | Platz schaffen (Modellgröße plus Reserve), Verzeichnisrechte prüfen. |
 | `hash_mismatch` | SHA-256 oder Größe der Datei stimmt nicht mit dem Katalogeintrag überein; die Datei wird nicht aktiviert. Gilt auch für eine eingetragene vorhandene GGUF-Datei. | Datei neu herunterladen beziehungsweise die richtige Datei eintragen. |
-| `engine_missing` | `llama-server` wurde nicht gefunden oder ist nicht konfiguriert. Wird nach dem ersten Versuch gemeldet. | Laufzeit im lokalen Agenten einrichten ([DASHBOARD-SETUP.md](DASHBOARD-SETUP.md)); Pfad prüfen. |
+| `engine_missing` | `llama-server` wurde nicht gefunden oder ist nicht konfiguriert. Wird nach dem ersten Versuch gemeldet. Mit dem Agentenfenster wird die Laufzeit normalerweise automatisch geladen; der Code bleibt vor allem bei CLI-Betrieb ohne `--engine-binary` und bei einer ungültigen manuellen Laufzeit. | Laufzeit im Agentenfenster importieren oder `--engine-binary` setzen ([BETRIEB.md](BETRIEB.md#laufzeiten-llamacpp)). |
+| `runtime_unsupported` | Für Betriebssystem, Architektur und Grafikkarte gibt es keinen festgelegten llama.cpp-Build in der Allowlist. | Laufzeit manuell importieren ([BETRIEB.md](BETRIEB.md#laufzeiten-llamacpp)). |
+| `runtime_download_failed` | Download oder Entpacken der Laufzeit ist fehlgeschlagen. | Ausgehendes HTTPS zu `github.com`, `objects.githubusercontent.com` und `release-assets.githubusercontent.com` freigeben, Aktion wiederholen; sonst Laufzeit manuell importieren. |
+| `runtime_hash_mismatch` | Die geladene Laufzeit stimmt nicht mit der fest hinterlegten SHA-256 überein; sie wird nicht verwendet. | Wiederholen; bleibt es dabei, Proxy auf veränderte Downloads prüfen und die Laufzeit manuell importieren. |
 | `engine_too_old` | `llama-server` hat einen Startparameter abgelehnt. Wird sofort gemeldet, ohne Neustartversuche. | llama.cpp ab Build b8000 oder Version 1.0.0 verwenden. |
 | `engine_out_of_memory` | Modell oder Kontext passen nicht in den Speicher (Meldungen wie „out of memory“, „failed to allocate“, `cudaMalloc failed`). Es wird bis zum Limit neu versucht. | Kontext pro Slot oder Slots verringern, kleineres Modell wählen, mehr RAM/VRAM bereitstellen. |
 | `model_load_failed` | `llama-server` konnte die Modelldatei nicht laden. Wird sofort gemeldet. | Datei und Engine-Version prüfen; die Architektur muss von der Engine unterstützt werden. |
 | `engine_failed` | Die Engine stürzte fünfmal hintereinander aus unbekanntem Grund ab (Wartezeit 1, 2, 4, 8 s; ein Lauf über 10 Minuten setzt den Zähler zurück). | Die Engine-Ausgabe wird nicht gespeichert. Engine manuell mit denselben Parametern starten und die Meldung lesen; Speicher und Treiber prüfen. |
 | `external_engine_running` | Einer der Instanz-Ports (Engine-Port plus 0 bis Instanzen minus 1) wird von einem fremden Prozess belegt. | Fremden Prozess beenden oder einen anderen Engine-Port wählen. |
-| `invalid_model` | Der Modellauftrag passt nicht zum Katalog oder zum Alias des Knotens. | Katalog von Zentrale und Agent abgleichen (`--catalog`, [README.md](README.md#weitere-modelle-modellklassen)). |
+| `invalid_model` | Der Modellauftrag passt nicht zum Katalog oder zum Alias des Knotens. | Katalog von Zentrale und Agent abgleichen (`--catalog`, [README.md](BETRIEB.md#weitere-modelle-modellklassen)). |
 | `model_not_downloaded` | Reserviert; der Agent meldet diesen Code derzeit nicht. | – |
+| `unknown_error` | Die Zentrale kennt den gemeldeten Fehlercode nicht (neuerer Agent) und ersetzt ihn durch diesen Wert. Der Knoten bleibt nutzbar. | Zentrale auf die Version der Agenten aktualisieren ([UPGRADE.md](UPGRADE.md)). |
+
+Zustand `runtime_downloading` (kein Fehler): Der Agent lädt gerade die Laufzeit; das Dashboard zeigt den Fortschritt. Unbekannte Zustände und Backends eines neueren Agenten werden von der Zentrale toleriert und leer beziehungsweise als unbekannt gemeldet.
 
 Hinweise:
 
@@ -75,3 +81,18 @@ Hinweise:
 ## 3. Verwaltungsfehler (Dashboard, `/admin/…`)
 
 Verwaltungsaktionen liefern `{"error": …}` mit Codes wie `gateway_certificate_host_mismatch`, `node_or_revision_conflict`, `enrollment_not_created`, `catalog_unreachable`, `catalog_access_required`, `outbound_agent_required`, `model_not_in_catalog`, `node_not_ready_or_busy`, `node_test_no_complete_answer` und `model_hash_conflict`. Das Dashboard übersetzt sie in Klartext; die Maßnahme steht in der angezeigten Meldung.
+
+Zusätzlich für Schlüssel und Netzwerk:
+
+| Status | `error` | Ursache | Maßnahme |
+|---|---|---|---|
+| 409 | `key_managed_by_config` | Der Schlüssel stammt aus der Konfigurationsdatei und ist im Dashboard nicht widerrufbar. | Schlüssel in der Konfiguration entfernen oder einen neuen Schlüssel im Dashboard anlegen. |
+| 409 | `last_admin_key` | Der letzte Administratorschlüssel kann nicht widerrufen werden. | Zuerst einen weiteren Administratorschlüssel anlegen. |
+| 404 | `key_not_found` | Schlüssel unbekannt oder bereits widerrufen. | Liste aktualisieren. |
+| 400 | `invalid_key_request` | Besitzer ungültig (1–128 Zeichen: Buchstaben, Ziffern, `._:-`). | Besitzer korrigieren. |
+| 409 | `managed_by_config_file` | Die Netzwerkfreigabe lässt sich nur in der verwalteten Installation per Dashboard ändern; hier steuert die Konfigurationsdatei den Listener. | `listen` in der Konfiguration ändern ([BETRIEB.md](BETRIEB.md#netzwerk-freigeben)). |
+| 400 | `invalid_network_settings` | Kein Host angegeben, ungültiger Host oder Port außerhalb 1–65535. | Eingabe korrigieren. |
+| 409 | `port_in_use` | Der gewählte Port ist belegt. | Anderen Port wählen. |
+| 500 | `network_change_failed` | Die Änderung konnte nicht angewendet werden. | Zentrale-Log prüfen; die bisherigen Einstellungen bleiben bestehen. |
+
+Fehler beim Importieren einer Laufzeit im Agentenfenster: `runtime_too_old` (llama.cpp älter als Build b8000), `runtime_archive_invalid`, `runtime_upload_failed`, `runtime_archive_format`, `runtime_archive_too_large`, `runtime_archive_ambiguous`, `runtime_archive_links_not_supported`, `runtime_archive_unresolved_link` und `unsafe_runtime_archive`. Sie bedeuten, dass das gewählte ZIP/TAR.GZ keine einzelne, sichere, ausreichend neue `llama-server`-Laufzeit enthält.

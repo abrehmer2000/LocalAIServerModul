@@ -28,4 +28,6 @@ Diese Begriffe werden in allen Betriebsdokumenten einheitlich verwendet.
 | **KV-Cache** | Zwischenspeicher der Engine pro Token des Kontexts. Er bestimmt den Speicherbedarf zusammen mit Slots × Kontext pro Slot. |
 | **Hysterese** | Der Agent reagiert auf geänderte Hardware erst nach zwei gleichen Messungen im Abstand von 60 Sekunden. |
 | **Audit** | Die hash-verkettete SQLite-Ereignisliste der Zentrale. Sie enthält Metadaten, keine Inhalte. |
-| **Benutzer-ID** | Der pseudonyme Header `X-User-ID`. Er ist Pflicht und wird von der Kundenanwendung gesetzt; das Gateway prüft nur das Format. |
+| **Unter-Benutzer** | Der optionale pseudonyme Header `X-User-ID`. Er benennt einen Endnutzer hinter einem Schlüssel; das Gateway prüft nur das Format. Im Audit steht er als `sub_user`. |
+| **Key-Inhaber** | Der Besitzer eines API-Schlüssels. Er ist die Identität einer Anfrage und steht im Audit als `user_id`. |
+| **Laufzeit** | Das Inferenzprogramm `llama-server` (llama.cpp), das der Agent selbst herunterlädt oder das manuell importiert wird. Nicht zu verwechseln mit der Engine als laufendem Prozess. |

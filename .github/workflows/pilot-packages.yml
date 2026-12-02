@@ -15,7 +15,7 @@ jobs:
           cache: true
       - name: Build pilot packages
         env:
-          DOCS: "README.md BETRIEB.md FEHLERCODES.md UPGRADE.md FIRST-SERVER.md AGENT-SETUP.md DASHBOARD-SETUP.md SETUP-ASSISTENT.md"
+          DOCS: "README.md BETRIEB.md FEHLERCODES.md UPGRADE.md GLOSSAR.md"
         run: |
           go mod download
           mkdir -p work/pilot

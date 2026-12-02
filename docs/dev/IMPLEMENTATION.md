@@ -1,5 +1,7 @@
 # Implementierungsstand und nächste Schritte
 
+> Verlaufsdokument für Entwickler, nicht Teil der ausgelieferten Dokumentation und nicht fortgeschrieben. Aktueller Stand: [BETRIEB.md](../../BETRIEB.md), [CHANGELOG.md](../../CHANGELOG.md).
+
 ## Architekturentscheidungen
 
 - Go für Gateway und später Agent, SQLite (modernc, ohne CGO) für lokale Speicherung.

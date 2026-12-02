@@ -1,5 +1,7 @@
 # Funktionstest auf Linux und Windows, CPU und GPU
 
+> Verlaufsdokument für Entwickler, nicht Teil der ausgelieferten Dokumentation und nicht fortgeschrieben. Aktueller Stand: [BETRIEB.md](../../BETRIEB.md), [CHANGELOG.md](../../CHANGELOG.md).
+
 Stand: Entwicklungsbuild für einen technischen Pilot. Linux/CPU ist mit echten Modellen getestet;
 Windows ist bisher cross-kompiliert. GPU-Treiber, GPU-Ausführung und Windows-Laufzeit werden mit diesem Pilot erstmals geprüft.
 
@@ -8,7 +10,7 @@ Windows ist bisher cross-kompiliert. GPU-Treiber, GPU-Ausführung und Windows-La
 - Linux amd64: `bin/ki-basis`
 - Windows amd64: `bin/ki-basis.exe`
 - Gateway-Konfiguration: `examples/config-agents.json`
-- Einrichtung und Join: `AGENT-SETUP.md`
+- Einrichtung und Join: [BETRIEB.md, Anhang „Ohne GUI“](../../BETRIEB.md#anhang-ohne-gui)
 
 Die KI-Basis-Binaries enthalten Gateway, Agent und Statusoberfläche.
 llama-server und Modellgewichte werden separat bereitgestellt. Es gibt noch keinen Dienstinstaller.
@@ -78,7 +80,7 @@ Der Alias muss exakt `gemma-4-26b-a4b` lauten.
 
 ## Gateway und Agent anbinden
 
-Gateway und CA einmalig nach `AGENT-SETUP.md` einrichten. Für jeden Modellserver eine eigene Knoten-ID und HTTPS-Adresse vergeben.
+Gateway und CA einmalig nach [BETRIEB.md, Anhang „Ohne GUI“](../../BETRIEB.md#anhang-ohne-gui) einrichten. Für jeden Modellserver eine eigene Knoten-ID und HTTPS-Adresse vergeben.
 `join-token` verwendet nun standardmäßig den Modellalias `gemma-4-26b-a4b`.
 Bei Replikaten Gewichtsdatei, Quantisierung und Engine-Version in derselben Revision dokumentieren.
 

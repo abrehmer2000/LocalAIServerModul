@@ -1,5 +1,7 @@
 # Kleiner, belastbarer Produktivumfang
 
+> Verlaufsdokument für Entwickler, nicht Teil der ausgelieferten Dokumentation und nicht fortgeschrieben. Aktueller Stand: [BETRIEB.md](../../BETRIEB.md), [CHANGELOG.md](../../CHANGELOG.md).
+
 > **Umfang erweitert am 01.12.2026.** Der ursprünglich eingefrorene Kern ist um folgende Punkte gewachsen; die Abnahmekriterien unten gelten unverändert auch für sie:
 >
 > - Tool-Calling in `/v1/chat/completions` und die Anthropic Messages API `/v1/messages` (für Claude Code), ohne `count_tokens`.
@@ -8,7 +10,7 @@
 > - Gemma-4-Familie im Katalog, Modellklassen und eigene Einträge über `catalog.local.json`.
 > - Diagnosecodes für Engine- und Download-Fehler, geordnetes Beenden der Zentrale, sofort wirksamer Widerruf.
 >
-> Weiterhin außerhalb des Umfangs: Embeddings, Bild- und Dokumenteingaben, Benutzerkontenplattform, Cloud-Verträge, Kubernetes-Steuerung, automatische Treiberinstallation. Verhaltensänderungen im Einzelnen: [CHANGELOG.md](CHANGELOG.md).
+> Weiterhin außerhalb des Umfangs: Embeddings, Bild- und Dokumenteingaben, Benutzerkontenplattform, Cloud-Verträge, Kubernetes-Steuerung, automatische Treiberinstallation. Verhaltensänderungen im Einzelnen: [CHANGELOG.md](../../CHANGELOG.md).
 
 ## Produktgrenze
 

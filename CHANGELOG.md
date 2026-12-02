@@ -2,7 +2,24 @@
 
 Verhaltensänderungen seit Commit `84cc728` (Stand 01.12.2026). Das Umstellen einer bestehenden Installation beschreibt [UPGRADE.md](UPGRADE.md). Fehlerbedeutungen: [FEHLERCODES.md](FEHLERCODES.md). Begriffe: [GLOSSAR.md](GLOSSAR.md).
 
-## Inkompatible oder spürbare Änderungen
+## Phase 1 (Stand 02.12.2026)
+
+Für Betreiber, die nicht am Terminal arbeiten wollen: die Dinge, die bisher von Hand erledigt wurden, laufen jetzt im Dashboard. Umstellung: [UPGRADE.md](UPGRADE.md#von-phase-0-auf-phase-1-datenbank-schema-v4).
+
+- **Laufzeit-Download**: Der Agent lädt `llama-server` (llama.cpp b12900, feste SHA-256, nur `github.com`, `objects.githubusercontent.com`, `release-assets.githubusercontent.com`) selbst. Linux mit NVIDIA oder AMD erhält den Vulkan-Build, weil llama.cpp für Linux keine fertigen CUDA- oder ROCm-Archive liefert; ROCm bleibt ein manueller Import. Neuer Zustand `runtime_downloading`, neue Codes `runtime_unsupported`, `runtime_download_failed`, `runtime_hash_mismatch`. Manuell importierte Laufzeiten werden nie ersetzt. ([BETRIEB.md](BETRIEB.md#laufzeiten-llamacpp))
+- **API-Schlüssel im Dashboard** (Datenbank, nur Hash): Besitzer je Schlüssel, Widerruf, Administrator- und Anwendungsschlüssel. Die Identität ist an den Schlüssel gebunden: `user_id` im Audit ist der Besitzer; `X-User-ID` ist **optional** und erscheint als `sub_user`. Neue Codes `key_managed_by_config`, `last_admin_key`. Das Dashboard-Feld „Benutzer-ID“ ist optional. ([BETRIEB.md](BETRIEB.md#api-schlüssel-und-identität))
+- **Netzwerkfreigabe im Dashboard** (`POST /admin/settings/network`): Hosts, Port, neues Zertifikat, CA-Download. Die Firewall des Rechners müssen Sie selbst öffnen. Codes `port_in_use`, `managed_by_config_file`. ([BETRIEB.md](BETRIEB.md#netzwerk-freigeben))
+- **Panel „Claude Code verbinden“**: kopierfertige Einstellungen (`settings.json`, bash/zsh, PowerShell) und OpenAI-kompatible Vorlagen.
+- **Kapazität ändern** im Dashboard (`POST /admin/nodes/{id}/capacity`), wirksam mit dem nächsten Heartbeat; Audit `node.capacity_changed`.
+- **Dienste und Installer**: `ki-basis service install|uninstall zentrale|agent`, `ki-basis open`, Pakete (MSI, pkg, deb, rpm, tar.gz) aus `release.yml`. Signierung nur mit hinterlegten Geheimnissen (Liste in [BETRIEB.md](BETRIEB.md#dienste-und-installer)); sonst `-unsigned`. Übernahme eines `quickstart`-Verzeichnisses mit `--migrate-from`.
+- **`--cache-reuse 256`** bei jedem Engine-Start: Wiederverwendung von Prompt-Cache-Blöcken bei verschobenen Prompts.
+- **Schema v4** (Tabellen `api_keys`, `settings`). Kein Downgrade; vor der Migration entsteht `<Datenbank>.pre-v4.bak`. Sicherungen enthalten Schlüssel und Einstellungen.
+- **Tolerantes Lesen von Agentenberichten**: Die Zentrale ignoriert unbekannte Felder und bildet unbekannte Zustände, Fehlercodes (`unknown_error`) und Backends auf neutrale Werte ab. Die Reihenfolge Zentrale vor Agenten bleibt trotzdem nötig, weil ältere Zentralen streng prüfen.
+- **Dokumentation**: Ein Weg „Erste Schritte“ ohne Terminal in [README.md](README.md); Betriebshandbuch mit Anhang „Ohne GUI“ ersetzt `FIRST-SERVER.md`, `DASHBOARD-SETUP.md`, `SETUP-ASSISTENT.md`, `AGENT-SETUP.md`; Verlaufsdokumente liegen unter `docs/dev/`; neues Rezept `docs/open-webui.md`. Das macOS-Vorschaupaket und die Piloten-ZIPs enthalten nur noch die gepflegten Dokumente.
+
+## Seit Stand 84cc728
+
+### Inkompatible oder spürbare Änderungen
 
 - **`--context-size` gilt pro Slot** (`agent run`). Der Gesamtkontext der Engine ist Slots × Wert. Minimum 512, Maximum 131072. Vorher war es der Gesamtkontext, der sich auf die Slots verteilte.
 - **Auslastung führt nicht mehr zu 503 `model_busy`**, sondern zu Warten in der Warteschlange. Ist sie voll oder die Wartezeit abgelaufen, antwortet das Gateway mit **429 `model_busy`** und `Retry-After: 5`.
@@ -22,7 +39,7 @@ Verhaltensänderungen seit Commit `84cc728` (Stand 01.12.2026). Das Umstellen ei
 - **`/admin/metrics`** liefert Prometheus-Metriken (Anfragen, Dauer, Wartezeit, Tokens, Knoten); Beschreibung in [BETRIEB.md](BETRIEB.md#monitoring-adminmetrics).
 - **Engine-Plan**: Ist nur der Kontext pro Slot fest vorgegeben, werden die Slots dafür neu berechnet (mindestens 1). Das Dashboard wählt „Automatisch“ vor; die Modellempfehlung erscheint nur als Hinweis (neu: Option 16k).
 
-## Gateway und API
+### Gateway und API
 
 - **Faire Warteschlange** je Modell: Anfragen ohne freien Slot warten, statt sofort abgewiesen zu werden. Reihenfolge reihum über API-Keys, dann über `X-User-ID` des Keys; Anfragen derselben Gruppe FIFO. Anti-Verhungern: Wer mehr als 8-mal übergangen wurde oder länger als `min(10 s, queue_wait_seconds/4)` wartet, bekommt einen frei werdenden Knoten reserviert.
 - Neue Konfiguration: `queue_max` (Standard 256), `queue_max_per_key` (Standard `min(queue_max, max(4, queue_max/2))`: eine Anwendung darf höchstens die halbe Warteschlange belegen), `queue_wait_seconds` (Standard `min(120, timeout_seconds)`, darf `timeout_seconds` nicht überschreiten).
@@ -40,7 +57,7 @@ Verhaltensänderungen seit Commit `84cc728` (Stand 01.12.2026). Das Umstellen ei
 - Fehlerantworten auf `/v1/messages` folgen dem Anthropic-Format (siehe [FEHLERCODES.md](FEHLERCODES.md)).
 - Audit: neues Ereignis `node.capacity_changed` (Ergebnis `slots=<n>`), wenn sich die gemeldeten Slots eines Knotens ändern; Client-Abbrüche werden erfasst.
 
-## Agent und Engine
+### Agent und Engine
 
 - **Automatische Profile**: Aus RAM, VRAM, physischen Kernen und Modellgröße berechnet der Agent Slots und Kontext pro Slot; die Tabelle steht in [BETRIEB.md](BETRIEB.md#automatische-profile). Betreiber können Slots und Kontext im Dashboard überschreiben.
 - **Engine-Startparameter** (fest, ohne Shell): `--kv-unified`, `-fa on`, KV-Cache `q8_0` (`f16`, wenn die Kopfdimension nicht durch 32 teilbar ist), `--fit on` (GPU) beziehungsweise `--n-gpu-layers 0 --fit off` (CPU), `--threads`/`--threads-batch` = physische Kerne, `--jinja`, `--metrics`, optional `--n-cpu-moe` und `--device`.
@@ -53,13 +70,13 @@ Verhaltensänderungen seit Commit `84cc728` (Stand 01.12.2026). Das Umstellen ei
 - Der Agent meldet Slots, Kontext pro Slot, Backend, gemessene Token-Geschwindigkeit, Engine-Version, RAM, `constrained` (Profil wegen knappem Speicher verkleinert) und Zahl der Instanzen.
 - Gemeldete Slots über der Freigabe werden auf die Freigabe gekappt.
 
-## Katalog
+### Katalog
 
 - **Gemma-4-Familie** statt nur Gemma 4 26B A4B: `gemma-4-e2b`, `gemma-4-e4b`, `gemma-4-12b`, `gemma-4-26b-a4b` (Standard) in der Klasse `standard`, `gemma-4-31b` in der Klasse `gross`, jeweils aus Googles offiziellen QAT-Q4_0-GGUF-Repositories.
 - **Modellklassen** `standard` und `gross`, Mindestanforderungen an RAM/VRAM und empfohlener Kontext pro Slot je Eintrag.
 - **`catalog.local.json`**: Der Betreiber ergänzt eigene Einträge; Gateway und Agent laden dieselbe Datei (`--catalog <Pfad>`). Die Datei darf unter Linux/macOS nicht für Gruppe oder andere beschreibbar sein.
 
-## Dashboard
+### Dashboard
 
 - Start-Einstellungen Slots und Kontext pro Slot (Automatisch, 8k, 32k, 64k, 128k).
 - Serverkennzahlen: Backend, GPU, RAM, VRAM, Slots × Kontext, Aktiv/Kapazität, Wartend, Tempo, Engine-Version; Hinweise „Speicher knapp – Profil reduziert“ und „N Instanzen (pro GPU)“.
@@ -67,7 +84,7 @@ Verhaltensänderungen seit Commit `84cc728` (Stand 01.12.2026). Das Umstellen ei
 - Katalog nach Klasse mit Warnung, wenn ein Server die Mindestanforderungen nicht erfüllt.
 - Aktualisierung alle 10 Sekunden bei geöffnetem Tab.
 
-## Nicht geändert
+### Nicht geändert
 
 - Eine Anfrage wird nie automatisch wiederholt; es gibt keinen stillen Modellwechsel.
 - Das Audit speichert weiterhin keine Inhalte.

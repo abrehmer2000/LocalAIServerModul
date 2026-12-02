@@ -1,5 +1,7 @@
 # Prüfstand – 20.10.2026
 
+> Verlaufsdokument für Entwickler, nicht Teil der ausgelieferten Dokumentation und nicht fortgeschrieben. Aktueller Stand: [BETRIEB.md](../../BETRIEB.md), [CHANGELOG.md](../../CHANGELOG.md).
+
 > Die Abschnitte bis „Lasttest“ dokumentieren die Prüfstände vom 20. und 21.10.2026. Der Lauf mit dem aktuellen Stand vom 01.12.2026 steht unter [Wiederholbarer Test mit echten Modellprozessen](#wiederholbarer-test-mit-echten-modellprozessen).
 
 ## Ergebnis
@@ -168,7 +170,7 @@ Die Pilotanleitung steht in `PILOT-TEST.md`.
 ## Geführte Einrichtung und SSH-Manager
 
 Der anbieterneutrale Ablauf und seine Grenzen stehen in
-[SETUP-ASSISTENT.md](SETUP-ASSISTENT.md). Der Produktivumfang und offene
+[BETRIEB.md](../../BETRIEB.md). Der Produktivumfang und offene
 Freigabekriterien stehen in [PRODUCTION-PLAN.md](PRODUCTION-PLAN.md).
 
 Zusätzliche Prüfungen:

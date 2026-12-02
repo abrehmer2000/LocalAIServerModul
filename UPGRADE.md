@@ -1,10 +1,20 @@
-# Aktualisierung von Stand 84cc728
+# Aktualisierung
 
-Anleitung für eine bestehende Installation (Zentrale plus Agenten) auf den aktuellen Stand. Was sich geändert hat, steht im [CHANGELOG.md](CHANGELOG.md). Die Datenbank-Schemaversion hat sich seit `84cc728` nicht geändert; eine Datenmigration findet nicht statt.
+Anleitung für eine bestehende Installation (Zentrale plus Agenten). Was sich geändert hat, steht im `CHANGELOG.md` im Repository. Der Abschnitt „Von Phase 0 auf Phase 1“ gilt für das Schema v4 (API-Schlüssel und Einstellungen in der Datenbank); die übrigen Abschnitte bleiben für Installationen mit Stand `84cc728` gültig.
+
+## Von Phase 0 auf Phase 1 (Datenbank-Schema v4)
+
+- **Kein Downgrade.** Beim ersten Start legt die neue Zentrale `<Datenbank>.pre-v4.bak` an (im verwalteten Betrieb `gateway.db.pre-v4.bak` im Datenverzeichnis) und migriert dann auf v4. Eine ältere Programmversion kann die v4-Datenbank nicht mehr öffnen. Die `.bak`-Datei ist die Rückfalloption (mit dem alten Programm zurückkopieren); sie enthält Audit und Geräte, also vertraulich aufbewahren.
+- **Schlüssel.** In der verwalteten Installation werden die Schlüssel aus `config.json` beim ersten Start in die Datenbank übernommen (Besitzer = Schlüssel-ID); danach gilt die Datenbank, und neue Schlüssel entstehen im Dashboard. Schlüssel aus einer selbst gepflegten Konfigurationsdatei bleiben dort und sind im Dashboard schreibgeschützt.
+- **`X-User-ID` ist optional.** Die Identität im Audit (`user_id`) ist jetzt der Besitzer des Schlüssels; ein vom Client gesendeter Header erscheint als `sub_user`. Bestehende Clients mit Header funktionieren unverändert; Auswertungen, die `user_id` als Header-Wert erwartet haben, müssen auf `sub_user` umgestellt werden. Das Anmeldefeld „Benutzer-ID“ im Dashboard darf leer bleiben.
+- **Laufzeiten.** Agenten laden `llama-server` jetzt selbst herunter (nur Agentenfenster/Dashboard-Modus). Dafür ausgehend HTTPS zu `github.com`, `objects.githubusercontent.com` und `release-assets.githubusercontent.com` freigeben, sonst `runtime_download_failed`. Eine vorhandene manuelle Laufzeit bleibt unverändert; Linux-GPU-Rechner erhalten den Vulkan-Build, ROCm bleibt ein manueller Import.
+- **Dienste.** Wer bisher mit `quickstart` aus einem Arbeitsverzeichnis (`data/local-preview`) lief, übernimmt den Bestand mit `ki-basis service install zentrale --migrate-from data/local-preview` in das Dienstverzeichnis; sonst verlieren angemeldete Agenten ihre CA ([BETRIEB.md](BETRIEB.md#dienste-und-installer)).
+- **Netzwerk.** Die Freigabe im Netzwerk wird in der Datenbank gespeichert und hat Vorrang vor `config.json` und `--gateway-port`.
+- **Freigabe (Kapazität)** lässt sich im Dashboard ändern; eine neue Anmeldung ist dafür nicht mehr nötig.
 
 ## Reihenfolge
 
-1. **Zentrale vor den Agenten aktualisieren.** Neue Agenten senden Heartbeat-Berichte mit zusätzlichen Feldern und Fehlercodes. Eine alte Zentrale prüft Heartbeats streng (`DisallowUnknownFields`, feste Fehlercode-Liste) und lehnt sie mit 400 ab; der Knoten würde dann nie bereit. Neue Zentrale mit altem Agent funktioniert: Der alte Agent meldet nur weniger Felder, die Zentrale behält dann die konfigurierte Kapazität.
+1. **Zentrale vor den Agenten aktualisieren.** Neue Agenten senden Berichte mit zusätzlichen Feldern, Zuständen und Fehlercodes (zuletzt neue Backends und der Zustand `runtime_downloading`). Die aktuelle Zentrale liest Agentenberichte tolerant: Unbekannte Felder werden ignoriert, unbekannte Zustände, Fehlercodes und Backends auf neutrale Werte abgebildet (`unknown_error`). Eine **ältere** Zentrale prüft streng (`DisallowUnknownFields`, feste Fehlercode-Liste) und lehnt solche Heartbeats mit 400 ab; der Knoten würde dann nie bereit. Neue Zentrale mit altem Agent funktioniert immer.
 2. Agenten einzeln aktualisieren und neu starten.
 3. Clients zuletzt auf die neuen Fehlerbehandlungen und Empfehlungen umstellen.
 
@@ -12,7 +22,7 @@ Anleitung für eine bestehende Installation (Zentrale plus Agenten) auf den aktu
 
 ### 1. Sichern
 
-Zentrale beenden oder im Dashboard **Zentrale sichern** wählen und das komplette Datenverzeichnis aufheben: Konfiguration, `pki/` und die Datenbank mit WAL-Dateien. Ein Rückweg ohne diese Sicherung ist nicht vorgesehen. Siehe [SETUP-ASSISTENT.md](SETUP-ASSISTENT.md#sicherung-und-wiederherstellung).
+Zentrale beenden oder im Dashboard **Zentrale sichern** wählen und das komplette Datenverzeichnis aufheben: Konfiguration, `pki/` und die Datenbank mit WAL-Dateien. Ein Rückweg ohne diese Sicherung ist nicht vorgesehen. Siehe [BETRIEB.md](BETRIEB.md#sicherung-und-wiederherstellung).
 
 ### 2. Zentrale ersetzen
 
@@ -21,7 +31,7 @@ Zentrale beenden oder im Dashboard **Zentrale sichern** wählen und das komplett
 3. Zentrale starten. Die Agenten melden sich innerhalb von 20 Sekunden (Lease) mit ihrer vorhandenen Identität zurück; kein neuer Join.
 4. `./ki-basis audit-verify --config config.local.json` ausführen.
 
-Optional: `catalog.local.json` neben der Konfiguration anlegen ([README.md](README.md#weitere-modelle-modellklassen)). Die Datei darf nicht für Gruppe oder andere beschreibbar sein (`chmod go-w`), sonst bricht der Start ab.
+Optional: `catalog.local.json` neben der Konfiguration anlegen ([BETRIEB.md](BETRIEB.md#weitere-modelle-modellklassen)). Die Datei darf nicht für Gruppe oder andere beschreibbar sein (`chmod go-w`), sonst bricht der Start ab.
 
 ### 3. Konfiguration prüfen
 
@@ -50,14 +60,14 @@ Eine Konfiguration mit `timeout_seconds` unter 120 lädt weiter; die Wartezeit w
 
 Je Agent: Programm ersetzen, `llama-server` auf die Mindestversion bringen (siehe unten), Agent neu starten. Ein vorhandener Modellauftrag wird nach dem Start wiederhergestellt. **Im Dashboard-Modus** wählt der Agent beim nächsten Start das automatische Profil statt der früheren festen 2048 Token Gesamtkontext; Slots und Kontext danach in der Serveransicht prüfen ([BETRIEB.md](BETRIEB.md#automatische-profile)).
 
-Eine Obergrenze beachten: Slots über der **Freigabe** werden gekappt. Ein früher mit Kapazität 1 angemeldeter Server nutzt auch auf großer GPU nur einen Slot. Eine höhere Freigabe erfordert eine neue Anmeldung (`join-token --capacity …` mit neuer Knoten-ID; widerrufene IDs werden nicht wiederverwendet).
+Eine Obergrenze beachten: Slots über der **Freigabe** werden gekappt. Ein früher mit Kapazität 1 angemeldeter Server nutzt auch auf großer GPU nur einen Slot. Eine höhere Freigabe stellen Sie im Dashboard ein (Kapazität speichern, siehe [BETRIEB.md](BETRIEB.md#kapazität-ändern)); Stände vor Phase 1 erforderten dafür eine neue Anmeldung.
 
 ### 5. Verifizieren
 
 1. `GET /v1/models` und eine Testanfrage je Modell.
 2. Dashboard: alle Knoten „Bereit“, Slots × Kontext plausibel, Engine-Version angezeigt.
 3. Probe mit zwei gleichzeitigen Anfragen auf einem Slot: die zweite wartet und wird bedient, sie erhält kein 503.
-4. Optional: `python scripts/agent_smoke.py …` ([VALIDATION.md](VALIDATION.md#wiederholbarer-test-mit-echten-modellprozessen)).
+4. Optional: `python scripts/agent_smoke.py …` (`docs/dev/VALIDATION.md` im Repository).
 
 ## `--context-size` gilt jetzt pro Slot
 
@@ -99,8 +109,7 @@ Erforderlich ist llama.cpp **ab Build b8000** (oder Version 1.0.0 und neuer). De
 ## Rückweg
 
 1. Zentrale und Agenten beenden.
-2. Die alte Programmdatei zurückkopieren. Da sich das Datenbankschema nicht geändert hat, kann die vorhandene Datenbank weiter geöffnet werden; sicherheitshalber das gesicherte Datenverzeichnis aus Schritt 1 wiederherstellen (`ki-basis restore`).
+2. Die alte Programmdatei zurückkopieren. Ab Schema v4 kann die ältere Version die Datenbank nicht mehr öffnen: das gesicherte Datenverzeichnis aus Schritt 1 (oder `<Datenbank>.pre-v4.bak` als `gateway.db`) wiederherstellen. Ein Rückweg ohne diese Sicherung ist nicht möglich.
 3. Konfiguration zurückschreiben. Schlüssel, die nur die neue Version kennt (`queue_max`, `queue_max_per_key`, `queue_wait_seconds`), müssen entfernt werden, weil die alte Version unbekannte Schlüssel ablehnt.
 4. Agenten und Zentrale müssen gemeinsam auf den alten Stand zurück: Eine alte Zentrale lehnt Berichte neuer Agenten ab, ein neuer Agent wird daher an einer alten Zentrale nie bereit.
 
-Ein Downgrade der Datenbank über ein anderes Schema hinaus ist nicht getestet.

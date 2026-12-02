@@ -12,7 +12,7 @@ on:
 permissions:
   contents: read
 env:
-  DOCS: "README.md BETRIEB.md FEHLERCODES.md UPGRADE.md THIRD-PARTY-NOTICES.txt"
+  DOCS: "README.md BETRIEB.md FEHLERCODES.md UPGRADE.md GLOSSAR.md THIRD-PARTY-NOTICES.txt"
   VERSION: ${{ github.ref_type == 'tag' && github.ref_name || inputs.version }}
 jobs:
   linux:
