@@ -2,92 +2,18 @@ package main
 
 import (
 	"context"
-	"crypto/tls"
-	"crypto/x509"
 	"errors"
 	"flag"
+	"localaiserver/internal/central"
 	"localaiserver/internal/config"
-	"localaiserver/internal/webui"
 	"net"
 	"net/http"
-	"net/http/httputil"
-	"net/url"
 	"os"
 	"os/signal"
-	"strings"
 	"syscall"
 	"time"
 )
 
-func browserHandler(backend string, caFile string, management bool) (http.Handler, error) {
-	target, err := url.Parse(backend)
-	if err != nil || !config.IsLoopback(target.Hostname()) || (target.Scheme != "http" && target.Scheme != "https") || target.Path != "" || target.RawQuery != "" || target.User != nil || target.Fragment != "" {
-		return nil, errors.New("preview backend must be a loopback HTTP(S) origin")
-	}
-	tc := &tls.Config{MinVersion: tls.VersionTLS12}
-	if caFile != "" {
-		data, err := os.ReadFile(caFile)
-		if err != nil {
-			return nil, err
-		}
-		roots := x509.NewCertPool()
-		if !roots.AppendCertsFromPEM(data) {
-			return nil, errors.New("invalid preview backend CA")
-		}
-		tc.RootCAs = roots
-	}
-	proxy := &httputil.ReverseProxy{FlushInterval: -1, Rewrite: func(pr *httputil.ProxyRequest) {
-		pr.SetURL(target)
-		pr.Out.Host = target.Host
-		pr.Out.Header.Del("Cookie")
-		pr.Out.Header.Del("Forwarded")
-		pr.Out.Header.Del("X-Forwarded-For")
-		pr.Out.Header.Del("X-Forwarded-Host")
-		pr.Out.Header.Del("X-Forwarded-Proto")
-	}, Transport: &http.Transport{Proxy: nil, TLSClientConfig: tc, DialContext: (&net.Dialer{Timeout: 3 * time.Second}).DialContext, ResponseHeaderTimeout: 180 * time.Second}, ModifyResponse: func(resp *http.Response) error {
-		resp.Header.Set("Cache-Control", "no-store")
-		resp.Header.Del("Set-Cookie")
-		if resp.StatusCode >= 300 && resp.StatusCode < 400 {
-			return errors.New("preview backend redirects forbidden")
-		}
-		return nil
-	}, ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) {
-		http.Error(w, "gateway unavailable", http.StatusServiceUnavailable)
-	}}
-	ui := webui.Handler()
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if management && (strings.HasPrefix(r.URL.Path, "/admin/") || r.URL.Path == "/v1/chat/completions") {
-			if r.Method != "GET" && r.Method != "POST" {
-				http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
-				return
-			}
-			if r.URL.RawQuery != "" {
-				http.Error(w, "query not allowed", 400)
-				return
-			}
-			ctx, cancel := context.WithTimeout(r.Context(), 180*time.Second)
-			defer cancel()
-			_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(185 * time.Second))
-			r = r.WithContext(ctx)
-			r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
-			proxy.ServeHTTP(w, r)
-			return
-		}
-		if r.URL.Path == "/healthz" || r.URL.Path == "/v1/models" || r.URL.Path == "/v1/status" {
-			if r.Method != "GET" || r.URL.RawQuery != "" {
-				http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
-				return
-			}
-			ctx, cancel := context.WithTimeout(r.Context(), 12*time.Second)
-			defer cancel()
-			r = r.WithContext(ctx)
-			r.Body = nil
-			proxy.ServeHTTP(w, r)
-			return
-		}
-		ui.ServeHTTP(w, r)
-	}), nil
-}
 func previewCommand(args []string) error {
 	flags := flag.NewFlagSet("web-preview", flag.ContinueOnError)
 	listen := flags.String("listen", "0.0.0.0:3000", "development preview listener")
@@ -103,7 +29,7 @@ func previewCommand(args []string) error {
 			return errors.New("management browser listener must be loopback")
 		}
 	}
-	handler, err := browserHandler(*backend, *ca, *management)
+	handler, err := central.BrowserHandler(*backend, *ca, *management)
 	if err != nil {
 		return err
 	}

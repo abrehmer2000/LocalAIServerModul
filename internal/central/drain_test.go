@@ -1,4 +1,4 @@
-package main
+package central
 
 import (
 	"localaiserver/internal/config"

@@ -1,4 +1,4 @@
-package main
+package central
 
 import (
 	"crypto/sha256"
