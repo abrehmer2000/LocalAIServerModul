@@ -9,6 +9,7 @@ func (s *Service) adminRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /admin/nodes/{id}/test", s.testNode)
 	mux.HandleFunc("POST /admin/nodes/{id}/action", s.action)
 	mux.HandleFunc("POST /admin/nodes/{id}/revoke", s.revoke)
+	mux.HandleFunc("POST /admin/nodes/{id}/capacity", s.setCapacity)
 	mux.HandleFunc("GET /admin/audit", s.recentAudit)
 	mux.HandleFunc("GET /admin/backup", s.backup)
 	mux.HandleFunc("GET /admin/keys", s.listKeys)

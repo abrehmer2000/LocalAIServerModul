@@ -263,6 +263,7 @@ func (r *Runner) Heartbeat(ctx context.Context, ready bool) error {
 		return err
 	}
 	if r.Manager != nil {
+		r.Manager.SetCapacityLimit(response.Capacity)
 		r.Manager.Apply(ctx, response.Plan)
 	}
 	cert, err := x509.ParseCertificate(pair.Certificate[0])

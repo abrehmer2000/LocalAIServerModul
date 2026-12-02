@@ -16,10 +16,12 @@ type Identity struct {
 	CA          string         `json:"ca"`
 }
 
-// HeartbeatResponse carries the lease length and the currently desired plan.
+// HeartbeatResponse carries the lease length, the desired plan and the granted capacity.
 type HeartbeatResponse struct {
 	Lease int   `json:"lease_seconds"`
 	Plan  *Plan `json:"plan,omitempty"`
+	// Capacity is the slot count the administrator granted; 0 from older gateways means unchanged.
+	Capacity int `json:"capacity,omitempty"`
 }
 
 // NodeDescriptor is the wire and storage form of an enrolled node.

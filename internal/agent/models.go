@@ -26,7 +26,7 @@ type ModelManager struct {
 	cancel                     context.CancelFunc
 	done                       chan struct{}
 	dir, binary, engine, alias string
-	capacity                   int // upper bound for automatically chosen slots when > 0
+	capacity                   int // upper bound for automatically chosen slots when > 0; guarded by mu
 	client                     *http.Client
 	policy                     policy
 	hw                         Hardware
@@ -146,6 +146,23 @@ func (m *ModelManager) update(gen string, u stateUpdate) {
 		m.report.Slots, m.report.CtxPerSlot, m.report.Backend, m.report.EngineVersion = 0, 0, "", ""
 		m.report.Instances, m.report.Constrained = 0, false
 	}
+}
+
+// SetCapacityLimit changes the slot bound used at the next engine (re)start; n <= 0 is ignored.
+func (m *ModelManager) SetCapacityLimit(n int) {
+	if n <= 0 {
+		return
+	}
+	m.mu.Lock()
+	m.capacity = n
+	m.mu.Unlock()
+}
+
+// capacityLimit returns the current slot bound; 0 means unbounded.
+func (m *ModelManager) capacityLimit() int {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.capacity
 }
 
 // Apply starts executing plan p unless its generation is already current; a previous plan is cancelled first.

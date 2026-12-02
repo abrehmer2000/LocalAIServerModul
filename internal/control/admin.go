@@ -57,6 +57,7 @@ func (s *Service) overview(w http.ResponseWriter, r *http.Request) {
 		Model      string            `json:"model"`
 		Revision   string            `json:"revision"`
 		Connection string            `json:"connection"`
+		Capacity   int               `json:"capacity"`
 		Revoked    bool              `json:"revoked"`
 		Report     management.Report `json:"report"`
 		Plan       *management.Plan  `json:"plan,omitempty"`
@@ -77,6 +78,7 @@ func (s *Service) overview(w http.ResponseWriter, r *http.Request) {
 				Model:      d.Node.Model,
 				Revision:   d.Node.Revision,
 				Connection: d.Node.Connection,
+				Capacity:   d.Node.Capacity,
 				Revoked:    d.Revoked,
 				Report:     reports[d.Node.ID],
 				Plan:       p,

@@ -152,6 +152,52 @@ KB.register("nodes", (ctx) => {
         byId("nodes").append(row);
       }
   }
+  function capacityControl(device) {
+    const wrap = document.createElement("div");
+    wrap.className = "launch-field";
+    const input = document.createElement("input");
+    input.type = "number";
+    input.min = "1";
+    input.max = "128";
+    input.step = "1";
+    input.value = String(device.capacity || 1);
+    input.setAttribute("aria-label", "Kapazität von " + device.id);
+    const save = document.createElement("button");
+    save.type = "button";
+    save.className = "secondary";
+    save.textContent = "Kapazität speichern";
+    save.addEventListener("click", async () => {
+      const value = Number(input.value);
+      if (!Number.isInteger(value) || value < 1 || value > 128) {
+        byId("admin-message").textContent =
+          "Kapazität: ganze Zahl von 1 bis 128.";
+        return;
+      }
+      save.disabled = true;
+      try {
+        await adminRequest(
+          "/admin/nodes/" + encodeURIComponent(device.id) + "/capacity",
+          { capacity: value },
+        );
+        byId("admin-message").textContent = "Kapazität gespeichert.";
+        void load();
+      } catch (e) {
+        byId("admin-message").textContent = e.message;
+      } finally {
+        save.disabled = false;
+      }
+    });
+    const hint = document.createElement("small");
+    hint.textContent =
+      "Mehr Slots werden nach dem nächsten Start des Modells genutzt.";
+    wrap.append(
+      document.createTextNode("Kapazität (Slots) "),
+      input,
+      save,
+      hint,
+    );
+    return wrap;
+  }
   function renderDevices(data) {
     const container = byId("managed-devices");
     container.replaceChildren();
@@ -400,6 +446,7 @@ KB.register("nodes", (ctx) => {
           });
           card.append(test);
         }
+        card.append(capacityControl(device));
         const revoke = document.createElement("button");
         revoke.type = "button";
         revoke.className = "secondary danger";

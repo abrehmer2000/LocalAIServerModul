@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"localaiserver/internal/config"
+	"strconv"
 	"time"
 )
 
@@ -177,6 +178,40 @@ func (s *Store) Renew(ctx context.Context, id, authenticatedFingerprint, fingerp
 		return err
 	}
 	return tx.Commit()
+}
+
+// SetGrant stores a new capacity grant for an active device and audits it in the same transaction.
+// It returns sql.ErrNoRows for an unknown or revoked device.
+func (s *Store) SetGrant(ctx context.Context, id string, capacity int, actor string) (config.Node, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var n config.Node
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return n, err
+	}
+	defer tx.Rollback()
+	var data string
+	if err = tx.QueryRowContext(ctx, `SELECT descriptor FROM devices WHERE id=? AND revoked=0`, id).Scan(&data); err != nil {
+		return n, err
+	}
+	if err = json.Unmarshal([]byte(data), &n); err != nil {
+		return n, err
+	}
+	old := n.Capacity
+	n.Capacity = capacity
+	updated, err := json.Marshal(n)
+	if err != nil {
+		return n, err
+	}
+	if _, err = tx.ExecContext(ctx, `UPDATE devices SET descriptor=? WHERE id=?`, string(updated), id); err != nil {
+		return n, err
+	}
+	outcome := "grant=" + strconv.Itoa(old) + "->" + strconv.Itoa(capacity)
+	if err = appendTx(ctx, tx, Event{Type: "node.grant_changed", NodeID: id, Actor: actor, Outcome: outcome}); err != nil {
+		return n, err
+	}
+	return n, tx.Commit()
 }
 
 // Revoke permanently disables device id and audits the actor.

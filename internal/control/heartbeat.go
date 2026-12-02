@@ -97,7 +97,7 @@ func (s *Service) applyReadiness(ctx context.Context, n config.Node, ready bool)
 
 func (s *Service) respondPlan(w http.ResponseWriter, r *http.Request, n config.Node) {
 	plan, _ := s.store.Plan(r.Context(), n.ID)
-	respond(w, 200, management.HeartbeatResponse{Lease: int(Lease / time.Second), Plan: plan})
+	respond(w, 200, management.HeartbeatResponse{Lease: int(Lease / time.Second), Plan: plan, Capacity: n.Capacity})
 }
 
 // normalizeReport maps codes this gateway does not know (from a newer agent) to fixed values;

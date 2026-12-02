@@ -20,7 +20,7 @@ func (m *ModelManager) startEngine(ctx context.Context, p management.Plan, path 
 		return
 	}
 	overrides := engine.Overrides{
-		Slots: p.Slots, CtxPerSlot: p.CtxPerSlot, MaxSlots: m.capacity, ForceCPU: p.GPU == "cpu", Model: loadModelMeta(path),
+		Slots: p.Slots, CtxPerSlot: p.CtxPerSlot, MaxSlots: m.capacityLimit(), ForceCPU: p.GPU == "cpu", Model: loadModelMeta(path),
 	}
 	m.updateStarting(p)
 	code := ""
@@ -49,6 +49,11 @@ func (m *ModelManager) startEngine(ctx context.Context, p management.Plan, path 
 		}
 		// Deliberate restart (hardware change), not a crash: no backoff, fresh retry budget.
 		m.updateStarting(p)
+		// New hardware may need another runtime build (a GPU build instead of the CPU one).
+		if !m.ensureRuntime(ctx, p) {
+			return
+		}
+		overrides.MaxSlots = m.capacityLimit()
 	}
 	if ctx.Err() == nil {
 		m.failEngine(p, code)

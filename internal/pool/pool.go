@@ -425,6 +425,26 @@ func (p *Pool) SetCapacity(id string, slots, ctxPerSlot int) (oldCap, newCap int
 	return oldCap, newCap, found
 }
 
+// SetGrant changes the administrator grant of a dynamic node and clamps its capacity at once.
+// A raised grant takes effect when the node next reports more slots. It reports whether the node exists.
+func (p *Pool) SetGrant(id string, grant int) (newCap int, ok bool) {
+	p.mu.Lock()
+	model := ""
+	for _, n := range p.nodes {
+		if n.Config.ID == id {
+			n.grant = grant
+			n.Config.Capacity = min(n.Config.Capacity, grant)
+			newCap, model, ok = n.Config.Capacity, n.Config.Model, true
+			break
+		}
+	}
+	p.mu.Unlock()
+	if ok {
+		p.dispatch(model)
+	}
+	return newCap, ok
+}
+
 // Close releases idle upstream connections of all nodes.
 func (p *Pool) Close() {
 	p.mu.Lock()
