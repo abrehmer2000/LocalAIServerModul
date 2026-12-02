@@ -2,13 +2,11 @@ package main
 
 import (
 	"context"
-	"crypto/rand"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
+	"localaiserver/internal/apikey"
 	"localaiserver/internal/config"
 	"localaiserver/internal/store"
 	"os"
@@ -30,14 +28,13 @@ func adminKeyCommand(args []string) error {
 	if err != nil {
 		return err
 	}
-	var random [32]byte
-	if _, err = rand.Read(random[:]); err != nil {
+	key, hash, err := apikey.New()
+	if err != nil {
 		return err
 	}
-	key := "kb_" + hex.EncodeToString(random[:])
-	hash := sha256.Sum256([]byte(key))
-	id := "admin-" + hex.EncodeToString(random[:4])
-	cfg.Keys = append(cfg.Keys, config.Key{ID: id, SHA256: hex.EncodeToString(hash[:]), Admin: true})
+	// The id reuses the first four random bytes (8 hex digits after the prefix).
+	id := "admin-" + key[len(apikey.Prefix):len(apikey.Prefix)+8]
+	cfg.Keys = append(cfg.Keys, config.Key{ID: id, SHA256: hash, Admin: true})
 	if err = cfg.Validate(); err != nil {
 		return err
 	}

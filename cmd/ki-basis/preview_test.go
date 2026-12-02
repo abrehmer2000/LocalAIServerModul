@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/pem"
 	"io"
+	"localaiserver/internal/central"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -90,7 +91,7 @@ func TestManagementBrowserForwardsOnlyExplicitAuthenticatedSurface(t *testing.T)
 		io.WriteString(w, `{}`)
 	}))
 	defer backend.Close()
-	handler, err := browserHandler(backend.URL, "", true)
+	handler, err := central.BrowserHandler(backend.URL, "", true)
 	if err != nil {
 		t.Fatal(err)
 	}
