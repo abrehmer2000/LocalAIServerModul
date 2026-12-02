@@ -33,7 +33,7 @@ func newFake(t *testing.T) *fakeEngine {
 		switch r.URL.Path {
 		case "/health":
 			if !ok {
-				http.Error(w, "down", 503)
+				http.Error(w, "down", http.StatusServiceUnavailable)
 			}
 		case "/v1/models":
 			w.Write([]byte(`{"data":[{"id":"m"}]}`))

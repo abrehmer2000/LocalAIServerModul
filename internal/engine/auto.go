@@ -141,6 +141,26 @@ func Auto(h HardwareInfo, modelBytes int64, o Overrides) Profile {
 	if usesRAM && h.RAMBytes > 0 && int64(h.RAMBytes) < modelBytes+ramHeadroom {
 		p.Slots, p.CtxPerSlot, p.Constrained = 1, min(ctxConstrained, wantCtx(ctxConstrained)), true
 	}
+	if o.CtxPerSlot > 0 && o.Slots == 0 && bpt > 0 {
+		// Fixed context, automatic slots: size the slots for the forced context, not for the default one.
+		budget, wantSlots := int64(-1), maxAutoGPUSlots
+		if useGPU && int64(h.VRAMBytes)-modelBytes-vramReserve >= 0 {
+			budget = int64(h.VRAMBytes) - modelBytes - vramReserve
+		} else if h.RAMBytes > 0 {
+			budget = int64(h.RAMBytes) - modelBytes - ramHeadroom
+			if !useGPU {
+				wantSlots = clamp(h.PhysicalCores/4, 1, 1, maxAutoCPUSlots)
+			}
+		}
+		if budget >= 0 {
+			n, c, ok := fitKV(budget, bpt, wantSlots, o.CtxPerSlot, ctxConstrained)
+			if ok && c == o.CtxPerSlot {
+				p.Slots = n
+			} else {
+				p.Slots, p.Constrained = 1, true
+			}
+		}
+	}
 	if o.MaxSlots > 0 && p.Slots > o.MaxSlots {
 		p.Slots = o.MaxSlots
 	}

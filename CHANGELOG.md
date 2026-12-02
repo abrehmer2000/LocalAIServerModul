@@ -18,6 +18,9 @@ Verhaltensänderungen seit Commit `84cc728` (Stand 01.12.2026). Das Umstellen ei
 - **Heartbeat-Berichte** der Agenten enthalten neue Felder und Fehlercodes. Eine Zentrale ohne diese Änderung lehnt sie ab; deshalb zuerst die Zentrale aktualisieren (siehe [UPGRADE.md](UPGRADE.md)).
 - **llama.cpp ab Build b8000** (oder Version 1.0.0+) ist Voraussetzung. Der Laufzeit-Import lehnt ältere Archive mit `runtime_too_old` ab; ein Agent mit zu alter Engine meldet `engine_too_old`.
 - **Widerruf wirkt sofort**, auch wenn er in einem anderen Prozess erfolgt (`node-revoke` per CLI): jede Knotenauswahl fragt den Datenbankstand ab, es gibt keinen Zwischenspeicher.
+- **Engine-Schlüssel pro Start**: Der Agent startet llama-server bei jedem Start mit einem neuen zufälligen Schlüssel (`LLAMA_API_KEY` über die Umgebung, nicht über die Kommandozeile). Direkte Aufrufe des Loopback-Engine-Ports ohne diesen Schlüssel antworten mit 401. Eine extern gestartete llama-server-Instanz mit eigenem `--api-key` hinter dem Agent wird nicht unterstützt.
+- **`/admin/metrics`** liefert Prometheus-Metriken (Anfragen, Dauer, Wartezeit, Tokens, Knoten); Beschreibung in [BETRIEB.md](BETRIEB.md#monitoring-adminmetrics).
+- **Engine-Plan**: Ist nur der Kontext pro Slot fest vorgegeben, werden die Slots dafür neu berechnet (mindestens 1). Das Dashboard wählt „Automatisch“ vor; die Modellempfehlung erscheint nur als Hinweis (neu: Option 16k).
 
 ## Gateway und API
 

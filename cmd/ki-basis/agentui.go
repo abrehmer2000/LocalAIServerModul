@@ -431,7 +431,7 @@ func agentUICommand(args []string) error {
 		w.Header().Set("Cache-Control", "no-store")
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		if r.Host != listener.Addr().String() {
-			http.Error(w, "invalid host", 403)
+			http.Error(w, "invalid host", http.StatusForbidden)
 			return
 		}
 		if r.URL.Path == "/setup/quit" || r.URL.Path == "/setup/tunnel" || r.URL.Path == "/setup/tunnel/reconnect" || r.URL.Path == "/setup/tunnel/disconnect" || r.URL.Path == "/setup/ssh/unlock" || r.URL.Path == "/setup/pick-file" || r.URL.Path == "/setup/restore" || r.URL.Path == "/setup/restore-central" || r.URL.Path == "/setup/ssh/check" || r.URL.Path == "/setup/ssh/install" || r.URL.Path == "/setup/session" || r.URL.Path == "/setup/check" || r.URL.Path == "/setup/runtime" || r.URL.Path == "/setup/backup" || r.URL.Path == "/setup/status" || r.URL.Path == "/setup/connect" || r.URL.Path == "/setup/settings" || r.URL.Path == "/setup/autostart" {
@@ -442,11 +442,11 @@ func agentUICommand(args []string) error {
 				}
 			}
 			if subtle.ConstantTimeCompare([]byte(token), []byte(supplied)) != 1 {
-				http.Error(w, "setup token required", 401)
+				http.Error(w, "setup token required", http.StatusUnauthorized)
 				return
 			}
 			if origin := r.Header.Get("Origin"); origin != "" && origin != address {
-				http.Error(w, "invalid origin", 403)
+				http.Error(w, "invalid origin", http.StatusForbidden)
 				return
 			}
 			requestCtx, cancel := context.WithCancel(r.Context())

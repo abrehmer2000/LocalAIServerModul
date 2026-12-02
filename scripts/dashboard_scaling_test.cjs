@@ -67,7 +67,7 @@ console.log("scaling ok");
   assert.equal(m.get("a"), true);
   assert.equal(m.get("b"), false);
   assert.equal(m.get("c"), false);
-  assert.equal(f.plannedCtx(0, { recommended_ctx_per_slot: 32768 }), 32768);
-  assert.equal(f.plannedCtx(8192, { recommended_ctx_per_slot: 32768 }), 8192);
-  assert.equal(f.plannedCtx(0, undefined), 0);
+  assert.equal(f.plannedCtx(undefined), 0);
+  assert.equal(f.plannedCtx({ ctx_per_slot: 0 }), 0);
+  assert.equal(f.plannedCtx({ ctx_per_slot: 8192 }), 8192);
 }

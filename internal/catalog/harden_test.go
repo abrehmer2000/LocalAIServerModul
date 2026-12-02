@@ -21,7 +21,6 @@ func unixOnly(t *testing.T) {
 }
 
 func TestLoadLocalRejectsSymlink(t *testing.T) {
-	unixOnly(t)
 	defer ResetLocal()
 	dir := t.TempDir()
 	real := filepath.Join(dir, "real.json")

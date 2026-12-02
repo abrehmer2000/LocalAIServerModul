@@ -124,7 +124,7 @@ func (r *Runner) Handler() http.Handler {
 		pr.Out.Header.Del("X-Forwarded-Host")
 		pr.Out.Header.Del("X-Forwarded-Proto")
 	}, Transport: r.transport, FlushInterval: -1, ErrorHandler: func(w http.ResponseWriter, req *http.Request, err error) {
-		http.Error(w, "local engine unavailable", 502)
+		http.Error(w, "local engine unavailable", http.StatusBadGateway)
 	}}
 	mux := http.NewServeMux()
 	serve := http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {

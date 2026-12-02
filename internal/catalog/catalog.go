@@ -151,8 +151,8 @@ func LoadLocal(path string) error {
 	if err != nil {
 		return err
 	}
-	// The checks below apply on Unix only; Windows has no comparable mode/owner/symlink model here.
-	if runtime.GOOS != "windows" && pre.Mode()&os.ModeSymlink != 0 {
+	// The symlink check applies everywhere (Lstat reports symlinks on Windows too); mode/owner checks are Unix-only.
+	if pre.Mode()&os.ModeSymlink != 0 {
 		return fmt.Errorf("catalog %s: is a symlink; use the real file", path)
 	}
 	f, err := os.Open(path)

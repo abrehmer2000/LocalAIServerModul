@@ -120,6 +120,8 @@ KV-Cache `q8_0` (`--cache-type-k/v`; `f16`, wenn die Kopfdimension des Modells n
 Pool als `n_ctx`; der Agent teilt ihn durch die Slot-Zahl und meldet den garantierten Kontext pro Slot.
 Ein einzelner Slot darf bei freiem Pool mehr als diesen Wert nutzen.
 
+Der Agent setzt für jeden Start einen neuen zufälligen Engine-Schlüssel (`LLAMA_API_KEY` über die Umgebung). Direkte Aufrufe des Loopback-Engine-Ports ohne Schlüssel erhalten 401; eine extern gestartete llama-server-Instanz mit eigenem `--api-key` hinter dem Agent wird nicht unterstützt. Metriken des Gateways: `/admin/metrics`, siehe [BETRIEB.md](BETRIEB.md#monitoring-adminmetrics).
+
 Im direkten CLI-Modus ist der Wert fest: Slots x Kontext pro Slot muss samt KV-Cache zu RAM/VRAM passen, eine
 automatische Anpassung gibt es nicht. Im Dashboard-Modus (verwalteter Pfad) wählt der Agent Slots, Kontext und
 GPU-Aufteilung dagegen automatisch aus Hardware und Modell; die Tabelle steht in

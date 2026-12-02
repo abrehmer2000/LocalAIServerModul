@@ -55,9 +55,10 @@ function claudeCodeReadiness(nodes) {
   }
   return out;
 }
-// Initial "Kontext pro Slot" value: operator plan, else catalog recommendation, else 0 (Automatisch).
-function plannedCtx(planCtx, entry) {
-  return planCtx || entry?.recommended_ctx_per_slot || 0;
+// Initial "Kontext pro Slot" value: the existing plan's value (0 stays Automatisch), else 0.
+// The catalog recommendation is only shown as a hint, never preselected.
+function plannedCtx(plan) {
+  return plan ? plan.ctx_per_slot || 0 : 0;
 }
 // SCALING-END
 (() => {
@@ -156,6 +157,7 @@ function plannedCtx(planCtx, entry) {
   const ctxOptions = [
     [0, "Automatisch (empfohlen)"],
     [8192, "8k (kurze Anfragen)"],
+    [16384, "16k"],
     [32768, "32k (Claude Code, Agenten)"],
     [65536, "64k"],
     [131072, "128k"],
@@ -685,7 +687,7 @@ function plannedCtx(planCtx, entry) {
             "Kontext pro Slot auf " + device.id,
             ctxOptions,
             "ctx:" + device.id,
-            plannedCtx(device.plan?.ctx_per_slot, catalogProfile(device.model)),
+            plannedCtx(device.plan),
           );
           const slotSel = launchSelect(
             "Parallele Anfragen (Slots) auf " + device.id,
@@ -695,7 +697,10 @@ function plannedCtx(planCtx, entry) {
           );
           const help = document.createElement("p");
           help.className = "muted";
-          help.textContent = launchHelp;
+          const rec = catalogProfile(device.model)?.recommended_ctx_per_slot;
+          help.textContent =
+            launchHelp +
+            (rec ? " Empfehlung für dieses Modell: " + ctxLabel(rec) + "." : "");
           card.append(
             labelled("Kontext pro Slot", ctxSel),
             labelled("Parallele Anfragen (Slots)", slotSel),

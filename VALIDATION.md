@@ -260,3 +260,5 @@ python scripts/agent_smoke.py --gateway bin/ki-basis --engine /pfad/llama-server
 ```
 
 Das Skript legt alles in einem temporären Verzeichnis an, verwendet freie Loopback-Ports, beendet alle Prozesse und gibt bei Erfolg ein JSON mit den geprüften Eigenschaften aus; bei einem Fehler endet es mit Fehlercode und zeigt die Prozess-Logs.
+
+Hinweis zum Testplan: Das übergeordnete Verzeichnis von `catalog.local.json` darf nicht für die Gruppe beschreibbar sein. Mit `umask 002` oder Modus `0775` lehnt der Katalog-Ladevorgang die Datei ab; Abhilfe: `chmod g-w <Verzeichnis>`.

@@ -51,12 +51,14 @@ func browserHandler(backend string, caFile string, management bool) (http.Handle
 			return errors.New("preview backend redirects forbidden")
 		}
 		return nil
-	}, ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) { http.Error(w, "gateway unavailable", 503) }}
+	}, ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) {
+		http.Error(w, "gateway unavailable", http.StatusServiceUnavailable)
+	}}
 	ui := webui.Handler()
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if management && (strings.HasPrefix(r.URL.Path, "/admin/") || r.URL.Path == "/v1/chat/completions") {
 			if r.Method != "GET" && r.Method != "POST" {
-				http.Error(w, "method not allowed", 405)
+				http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 				return
 			}
 			if r.URL.RawQuery != "" {
@@ -73,7 +75,7 @@ func browserHandler(backend string, caFile string, management bool) (http.Handle
 		}
 		if r.URL.Path == "/healthz" || r.URL.Path == "/v1/models" || r.URL.Path == "/v1/status" {
 			if r.Method != "GET" || r.URL.RawQuery != "" {
-				http.Error(w, "method not allowed", 405)
+				http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 				return
 			}
 			ctx, cancel := context.WithTimeout(r.Context(), 12*time.Second)

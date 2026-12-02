@@ -15,6 +15,7 @@ import (
 // outcome from fixed sets. No user IDs, key IDs or request content ever appear here.
 
 var durationBuckets = []float64{0.5, 1, 2, 5, 10, 30, 60, 120, 300, 900}
+var queueWaitBuckets = []float64{0.01, 0.05, 0.1, 0.25, 0.5, 1, 2, 5, 10, 30, 60, 120}
 
 const otherLabel = "other"
 
@@ -26,23 +27,37 @@ var knownOutcomes = map[string]bool{
 	"context_too_large": true, "cross_site_request": true, "internal_error": true, "invalid_api_key": true,
 	"invalid_content_type": true, "invalid_upstream": true, "invalid_user_id": true, "model_busy": true,
 	"model_not_found": true, "model_unavailable": true, "not_found": true, "shutting_down": true,
-	"client_cancelled": true, "user_mismatch": true,
+	"client_cancelled": true, "user_mismatch": true, "not_supported": true,
 }
 
 type histogram struct {
-	counts [11]uint64 // per bucket (non-cumulative); last = +Inf
+	bounds []float64
+	counts [13]uint64 // per bucket (non-cumulative); last = +Inf
 	sum    float64
 	n      uint64
 }
 
 func (h *histogram) observe(v float64) {
-	i := sort.SearchFloat64s(durationBuckets, v)
+	i := sort.SearchFloat64s(h.bounds, v)
 	h.counts[i]++
 	h.sum += v
 	h.n++
 }
 
 type reqKey struct{ model, endpoint, class, outcome string }
+
+func lessReqKey(a, b reqKey) bool {
+	if a.model != b.model {
+		return a.model < b.model
+	}
+	if a.endpoint != b.endpoint {
+		return a.endpoint < b.endpoint
+	}
+	if a.class != b.class {
+		return a.class < b.class
+	}
+	return a.outcome < b.outcome
+}
 
 type metrics struct {
 	mu        sync.Mutex
@@ -61,10 +76,8 @@ func (m *metrics) init() {
 }
 
 func (g *Gateway) metricModel(model string) string {
-	for _, m := range g.pool.Models() {
-		if m == model {
-			return model
-		}
+	if g.pool.Has(model) {
+		return model
 	}
 	return otherLabel
 }
@@ -79,10 +92,10 @@ func endpointLabel(path string) string {
 	return ""
 }
 
-func hist(m map[string]*histogram, k string) *histogram {
+func hist(m map[string]*histogram, k string, bounds []float64) *histogram {
 	h := m[k]
 	if h == nil {
-		h = &histogram{}
+		h = &histogram{bounds: bounds}
 		m[k] = h
 	}
 	return h
@@ -92,7 +105,7 @@ func hist(m map[string]*histogram, k string) *histogram {
 func (g *Gateway) observeQueueWait(model string, d time.Duration) {
 	model = g.metricModel(model)
 	g.met.mu.Lock()
-	hist(g.met.queueWait, model).observe(d.Seconds())
+	hist(g.met.queueWait, model, queueWaitBuckets).observe(d.Seconds())
 	g.met.mu.Unlock()
 }
 
@@ -119,7 +132,7 @@ func (g *Gateway) recordTerminal(e event.Event) {
 	defer m.mu.Unlock()
 	m.requests[reqKey{model, endpoint, class, outcome}]++
 	if e.Type != "request.rejected" {
-		hist(m.duration, model).observe(float64(e.DurationMS) / 1000)
+		hist(m.duration, model, durationBuckets).observe(float64(e.DurationMS) / 1000)
 	}
 	if e.PromptTokens != nil && *e.PromptTokens > 0 {
 		m.tokens[[2]string{model, "prompt"}] += uint64(*e.PromptTokens)
@@ -142,7 +155,7 @@ func writeHist(b *strings.Builder, name string, hs map[string]*histogram) {
 	for _, mo := range models {
 		h := hs[mo]
 		var cum uint64
-		for i, le := range durationBuckets {
+		for i, le := range h.bounds {
 			cum += h.counts[i]
 			fmt.Fprintf(b, "%s_bucket{model=\"%s\",le=\"%g\"} %d\n", name, esc(mo), le, cum)
 		}
@@ -162,7 +175,7 @@ func (g *Gateway) MetricsHandler() http.Handler {
 		for k := range m.requests {
 			keys = append(keys, k)
 		}
-		sort.Slice(keys, func(i, j int) bool { return fmt.Sprint(keys[i]) < fmt.Sprint(keys[j]) })
+		sort.Slice(keys, func(i, j int) bool { return lessReqKey(keys[i], keys[j]) })
 		for _, k := range keys {
 			fmt.Fprintf(&b, "kibasis_requests_total{model=\"%s\",endpoint=\"%s\",status_class=\"%s\",outcome=\"%s\"} %d\n", esc(k.model), k.endpoint, k.class, k.outcome, m.requests[k])
 		}
