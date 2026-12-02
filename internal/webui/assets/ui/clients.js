@@ -4,7 +4,13 @@
 const shQuote = (v) => "'" + String(v).replace(/'/g, "'\\''") + "'";
 const psQuote = (v) => "'" + String(v).replace(/'/g, "''") + "'";
 const cmdQuote = (v) => '"' + String(v).replace(/"/g, '""') + '"';
-const trimBase = (u) => String(u || "").replace(/\/+$/, "");
+// A leading "~/" is not expanded inside quotes, so home-relative paths become $HOME / $env:USERPROFILE.
+const isHomePath = (v) => /^~[\\/]/.test(String(v));
+const dq = (v) => String(v).replace(/[\\"`$]/g, "\\$&");
+const shPath = (v) => (isHomePath(v) ? '"$HOME/' + dq(String(v).slice(2)) + '"' : shQuote(v));
+const psPath = (v) =>
+  isHomePath(v) ? '"$env:USERPROFILE\\' + String(v).slice(2).replace(/[\\"`$]/g, "`$&").replace(/\//g, "\\") + '"' : null;
+const trimBase =(u) => String(u || "").replace(/\/+$/, "");
 // Identity is bound to the key, so only URL, token, model aliases and the CA file are needed.
 function claudeCodeVars({ baseURL, key, model, smallModel, caPath }) {
   const small = smallModel || model;
@@ -24,9 +30,13 @@ function claudeCodeVars({ baseURL, key, model, smallModel, caPath }) {
 function claudeCodeSnippet(opts) {
   const vars = claudeCodeVars(opts);
   const settings = JSON.stringify({ env: Object.fromEntries(vars) }, null, 2);
-  const shell = vars.map(([k, v]) => "export " + k + "=" + shQuote(v)).join("\n");
+  const isCA = (k) => k === "NODE_EXTRA_CA_CERTS";
+  const shell = vars.map(([k, v]) => "export " + k + "=" + (isCA(k) ? shPath(v) : shQuote(v))).join("\n");
   const powershell = vars
-    .map(([k, v]) => "setx " + k + " " + cmdQuote(v) + "\n$env:" + k + " = " + psQuote(v))
+    .map(([k, v]) => {
+      const home = isCA(k) ? psPath(v) : null;
+      return "setx " + k + " " + (home || cmdQuote(v)) + "\n$env:" + k + " = " + (home || psQuote(v));
+    })
     .join("\n");
   return { settings, shell, powershell };
 }
@@ -35,7 +45,7 @@ function openAISnippet({ baseURL, key, model, caPath }) {
   const base = trimBase(baseURL) + "/v1";
   const body = (extra) =>
     shQuote(JSON.stringify({ model, messages: [{ role: "user", content: "Hallo" }], ...extra }));
-  const ca = caPath ? "--cacert " + shQuote(caPath) + " " : "";
+  const ca = caPath ? "--cacert " + shPath(caPath) + " " : "";
   const head = (extraHeader) =>
     "curl " + ca + shQuote(base + "/chat/completions") + " \\\n  -H " + shQuote("Authorization: Bearer " + key) +
     " \\\n  -H 'Content-Type: application/json' \\\n" + extraHeader;
@@ -44,6 +54,22 @@ function openAISnippet({ baseURL, key, model, caPath }) {
     curl: head("") + "  -d " + body({}),
     batch: head("  -H 'X-Priority: background' \\\n") + "  -d " + body({ max_tokens: 512 }),
   };
+}
+// Returns the first exposed gateway URL, else the loopback API address; never the dashboard origin.
+function gatewayBase(net) {
+  const url = (net?.urls || []).find((u) => typeof u === "string" && u);
+  return trimBase(url || "https://127.0.0.1:" + (net?.port || 8443));
+}
+// Sends a one-token request with the given key to /v1/messages; returns {ok, status}.
+async function probeMessages(fetchFn, baseURL, key, model) {
+  const response = await fetchFn(trimBase(baseURL) + "/v1/messages", {
+    method: "POST",
+    headers: { "x-api-key": key, "anthropic-version": "2023-06-01", "Content-Type": "application/json" },
+    body: JSON.stringify({ model, max_tokens: 1, messages: [{ role: "user", content: "Hallo" }] }),
+    cache: "no-store",
+    signal: AbortSignal.timeout(30000),
+  });
+  return { ok: response.ok, status: response.status };
 }
 // CLIENTS-END
 KB.register("clients", (ctx) => {
@@ -63,7 +89,7 @@ KB.register("clients", (ctx) => {
   let key = "";
   let caPEM = "";
   let ready = new Map();
-  const base = el("input", "", { id: "cl-base", value: location.origin });
+  const base = el("input", "", { id: "cl-base", value: gatewayBase(null) });
   const tool = el("select", "", { id: "cl-tool" });
   for (const [v, t] of [["claude", "Claude Code"], ["openai", "OpenAI-kompatibel (andere Werkzeuge)"]]) {
     tool.append(el("option", t, { value: v }));
@@ -78,9 +104,15 @@ KB.register("clients", (ctx) => {
   const owner = el("input", "", { id: "cl-owner", maxLength: 128, placeholder: "Besitzer, z. B. anna" });
   const create = el("button", "Neuen Schlüssel erstellen", { type: "button", className: "secondary" });
   const caPath = el("input", "", { id: "cl-ca", placeholder: "Pfad der CA-Datei, z. B. ~/ki-basis-ca.pem" });
+  const testBtn = el("button", "Verbindung testen", { type: "button", className: "secondary", id: "cl-test" });
+  const testNote = el("p", "", { id: "cl-test-note", role: "status" });
+  let baseDirty = false;
+  let readyModels = new Set();
+  let privateCA = false;
   const caBtn = el("button", "CA herunterladen", { type: "button", className: "secondary", hidden: true });
   const note = el("p", "", { id: "cl-note", role: "status" });
   const hint = el("p", "", { id: "cl-hint", className: "muted" });
+  const caNote = el("p", "", { id: "cl-ca-note", className: "muted" });
   const out = el("div", "", { id: "cl-out" });
   function block(title, text) {
     const pre = el("pre", text);
@@ -101,7 +133,7 @@ KB.register("clients", (ctx) => {
       key: key || keyInput.value || "<API-Schlüssel>",
       model: model.value,
       smallModel: small.value,
-      caPath: caPath.value.trim(),
+      caPath: caPath.value.trim() || (privateCA ? "~/ki-basis-ca.pem" : ""),
     };
     out.replaceChildren();
     hint.textContent =
@@ -139,14 +171,54 @@ KB.register("clients", (ctx) => {
       create.disabled = false;
     }
   }
-  async function loadCA() {
+  async function loadNetwork() {
     try {
       const data = await ctx.adminRequest("/admin/settings/network");
       caPEM = data.ca_pem || "";
+      if (!baseDirty) base.value = gatewayBase(data);
     } catch {
       caPEM = "";
     }
+    privateCA = !!caPEM;
     caBtn.hidden = !caPEM;
+    if (privateCA && !caPath.value) caPath.value = "~/ki-basis-ca.pem";
+    caNote.textContent = privateCA
+      ? "Privates Zertifikat: CA herunterladen und unter diesem Pfad speichern. In settings.json bitte einen absoluten Pfad eintragen."
+      : "";
+    render();
+  }
+  async function testConnection() {
+    const apiKey = key || keyInput.value;
+    if (!apiKey || !model.value) {
+      testNote.textContent = "Bitte zuerst Schlüssel und Modell wählen.";
+      return;
+    }
+    testBtn.disabled = true;
+    testNote.textContent = "Teste …";
+    try {
+      const r = await probeMessages(fetch, base.value, apiKey, model.value);
+      testNote.textContent = r.ok ? "Verbindung ok (HTTP " + r.status + ")." : "Zentrale antwortet mit HTTP " + r.status + ".";
+    } catch {
+      testNote.textContent = await dashboardFallback(apiKey);
+    } finally {
+      testBtn.disabled = false;
+    }
+  }
+  // Browsers cannot call the gateway port cross-origin; the dashboard route still proves key and model.
+  async function dashboardFallback(apiKey) {
+    const direct = "Der Browser erreicht den API-Port nicht direkt (Zertifikat/CORS). ";
+    try {
+      const r = await fetch("/v1/chat/completions", {
+        method: "POST",
+        headers: { Authorization: "Bearer " + apiKey, "Content-Type": "application/json" },
+        body: JSON.stringify({ model: model.value, max_tokens: 1, messages: [{ role: "user", content: "Hallo" }] }),
+        cache: "no-store",
+        signal: AbortSignal.timeout(30000),
+      });
+      return direct + (r.ok ? "Schlüssel und Modell sind gültig; Client-Test: curl-Befehl verwenden." : "Prüfung über das Dashboard: HTTP " + r.status + ".");
+    } catch {
+      return direct + "Auch die Prüfung über das Dashboard schlug fehl.";
+    }
   }
   function downloadCA() {
     const url = URL.createObjectURL(new Blob([caPEM], { type: "application/x-pem-file" }));
@@ -159,6 +231,10 @@ KB.register("clients", (ctx) => {
     select.replaceChildren(...models.map((m) => el("option", m, { value: m })));
     if (models.includes(chosen)) select.value = chosen;
   }
+  model.addEventListener("change", () => {
+    if (!small.dataset.touched) small.value = model.value;
+  });
+  small.addEventListener("change", () => (small.dataset.touched = "1"));
   const clearKey = () => {
     key = "";
     keyInput.value = "";
@@ -167,6 +243,8 @@ KB.register("clients", (ctx) => {
   };
   create.addEventListener("click", createKey);
   caBtn.addEventListener("click", downloadCA);
+  testBtn.addEventListener("click", testConnection);
+  base.addEventListener("input", () => (baseDirty = true));
   for (const c of [base, tool, os, model, small, keyInput, caPath]) c.addEventListener("input", render);
   keyInput.addEventListener("input", () => (key = ""));
   const row = (...children) => {
@@ -186,20 +264,33 @@ KB.register("clients", (ctx) => {
     row(field("Modell", model), field("Kleines Modell", small)),
     row(field("Schlüssel", keyInput), field("Besitzer", owner), create),
     row(field("CA-Datei (nur bei privatem Zertifikat)", caPath), caBtn),
+    caNote,
+    row(testBtn),
+    testNote,
     note,
     hint,
     out,
   );
   ctx.on("status", (data) => {
     panel.hidden = false;
-    fill(model, data.models);
-    fill(small, data.models);
+    const models = data.models || [];
+    readyModels = new Set((data.nodes || []).filter((n) => n.state === "ready").map((n) => n.model));
+    // Ready models first so the preselection is one that can answer now.
+    const ordered = [...models.filter((m) => readyModels.has(m)), ...models.filter((m) => !readyModels.has(m))];
+    const smallFollows = !small.value || small.value === model.value;
+    fill(model, ordered);
+    fill(small, ordered);
+    if (smallFollows) small.value = model.value;
     ready = claudeCodeReadiness(data.nodes);
     render();
   });
   ctx.on("admin", () => {
     create.disabled = false;
-    void loadCA();
+    void loadNetwork();
+  });
+  ctx.on("network-changed", () => {
+    baseDirty = false;
+    void loadNetwork();
   });
   ctx.on("admin-denied", () => {
     create.disabled = true;
@@ -208,6 +299,7 @@ KB.register("clients", (ctx) => {
   ctx.on("clear", () => {
     panel.hidden = true;
     caPEM = "";
+    testNote.textContent = "";
     clearKey();
   });
   window.addEventListener("pagehide", clearKey);
