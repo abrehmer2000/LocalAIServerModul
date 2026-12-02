@@ -42,6 +42,23 @@ function scalingUpdate(streaks, nodes) {
   rows.sort((a, b) => a.model.localeCompare(b.model));
   return { streaks: next, rows };
 }
+const CLAUDE_CODE_MIN_CTX = 32768;
+// Per model: ready when at least one ready node has ctx_per_slot >= 32768.
+function claudeCodeReadiness(nodes) {
+  const out = new Map();
+  for (const n of nodes || []) {
+    const cur = out.get(n.model) || false;
+    out.set(
+      n.model,
+      cur || (n.state === "ready" && (n.ctx_per_slot || 0) >= CLAUDE_CODE_MIN_CTX),
+    );
+  }
+  return out;
+}
+// Initial "Kontext pro Slot" value: operator plan, else catalog recommendation, else 0 (Automatisch).
+function plannedCtx(planCtx, entry) {
+  return planCtx || entry?.recommended_ctx_per_slot || 0;
+}
 // SCALING-END
 (() => {
   const byId = (id) => document.getElementById(id);
@@ -179,6 +196,7 @@ function scalingUpdate(streaks, nodes) {
     const box = byId("scaling");
     box.replaceChildren();
     byId("scaling-panel").hidden = !result.rows.length;
+    const cc = claudeCodeReadiness(nodes);
     for (const m of result.rows) {
       const row = document.createElement("div");
       row.className = "scaling-row";
@@ -195,6 +213,16 @@ function scalingUpdate(streaks, nodes) {
         m.total +
         " Server bereit";
       row.append(label, stats);
+      if (m.ready > 0) {
+        const ok = cc.get(m.model) === true;
+        const badge = document.createElement("p");
+        badge.className = ok ? "muted" : "scaling-hint";
+        badge.setAttribute("role", "status");
+        badge.textContent = ok
+          ? "Bereit für Claude Code"
+          : "Kontext pro Slot unter 32k – Claude Code-Anfragen werden abgelehnt (400 context_too_large)";
+        row.append(badge);
+      }
       if (m.hint) {
         const hint = document.createElement("p");
         hint.className = "scaling-hint";
@@ -659,7 +687,7 @@ function scalingUpdate(streaks, nodes) {
             "Kontext pro Slot auf " + device.id,
             ctxOptions,
             "ctx:" + device.id,
-            device.plan?.ctx_per_slot,
+            plannedCtx(device.plan?.ctx_per_slot, catalogProfile(device.model)),
           );
           const slotSel = launchSelect(
             "Parallele Anfragen (Slots) auf " + device.id,

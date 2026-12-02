@@ -54,3 +54,20 @@ assert.equal(r.rows[0].hint, "");
 r = scalingUpdate({}, [node("a", "w", 0, 1, 0, "unavailable")]);
 assert.equal(r.rows[0].hint, "Kein Server für w bereit.");
 console.log("scaling ok");
+
+// Claude Code readiness + planned context
+{
+  const s2 = fs.readFileSync(path.join(__dirname, "../internal/webui/assets/app.js"), "utf8");
+  const a2 = s2.indexOf("// SCALING-BEGIN"), b2 = s2.indexOf("// SCALING-END");
+  const f = new Function(s2.slice(a2, b2) + "\nreturn {claudeCodeReadiness, plannedCtx};")();
+  const n = (model, state, ctx) => ({ model, state, ctx_per_slot: ctx });
+  const m = f.claudeCodeReadiness([
+    n("a", "ready", 32768), n("b", "ready", 16384), n("b", "down", 65536), n("c", "ready", 0),
+  ]);
+  assert.equal(m.get("a"), true);
+  assert.equal(m.get("b"), false);
+  assert.equal(m.get("c"), false);
+  assert.equal(f.plannedCtx(0, { recommended_ctx_per_slot: 32768 }), 32768);
+  assert.equal(f.plannedCtx(8192, { recommended_ctx_per_slot: 32768 }), 8192);
+  assert.equal(f.plannedCtx(0, undefined), 0);
+}
