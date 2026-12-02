@@ -272,6 +272,11 @@ func (r *Runner) Heartbeat(ctx context.Context, ready bool) error {
 	if time.Until(cert.NotAfter) > 30*24*time.Hour {
 		return nil
 	}
+	return r.renew(ctx, c, state)
+}
+
+// renew requests a fresh certificate, stores it on disk before switching to it and then swaps the in-memory identity.
+func (r *Runner) renew(ctx context.Context, c *http.Client, state State) error {
 	key, csr, err := pki.CSR()
 	if err != nil {
 		return err
@@ -285,8 +290,20 @@ func (r *Runner) Heartbeat(ctx context.Context, ready bool) error {
 	if err != nil {
 		return err
 	}
-	data, _ := json.MarshalIndent(renewed, "", "  ")
-	temp, err := os.CreateTemp(filepath.Dir(r.path), ".identity-*")
+	if err = writeStateAtomic(r.path, renewed); err != nil {
+		return err
+	}
+	r.mu.Lock()
+	r.state = renewed
+	r.pair = newPair
+	r.mu.Unlock()
+	return nil
+}
+
+// writeStateAtomic replaces the identity file through a synced temp file so a crash never leaves a partial file.
+func writeStateAtomic(path string, st State) error {
+	data, _ := json.MarshalIndent(st, "", "  ")
+	temp, err := os.CreateTemp(filepath.Dir(path), ".identity-*")
 	if err != nil {
 		return err
 	}
@@ -301,14 +318,7 @@ func (r *Runner) Heartbeat(ctx context.Context, ready bool) error {
 	if closeErr != nil {
 		return closeErr
 	}
-	if err = os.Rename(temp.Name(), r.path); err != nil {
-		return err
-	}
-	r.mu.Lock()
-	r.state = renewed
-	r.pair = newPair
-	r.mu.Unlock()
-	return nil
+	return os.Rename(temp.Name(), path)
 }
 
 // RunHeartbeats sends a heartbeat every 5 seconds until ctx ends; failures go to onError.

@@ -123,7 +123,8 @@ func (c Config) Validate() error {
 		return errors.New("invalid resource limits")
 	}
 	if !c.queueValid() {
-		return errors.New("invalid queue limits; queue_wait_seconds must not exceed timeout_seconds and queue_max_per_key must not exceed queue_max")
+		return errors.New("invalid queue limits; queue_wait_seconds must not exceed timeout_seconds and queue_max_per_key must not " +
+			"exceed queue_max")
 	}
 	if len(c.Keys) == 0 || len(c.Nodes) == 0 && c.ControlCACert == "" {
 		return errors.New("keys and either nodes or control CA required")

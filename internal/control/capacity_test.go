@@ -35,7 +35,10 @@ func TestReportedCapacity(t *testing.T) {
 	}
 	data, _ := os.ReadFile(f.c.ControlCACert)
 	roots, _ := pki.Roots(data)
-	client := &http.Client{Transport: &http.Transport{TLSClientConfig: &tls.Config{RootCAs: roots, Certificates: []tls.Certificate{pair}}}, Timeout: 5 * time.Second}
+	client := &http.Client{
+		Transport: &http.Transport{TLSClientConfig: &tls.Config{RootCAs: roots, Certificates: []tls.Certificate{pair}}},
+		Timeout:   5 * time.Second,
+	}
 	post := func(body []byte) int {
 		t.Helper()
 		resp, err := client.Post(f.server.URL+"/internal/heartbeat", "application/json", bytes.NewReader(body))

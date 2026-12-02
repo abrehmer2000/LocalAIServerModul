@@ -103,7 +103,12 @@ func TestRevokedReplicaFailsWaitersOnRecheck(t *testing.T) {
 	p, _ := New(nil)
 	t.Cleanup(p.Close)
 	revoked := false
-	if err := p.AddDynamic(config.Node{ID: "x", Model: "d", Revision: "r", Capacity: 1}, &tls.Config{MinVersion: tls.VersionTLS12}, func() Auth { return authOf(!revoked) }); err != nil {
+	if err := p.AddDynamic(config.Node{
+		ID:       "x",
+		Model:    "d",
+		Revision: "r",
+		Capacity: 1,
+	}, &tls.Config{MinVersion: tls.VersionTLS12}, func() Auth { return authOf(!revoked) }); err != nil {
 		t.Fatal(err)
 	}
 	p.Heartbeat("x", true, time.Minute)

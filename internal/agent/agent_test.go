@@ -23,7 +23,11 @@ func TestReadinessRequiresConfiguredModel(t *testing.T) {
 	}))
 	defer engine.Close()
 	upstream, _ := url.Parse(engine.URL)
-	r := &Runner{state: State{Identity: management.Identity{Node: config.Node{UpstreamModel: "expected-model"}}}, upstream: upstream, transport: &http.Transport{}}
+	r := &Runner{
+		state:     State{Identity: management.Identity{Node: config.Node{UpstreamModel: "expected-model"}}},
+		upstream:  upstream,
+		transport: &http.Transport{},
+	}
 	defer r.Close()
 	if r.Ready(context.Background()) {
 		t.Fatal("wrong model accepted")
@@ -38,7 +42,12 @@ func TestManagedEngineRejectsChangedModelBeforeExecution(t *testing.T) {
 	h := sha256.Sum256([]byte("expected"))
 	upstream, _ := url.Parse("http://127.0.0.1:8081")
 	r := &Runner{state: State{Identity: management.Identity{Node: config.Node{ModelSHA256: hex.EncodeToString(h[:])}}}, upstream: upstream}
-	if err := r.RunEngine(context.Background(), "must-never-execute", file, 256); err == nil || err.Error() != "model file SHA-256 differs from enrollment grant" {
+	if err := r.RunEngine(
+		context.Background(),
+		"must-never-execute",
+		file,
+		256,
+	); err == nil || err.Error() != "model file SHA-256 differs from enrollment grant" {
 		t.Fatalf("unexpected result: %v", err)
 	}
 }

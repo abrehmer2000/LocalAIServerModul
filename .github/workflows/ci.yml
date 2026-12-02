@@ -20,6 +20,11 @@ jobs:
       - run: node scripts/dashboard_stream_test.cjs
       - run: node scripts/dashboard_scaling_test.cjs
       - run: go vet ./...
+      - name: golangci-lint
+        if: runner.os == 'Linux'
+        uses: golangci/golangci-lint-action@v8
+        with:
+          version: v2.15.0
       - run: go test -race -count=1 -timeout=60s ./...
       - run: go build ./cmd/ki-basis
       - name: Load test (mock backend)

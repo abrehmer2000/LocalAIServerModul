@@ -65,7 +65,10 @@ func (a *anthropicWriter) Write(b []byte) (int, error) {
 		} `json:"error"`
 	}
 	_ = json.Unmarshal(b, &v)
-	out, _ := json.Marshal(map[string]any{"type": "error", "error": map[string]any{"type": anthropicErrType(a.status), "message": v.Error.Message}})
+	out, _ := json.Marshal(map[string]any{
+		"type":  "error",
+		"error": map[string]any{"type": anthropicErrType(a.status), "message": v.Error.Message},
+	})
 	_, err := a.ResponseWriter.Write(append(out, '\n'))
 	return len(b), err
 }
@@ -114,51 +117,64 @@ func validAnthropicContent(raw json.RawMessage, allowed map[string]bool, depth i
 		return errors.New("content must be string or non-empty block array")
 	}
 	for _, b := range blocks {
-		var typ string
-		if json.Unmarshal(b["type"], &typ) != nil || !allowed[typ] {
-			return errors.New("unsupported content block type (only text, tool_use, tool_result)")
+		if err := validAnthropicBlock(b, allowed, depth); err != nil {
+			return err
 		}
-		for k := range b {
-			if !slices.Contains(anthropicBlockKeys[typ], k) {
-				return errors.New("unsupported block field " + k)
-			}
+	}
+	return nil
+}
+
+// validAnthropicBlock checks one content block: its type, its allowed keys and the fields that type requires.
+func validAnthropicBlock(b map[string]json.RawMessage, allowed map[string]bool, depth int) error {
+	var typ string
+	if json.Unmarshal(b["type"], &typ) != nil || !allowed[typ] {
+		return errors.New("unsupported content block type (only text, tool_use, tool_result)")
+	}
+	for k := range b {
+		if !slices.Contains(anthropicBlockKeys[typ], k) {
+			return errors.New("unsupported block field " + k)
 		}
-		if cc, ok := b["cache_control"]; ok && !isJSONObject(cc) {
-			return errors.New("invalid cache_control")
+	}
+	if cc, ok := b["cache_control"]; ok && !isJSONObject(cc) {
+		return errors.New("invalid cache_control")
+	}
+	return validBlockFields(typ, b, depth)
+}
+
+// validBlockFields checks the required fields of one block type.
+func validBlockFields(typ string, b map[string]json.RawMessage, depth int) error {
+	switch typ {
+	case "text":
+		var s string
+		if json.Unmarshal(b["text"], &s) != nil {
+			return errors.New("text block needs string text")
 		}
-		switch typ {
-		case "text":
-			var s string
-			if json.Unmarshal(b["text"], &s) != nil {
-				return errors.New("text block needs string text")
+	case "thinking":
+		var s string
+		if json.Unmarshal(b["thinking"], &s) != nil {
+			return errors.New("thinking block needs string thinking")
+		}
+	case "redacted_thinking":
+		var s string
+		if json.Unmarshal(b["data"], &s) != nil {
+			return errors.New("redacted_thinking block needs string data")
+		}
+	case "tool_use":
+		var s string
+		if json.Unmarshal(b["id"], &s) != nil || s == "" || !toolNameRE.MatchString(nameOf(b["name"])) || !isJSONObject(b["input"]) {
+			return errors.New("invalid tool_use block")
+		}
+	case "tool_result":
+		var s string
+		if json.Unmarshal(b["tool_use_id"], &s) != nil || s == "" {
+			return errors.New("invalid tool_result block")
+		}
+		if c, ok := b["content"]; ok && !isNull(c) {
+			if tc := bytes.TrimSpace(c); len(tc) > 0 && tc[0] == '[' && string(tc) == "[]" {
+				return nil
 			}
-		case "thinking":
-			var s string
-			if json.Unmarshal(b["thinking"], &s) != nil {
-				return errors.New("thinking block needs string thinking")
-			}
-		case "redacted_thinking":
-			var s string
-			if json.Unmarshal(b["data"], &s) != nil {
-				return errors.New("redacted_thinking block needs string data")
-			}
-		case "tool_use":
-			var s string
-			if json.Unmarshal(b["id"], &s) != nil || s == "" || !toolNameRE.MatchString(nameOf(b["name"])) || !isJSONObject(b["input"]) {
-				return errors.New("invalid tool_use block")
-			}
-		case "tool_result":
-			var s string
-			if json.Unmarshal(b["tool_use_id"], &s) != nil || s == "" {
-				return errors.New("invalid tool_result block")
-			}
-			if c, ok := b["content"]; ok && !isNull(c) {
-				if tc := bytes.TrimSpace(c); len(tc) > 0 && tc[0] == '[' && string(tc) == "[]" {
-					continue
-				}
-				if err := validAnthropicContent(c, map[string]bool{"text": true}, depth+1); err != nil {
-					return err
-				}
+			if err := validAnthropicContent(c, map[string]bool{"text": true}, depth+1); err != nil {
+				return err
 			}
 		}
 	}
@@ -246,7 +262,8 @@ func rebuildContent(raw json.RawMessage, allowed map[string]bool, depth int) (js
 		return nil, errEmptyAfterThinking
 	}
 	for i := range blocks {
-		if blocks[i].Type != "tool_result" || len(blocks[i].Content) == 0 || isNull(blocks[i].Content) || string(bytes.TrimSpace(blocks[i].Content)) == "[]" {
+		if blocks[i].Type != "tool_result" || len(blocks[i].Content) == 0 || isNull(blocks[i].Content) ||
+			string(bytes.TrimSpace(blocks[i].Content)) == "[]" {
 			continue
 		}
 		c, err := rebuildContent(blocks[i].Content, map[string]bool{"text": true}, depth+1)

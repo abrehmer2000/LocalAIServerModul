@@ -30,6 +30,8 @@ type Plan struct {
 	Slots      int `json:"slots,omitempty"`
 	CtxPerSlot int `json:"ctx_per_slot,omitempty"`
 }
+
+// Report is the node status snapshot sent to the central.
 type Report struct {
 	OS         string `json:"os"`
 	Arch       string `json:"arch"`

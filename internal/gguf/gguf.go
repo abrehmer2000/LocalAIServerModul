@@ -258,6 +258,11 @@ func Read(src io.Reader) (Metadata, error) {
 	if arch == "" || strings.ContainsAny(arch, " \t\r\n") {
 		return Metadata{}, fmt.Errorf("%w: no architecture", ErrInvalid)
 	}
+	return buildMetadata(arch, ints, arrays), nil
+}
+
+// buildMetadata assembles the architecture-prefixed values and drops implausible ones.
+func buildMetadata(arch string, ints map[string]int, arrays map[string][]int) Metadata {
 	md := Metadata{Architecture: arch}
 	get := func(name string) int { return ints[arch+"."+name] }
 	md.BlockCount, md.EmbeddingLength, md.ContextLength = get("block_count"), get("embedding_length"), get("context_length")
@@ -274,7 +279,7 @@ func Read(src io.Reader) (Metadata, error) {
 		md.headCountKVLayers = a
 	}
 	md.sanitize()
-	return md, nil
+	return md
 }
 
 // sanitize zeroes (= unknown) every implausible value so later arithmetic cannot overflow.

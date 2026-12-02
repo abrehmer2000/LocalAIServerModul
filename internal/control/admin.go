@@ -9,6 +9,7 @@ import (
 	"localaiserver/internal/config"
 	"localaiserver/internal/event"
 	"localaiserver/internal/management"
+	"localaiserver/internal/store"
 	"net/http"
 	"net/url"
 	"time"
@@ -69,7 +70,18 @@ func (s *Service) overview(w http.ResponseWriter, r *http.Request) {
 	s.mu.Unlock()
 	for _, d := range devices {
 		p, _ := s.store.Plan(r.Context(), d.Node.ID)
-		out = append(out, device{ID: d.Node.ID, Model: d.Node.Model, Revision: d.Node.Revision, Connection: d.Node.Connection, Revoked: d.Revoked, Report: reports[d.Node.ID], Plan: p})
+		out = append(
+			out,
+			device{
+				ID:         d.Node.ID,
+				Model:      d.Node.Model,
+				Revision:   d.Node.Revision,
+				Connection: d.Node.Connection,
+				Revoked:    d.Revoked,
+				Report:     reports[d.Node.ID],
+				Plan:       p,
+			},
+		)
 	}
 	e := event.FromContext(r.Context())
 	e.Type = "admin.overview_viewed"
@@ -115,7 +127,15 @@ func (s *Service) enroll(w http.ResponseWriter, r *http.Request) {
 	if in.Capacity == 0 {
 		in.Capacity = 1
 	}
-	n := config.Node{ID: in.ID, URL: "https://agent.invalid", Model: in.Model, UpstreamModel: in.Model, Revision: in.Revision, Capacity: in.Capacity, Connection: "outbound"}
+	n := config.Node{
+		ID:            in.ID,
+		URL:           "https://agent.invalid",
+		Model:         in.Model,
+		UpstreamModel: in.Model,
+		Revision:      in.Revision,
+		Capacity:      in.Capacity,
+		Connection:    "outbound",
+	}
 	if config.ValidateNode(n) != nil {
 		deny(w, 400)
 		return
@@ -151,12 +171,7 @@ func (s *Service) action(w http.ResponseWriter, r *http.Request) {
 		deny(w, 503)
 		return
 	}
-	var n config.Node
-	for _, d := range devices {
-		if d.Node.ID == id && !d.Revoked {
-			n = d.Node
-		}
-	}
+	n := activeNode(devices, id)
 	if n.ID == "" {
 		deny(w, 404)
 		return
@@ -174,23 +189,13 @@ func (s *Service) action(w http.ResponseWriter, r *http.Request) {
 			respond(w, 409, map[string]string{"error": "model_not_in_catalog"})
 			return
 		}
-		m, err := s.store.PinnedModel(r.Context(), n.Model)
-		if err != nil {
-			ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
-			defer cancel()
-			m, err = resolveModel(ctx, &http.Client{Timeout: 20 * time.Second}, n.Model)
-			if err != nil {
-				respond(w, 502, map[string]string{"error": err.Error()})
-				return
+		m, status, code := s.pinModel(r.Context(), n)
+		if status != 0 {
+			if code == "" {
+				deny(w, status)
+			} else {
+				respond(w, status, map[string]string{"error": code})
 			}
-			m, err = s.store.PinModel(r.Context(), m)
-			if err != nil {
-				deny(w, 503)
-				return
-			}
-		}
-		if n.ModelSHA256 != "" && n.ModelSHA256 != m.SHA256 {
-			respond(w, 409, map[string]string{"error": "model_hash_conflict"})
 			return
 		}
 		p.Model = m
@@ -202,6 +207,39 @@ func (s *Service) action(w http.ResponseWriter, r *http.Request) {
 	}
 	respond(w, 202, p)
 }
+
+// activeNode returns the non-revoked device node with the given id, or the zero Node.
+func activeNode(devices []store.Device, id string) config.Node {
+	var n config.Node
+	for _, d := range devices {
+		if d.Node.ID == id && !d.Revoked {
+			n = d.Node
+		}
+	}
+	return n
+}
+
+// pinModel returns the pinned catalog model for n, resolving and pinning it on first use. A non-zero status
+// is the HTTP status to answer with; code is the error code for it (empty means a bare deny).
+func (s *Service) pinModel(ctx context.Context, n config.Node) (m management.Model, status int, code string) {
+	m, err := s.store.PinnedModel(ctx, n.Model)
+	if err != nil {
+		rctx, cancel := context.WithTimeout(ctx, 20*time.Second)
+		defer cancel()
+		m, err = resolveModel(rctx, &http.Client{Timeout: 20 * time.Second}, n.Model)
+		if err != nil {
+			return m, 502, err.Error()
+		}
+		if m, err = s.store.PinModel(ctx, m); err != nil {
+			return m, 503, ""
+		}
+	}
+	if n.ModelSHA256 != "" && n.ModelSHA256 != m.SHA256 {
+		return m, 409, "model_hash_conflict"
+	}
+	return m, 0, ""
+}
+
 func (s *Service) revoke(w http.ResponseWriter, r *http.Request) {
 	e := event.FromContext(r.Context())
 	id := r.PathValue("id")
@@ -260,7 +298,9 @@ func validBounds(r management.Report) bool {
 }
 
 func validProfile(r management.Report) bool {
-	if r.Slots < 0 || r.Slots > management.MaxSlots || !(r.CtxPerSlot == 0 || (r.CtxPerSlot >= management.MinCtxPerSlot && r.CtxPerSlot <= management.MaxCtxPerSlot)) || !management.ValidBackend(r.Backend) || len(r.EngineVersion) > 32 {
+	if r.Slots < 0 || r.Slots > management.MaxSlots ||
+		!(r.CtxPerSlot == 0 || (r.CtxPerSlot >= management.MinCtxPerSlot && r.CtxPerSlot <= management.MaxCtxPerSlot)) ||
+		!management.ValidBackend(r.Backend) || len(r.EngineVersion) > 32 {
 		return false
 	}
 	for _, c := range r.EngineVersion {

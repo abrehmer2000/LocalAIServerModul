@@ -10,7 +10,12 @@ import (
 
 func dyn(t *testing.T, p *Pool, id string, capacity int, ready bool) {
 	t.Helper()
-	if err := p.AddDynamic(config.Node{ID: id, Model: "d", Revision: "r", Capacity: capacity}, &tls.Config{MinVersion: tls.VersionTLS12}, func() Auth { return authOf(true) }); err != nil {
+	if err := p.AddDynamic(config.Node{
+		ID:       id,
+		Model:    "d",
+		Revision: "r",
+		Capacity: capacity,
+	}, &tls.Config{MinVersion: tls.VersionTLS12}, func() Auth { return authOf(true) }); err != nil {
 		t.Fatal(err)
 	}
 	if ready {

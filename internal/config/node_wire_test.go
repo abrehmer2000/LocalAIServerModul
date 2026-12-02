@@ -5,8 +5,6 @@ import (
 	"encoding/json"
 	"os"
 	"testing"
-
-	"localaiserver/internal/management"
 )
 
 func TestNodeMatchesWireDescriptor(t *testing.T) {
@@ -20,7 +18,7 @@ func TestNodeMatchesWireDescriptor(t *testing.T) {
 	if err := json.Unmarshal(want, &n); err != nil {
 		t.Fatal(err)
 	}
-	var d management.NodeDescriptor = n
+	d := n
 	for name, v := range map[string]any{"config.Node": n, "management.NodeDescriptor": d} {
 		got, err := json.Marshal(v)
 		if err != nil {

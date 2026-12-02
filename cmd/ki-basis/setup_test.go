@@ -54,7 +54,11 @@ func TestRuntimeTarSafelyCopiesRelativeLibraryLinks(t *testing.T) {
 	var buf bytes.Buffer
 	gz := gzip.NewWriter(&buf)
 	tw := tar.NewWriter(gz)
-	for _, h := range []*tar.Header{{Name: "bin/lib.so", Linkname: "lib.so.1", Typeflag: tar.TypeSymlink}, {Name: "bin/lib.so.1", Size: 3, Mode: 0700}, {Name: "bin/llama-server", Size: 3, Mode: 0700}} {
+	for _, h := range []*tar.Header{
+		{Name: "bin/lib.so", Linkname: "lib.so.1", Typeflag: tar.TypeSymlink},
+		{Name: "bin/lib.so.1", Size: 3, Mode: 0700},
+		{Name: "bin/llama-server", Size: 3, Mode: 0700},
+	} {
 		tw.WriteHeader(h)
 		if h.Size > 0 {
 			tw.Write([]byte("abc"))

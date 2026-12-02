@@ -151,7 +151,13 @@ func TestAdminRequiresPrivilegeAndBundleDoesNotLeakSecrets(t *testing.T) {
 	if err := agent.Join(context.Background(), bundle.Gateway, bundle.Token, f.c.ControlCACert, path); err != nil {
 		t.Fatal(err)
 	}
-	if err := agent.Join(context.Background(), bundle.Gateway, bundle.Token, f.c.ControlCACert, filepath.Join(f.dir, "replay.json")); err == nil {
+	if err := agent.Join(
+		context.Background(),
+		bundle.Gateway,
+		bundle.Token,
+		f.c.ControlCACert,
+		filepath.Join(f.dir, "replay.json"),
+	); err == nil {
 		t.Fatal("bundle replay accepted")
 	}
 	status, records := f.admin("GET", "/admin/audit", "")

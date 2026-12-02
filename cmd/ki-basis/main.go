@@ -92,7 +92,8 @@ func keygenCommand(args []string) error {
 func serveCommand(args []string) error {
 	flags := flag.NewFlagSet("serve", flag.ContinueOnError)
 	path := flags.String("config", "config.local.json", "configuration file")
-	catalogPath := flags.String("catalog", "", "optional local model catalog (default: catalog.local.json next to the config; missing file is fine)")
+	catalogPath := flags.String("catalog", "", "optional local model catalog (default: catalog.local.json next to the config; missing "+
+		"file is fine)")
 	if err := flags.Parse(args); err != nil {
 		return err
 	}

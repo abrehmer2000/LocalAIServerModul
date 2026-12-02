@@ -51,7 +51,15 @@ func (i idleReader) Read(p []byte) (int, error) {
 
 // relayStream copies an upstream SSE stream to the client event by event and fills in the
 // audit event. The result tells the caller how to treat the node.
-func (g *Gateway) relayStream(ctx context.Context, cancel context.CancelFunc, w http.ResponseWriter, resp *http.Response, model string, e *event.Event, d dialect) faultKind {
+func (g *Gateway) relayStream(
+	ctx context.Context,
+	cancel context.CancelFunc,
+	w http.ResponseWriter,
+	resp *http.Response,
+	model string,
+	e *event.Event,
+	d dialect,
+) faultKind {
 	if !strings.HasPrefix(resp.Header.Get("Content-Type"), "text/event-stream") {
 		d.writeErr(w, 502, "invalid_upstream", "Expected SSE response")
 		return faultServer

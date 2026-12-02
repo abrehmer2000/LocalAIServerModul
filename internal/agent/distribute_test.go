@@ -63,7 +63,11 @@ func distRunner(t *testing.T, fs ...*fakeEngine) *Runner {
 }
 
 func distRunner2(urls []*url.URL) *Runner {
-	return &Runner{state: State{Identity: management.Identity{Node: config.Node{UpstreamModel: "m"}}}, upstream: urls[0], transport: &http.Transport{}, instances: func() []*url.URL { return urls }}
+	identity := management.Identity{Node: config.Node{UpstreamModel: "m"}}
+	return &Runner{
+		state: State{Identity: identity}, upstream: urls[0], transport: &http.Transport{},
+		instances: func() []*url.URL { return urls },
+	}
 }
 
 func doPost(h http.Handler, key string) int {

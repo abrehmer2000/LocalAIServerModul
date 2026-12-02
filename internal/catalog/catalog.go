@@ -23,8 +23,10 @@ import (
 const DefaultAlias = "gemma-4-26b-a4b"
 
 const (
+	// ClassStandard and ClassGross are the catalog model size classes.
 	ClassStandard = "standard"
-	ClassGross    = "gross"
+	// ClassGross marks models too large for a standard node.
+	ClassGross = "gross"
 )
 
 const gib = 1 << 30

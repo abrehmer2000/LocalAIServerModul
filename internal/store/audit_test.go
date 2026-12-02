@@ -20,7 +20,10 @@ func TestConcurrentChainAndPrivacy(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			if err := s.Append(context.Background(), Event{Type: "inference.completed", UserID: "user-01", KeyID: "app", Model: "chat"}); err != nil {
+			if err := s.Append(
+				context.Background(),
+				Event{Type: "inference.completed", UserID: "user-01", KeyID: "app", Model: "chat"},
+			); err != nil {
 				t.Error(err)
 			}
 		}()

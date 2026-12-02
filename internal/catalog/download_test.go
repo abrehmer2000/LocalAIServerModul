@@ -20,7 +20,10 @@ func TestResolveRequiresImmutableCommitSizeAndHash(t *testing.T) {
 		if !valid {
 			sha = ""
 		}
-		payload, _ := json.Marshal(map[string]any{"sha": strings.Repeat("b", 40), "siblings": []any{map[string]any{"rfilename": Default().Filename, "size": 123, "lfs": map[string]any{"sha256": sha}}}})
+		payload, _ := json.Marshal(map[string]any{
+			"sha":      strings.Repeat("b", 40),
+			"siblings": []any{map[string]any{"rfilename": Default().Filename, "size": 123, "lfs": map[string]any{"sha256": sha}}},
+		})
 		c := &http.Client{Transport: roundTrip(func(r *http.Request) (*http.Response, error) {
 			return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(string(payload)))}, nil
 		})}
@@ -54,7 +57,11 @@ func TestResolveDiscoversSingleModelFile(t *testing.T) {
 		}
 		return m.Filename, err
 	}
-	if name, err := resolve("README.md", "mmproj-model-f16.gguf", "gemma-4-31B_q4_0-it.gguf"); err != nil || name != "gemma-4-31B_q4_0-it.gguf" {
+	if name, err := resolve(
+		"README.md",
+		"mmproj-model-f16.gguf",
+		"gemma-4-31B_q4_0-it.gguf",
+	); err != nil || name != "gemma-4-31B_q4_0-it.gguf" {
 		t.Fatal("discovery failed:", name, err)
 	}
 	if _, err := resolve("a.gguf", "b.gguf"); err == nil {
@@ -63,7 +70,14 @@ func TestResolveDiscoversSingleModelFile(t *testing.T) {
 	if _, err := resolve("README.md"); err == nil {
 		t.Fatal("repository without model accepted")
 	}
-	m := management.Model{ID: "gemma-4-31b", Repository: "google/gemma-4-31B-it-qat-q4_0-gguf", Filename: "../x.gguf", Commit: strings.Repeat("d", 40), SHA256: strings.Repeat("c", 64), Size: 1}
+	m := management.Model{
+		ID:         "gemma-4-31b",
+		Repository: "google/gemma-4-31B-it-qat-q4_0-gguf",
+		Filename:   "../x.gguf",
+		Commit:     strings.Repeat("d", 40),
+		SHA256:     strings.Repeat("c", 64),
+		Size:       1,
+	}
 	if ValidModel(m) {
 		t.Fatal("path traversal filename accepted")
 	}

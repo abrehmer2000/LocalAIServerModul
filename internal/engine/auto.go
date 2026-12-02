@@ -84,6 +84,44 @@ const (
 	spillSlots      = 2
 )
 
+// cpuProfile sizes slots and context for CPU inference, fitting the KV cache into free RAM when metadata is known.
+func cpuProfile(p Profile, h HardwareInfo, modelBytes int64, bpt int64, wantCtxCPU int) Profile {
+	p.Backend, p.GPU = BackendCPU, "cpu"
+	p.Slots, p.CtxPerSlot = clamp(h.PhysicalCores/4, 1, 1, maxAutoCPUSlots), wantCtxCPU
+	if bpt > 0 && h.RAMBytes > 0 {
+		if free := int64(h.RAMBytes) - modelBytes - ramHeadroom; free > 0 {
+			var fits bool
+			p.Slots, p.CtxPerSlot, fits = fitKV(free, bpt, p.Slots, p.CtxPerSlot, ctxConstrained)
+			p.Constrained = !fits
+		}
+	}
+	return p
+}
+
+// fixedCtxSlots sizes the slots for an operator-forced context (automatic slots): the default context would give
+// the wrong count. It returns the slots and constrained flag to use.
+func fixedCtxSlots(h HardwareInfo, modelBytes, bpt int64, o Overrides, useGPU bool, p Profile) (int, bool) {
+	// Fixed context, automatic slots: size the slots for the forced context, not for the default one.
+	budget, wantSlots := int64(-1), maxAutoGPUSlots
+	if useGPU && int64(h.VRAMBytes)-modelBytes-vramReserve >= 0 {
+		budget = int64(h.VRAMBytes) - modelBytes - vramReserve
+	} else if h.RAMBytes > 0 {
+		budget = int64(h.RAMBytes) - modelBytes - ramHeadroom
+		if !useGPU {
+			wantSlots = clamp(h.PhysicalCores/4, 1, 1, maxAutoCPUSlots)
+		}
+	}
+	if budget >= 0 {
+		n, c, ok := fitKV(budget, bpt, wantSlots, o.CtxPerSlot, ctxConstrained)
+		if ok && c == o.CtxPerSlot {
+			p.Slots = n
+		} else {
+			p.Slots, p.Constrained = 1, true
+		}
+	}
+	return p.Slots, p.Constrained
+}
+
 // Auto picks a conservative profile from hardware and model size; operator overrides win and
 // MaxSlots only bounds the automatic slot count. Slots*context are fitted into free VRAM (or RAM when spilling)
 // from the KV cost when model metadata is known, else fixed heuristics; see ARCHITECTURE.md, Pakete.
@@ -117,38 +155,13 @@ func Auto(h HardwareInfo, modelBytes int64, o Overrides) Profile {
 			p.Slots, p.CtxPerSlot = clamp(int(free/vramPerSlot), 1, 1, maxAutoGPUSlots), ctxGPU
 		}
 	} else {
-		p.Backend, p.GPU = BackendCPU, "cpu"
-		p.Slots, p.CtxPerSlot = clamp(h.PhysicalCores/4, 1, 1, maxAutoCPUSlots), wantCtx(ctxCPUOrSpill)
-		if bpt > 0 && h.RAMBytes > 0 {
-			if free := int64(h.RAMBytes) - modelBytes - ramHeadroom; free > 0 {
-				var fits bool
-				p.Slots, p.CtxPerSlot, fits = fitKV(free, bpt, p.Slots, p.CtxPerSlot, ctxConstrained)
-				p.Constrained = !fits
-			}
-		}
+		p = cpuProfile(p, h, modelBytes, bpt, wantCtx(ctxCPUOrSpill))
 	}
 	if usesRAM && h.RAMBytes > 0 && int64(h.RAMBytes) < modelBytes+ramHeadroom {
 		p.Slots, p.CtxPerSlot, p.Constrained = 1, min(ctxConstrained, wantCtx(ctxConstrained)), true
 	}
 	if o.CtxPerSlot > 0 && o.Slots == 0 && bpt > 0 {
-		// Fixed context, automatic slots: size the slots for the forced context, not for the default one.
-		budget, wantSlots := int64(-1), maxAutoGPUSlots
-		if useGPU && int64(h.VRAMBytes)-modelBytes-vramReserve >= 0 {
-			budget = int64(h.VRAMBytes) - modelBytes - vramReserve
-		} else if h.RAMBytes > 0 {
-			budget = int64(h.RAMBytes) - modelBytes - ramHeadroom
-			if !useGPU {
-				wantSlots = clamp(h.PhysicalCores/4, 1, 1, maxAutoCPUSlots)
-			}
-		}
-		if budget >= 0 {
-			n, c, ok := fitKV(budget, bpt, wantSlots, o.CtxPerSlot, ctxConstrained)
-			if ok && c == o.CtxPerSlot {
-				p.Slots = n
-			} else {
-				p.Slots, p.Constrained = 1, true
-			}
-		}
+		p.Slots, p.Constrained = fixedCtxSlots(h, modelBytes, bpt, o, useGPU, p)
 	}
 	if o.MaxSlots > 0 && p.Slots > o.MaxSlots {
 		p.Slots = o.MaxSlots

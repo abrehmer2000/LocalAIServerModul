@@ -23,8 +23,9 @@ func sshAskpass() error {
 	var cmd *exec.Cmd
 	switch runtime.GOOS {
 	case "darwin":
-		cmd = exec.CommandContext(ctx, "osascript", "-e", `text returned of (display dialog "SSH-Schlüssel für KI-Basis entsperren" default answer "" `+
-			`with hidden answer buttons {"Abbrechen", "Entsperren"} default button "Entsperren")`)
+		cmd = exec.CommandContext(ctx, "osascript", "-e",
+			`text returned of (display dialog "SSH-Schlüssel für KI-Basis entsperren" default answer "" `+
+				`with hidden answer buttons {"Abbrechen", "Entsperren"} default button "Entsperren")`)
 	case "windows":
 		return errors.New("native_askpass_not_supported_on_windows")
 	default:

@@ -144,6 +144,8 @@ func createAccess(path string) (string, error) {
 // too small for Claude Code. The operator's file is never changed silently.
 func WarnLegacyLimits(c config.Config) {
 	if c.TimeoutSeconds == 180 && c.MaxBodyBytes == 1<<20 && c.MaxOutputTokens == 2048 {
-		slog.Warn("config.json enthält die alten Quickstart-Limits (timeout_seconds 180, max_body_bytes 1048576, max_output_tokens 2048); Claude-Code-Anfragen können scheitern. Setzen Sie die drei Felder auf 0 (Standard 900 / 8 MiB / 32768). / Old quickstart limits found; set the three fields to 0 to use the current defaults.")
+		slog.Warn("config.json enthält die alten Quickstart-Limits (timeout_seconds 180, max_body_bytes 1048576, max_output_tokens 2048);" +
+			" Claude-Code-Anfragen können scheitern. Setzen Sie die drei Felder auf 0 (Standard 900 / 8 MiB / 32768). / Old quickstart " +
+			"limits found; set the three fields to 0 to use the current defaults.")
 	}
 }

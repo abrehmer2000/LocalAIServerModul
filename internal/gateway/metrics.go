@@ -168,59 +168,76 @@ func writeHist(b *strings.Builder, name string, hs map[string]*histogram) {
 func (g *Gateway) MetricsHandler() http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var b strings.Builder
-		m := &g.met
-		m.mu.Lock()
-		b.WriteString("# HELP kibasis_requests_total Finished requests.\n# TYPE kibasis_requests_total counter\n")
-		keys := make([]reqKey, 0, len(m.requests))
-		for k := range m.requests {
-			keys = append(keys, k)
-		}
-		sort.Slice(keys, func(i, j int) bool { return lessReqKey(keys[i], keys[j]) })
-		for _, k := range keys {
-			fmt.Fprintf(&b, "kibasis_requests_total{model=\"%s\",endpoint=\"%s\",status_class=\"%s\",outcome=\"%s\"} %d\n", esc(k.model), k.endpoint, k.class, k.outcome, m.requests[k])
-		}
-		b.WriteString("# HELP kibasis_request_duration_seconds Request duration.\n# TYPE kibasis_request_duration_seconds histogram\n")
-		writeHist(&b, "kibasis_request_duration_seconds", m.duration)
-		b.WriteString("# HELP kibasis_queue_wait_seconds Time from arrival to slot grant.\n# TYPE kibasis_queue_wait_seconds histogram\n")
-		writeHist(&b, "kibasis_queue_wait_seconds", m.queueWait)
-		b.WriteString("# HELP kibasis_tokens_total Tokens processed.\n# TYPE kibasis_tokens_total counter\n")
-		tk := make([][2]string, 0, len(m.tokens))
-		for k := range m.tokens {
-			tk = append(tk, k)
-		}
-		sort.Slice(tk, func(i, j int) bool { return tk[i][0]+tk[i][1] < tk[j][0]+tk[j][1] })
-		for _, k := range tk {
-			fmt.Fprintf(&b, "kibasis_tokens_total{model=\"%s\",kind=\"%s\"} %d\n", esc(k[0]), k[1], m.tokens[k])
-		}
-		m.mu.Unlock()
-
-		snap := g.pool.Snapshot()
-		b.WriteString("# HELP kibasis_node_capacity Slots per node.\n# TYPE kibasis_node_capacity gauge\n")
-		for _, s := range snap {
-			fmt.Fprintf(&b, "kibasis_node_capacity{node=\"%s\",model=\"%s\"} %d\n", esc(s.ID), esc(s.Model), s.Capacity)
-		}
-		b.WriteString("# HELP kibasis_node_active Active requests per node.\n# TYPE kibasis_node_active gauge\n")
-		for _, s := range snap {
-			fmt.Fprintf(&b, "kibasis_node_active{node=\"%s\",model=\"%s\"} %d\n", esc(s.ID), esc(s.Model), s.Active)
-		}
-		b.WriteString("# HELP kibasis_node_state Node state (value 1 for the current state).\n# TYPE kibasis_node_state gauge\n")
-		for _, s := range snap {
-			fmt.Fprintf(&b, "kibasis_node_state{node=\"%s\",model=\"%s\",state=\"%s\"} 1\n", esc(s.ID), esc(s.Model), esc(s.State))
-		}
-		b.WriteString("# HELP kibasis_queue_waiting Requests waiting per model.\n# TYPE kibasis_queue_waiting gauge\n")
-		seen := map[string]bool{}
-		for _, s := range snap {
-			if !seen[s.Model] {
-				seen[s.Model] = true
-				fmt.Fprintf(&b, "kibasis_queue_waiting{model=\"%s\"} %d\n", esc(s.Model), s.Queued)
-			}
-		}
-		b.WriteString("# HELP kibasis_node_tokens_per_second Measured generation speed.\n# TYPE kibasis_node_tokens_per_second gauge\n")
-		for _, s := range snap {
-			fmt.Fprintf(&b, "kibasis_node_tokens_per_second{node=\"%s\",model=\"%s\"} %g\n", esc(s.ID), esc(s.Model), s.TokensPerSecond)
-		}
+		g.writeRequestMetrics(&b)
+		g.writeNodeMetrics(&b)
 		w.Header().Set("Content-Type", "text/plain; version=0.0.4; charset=utf-8")
 		w.Header().Set("Cache-Control", "no-store")
 		_, _ = w.Write([]byte(b.String()))
 	})
+}
+
+// writeRequestMetrics renders the counters and histograms; the lock keeps one scrape internally consistent.
+func (g *Gateway) writeRequestMetrics(b *strings.Builder) {
+	m := &g.met
+	m.mu.Lock()
+	b.WriteString("# HELP kibasis_requests_total Finished requests.\n# TYPE kibasis_requests_total counter\n")
+	keys := make([]reqKey, 0, len(m.requests))
+	for k := range m.requests {
+		keys = append(keys, k)
+	}
+	sort.Slice(keys, func(i, j int) bool { return lessReqKey(keys[i], keys[j]) })
+	for _, k := range keys {
+		fmt.Fprintf(
+			b,
+			"kibasis_requests_total{model=\"%s\",endpoint=\"%s\",status_class=\"%s\",outcome=\"%s\"} %d\n",
+			esc(k.model),
+			k.endpoint,
+			k.class,
+			k.outcome,
+			m.requests[k],
+		)
+	}
+	b.WriteString("# HELP kibasis_request_duration_seconds Request duration.\n# TYPE kibasis_request_duration_seconds histogram\n")
+	writeHist(b, "kibasis_request_duration_seconds", m.duration)
+	b.WriteString("# HELP kibasis_queue_wait_seconds Time from arrival to slot grant.\n# TYPE kibasis_queue_wait_seconds histogram\n")
+	writeHist(b, "kibasis_queue_wait_seconds", m.queueWait)
+	b.WriteString("# HELP kibasis_tokens_total Tokens processed.\n# TYPE kibasis_tokens_total counter\n")
+	tk := make([][2]string, 0, len(m.tokens))
+	for k := range m.tokens {
+		tk = append(tk, k)
+	}
+	sort.Slice(tk, func(i, j int) bool { return tk[i][0]+tk[i][1] < tk[j][0]+tk[j][1] })
+	for _, k := range tk {
+		fmt.Fprintf(b, "kibasis_tokens_total{model=\"%s\",kind=\"%s\"} %d\n", esc(k[0]), k[1], m.tokens[k])
+	}
+	m.mu.Unlock()
+}
+
+// writeNodeMetrics renders the per-node and per-model gauges from a pool snapshot.
+func (g *Gateway) writeNodeMetrics(b *strings.Builder) {
+	snap := g.pool.Snapshot()
+	b.WriteString("# HELP kibasis_node_capacity Slots per node.\n# TYPE kibasis_node_capacity gauge\n")
+	for _, s := range snap {
+		fmt.Fprintf(b, "kibasis_node_capacity{node=\"%s\",model=\"%s\"} %d\n", esc(s.ID), esc(s.Model), s.Capacity)
+	}
+	b.WriteString("# HELP kibasis_node_active Active requests per node.\n# TYPE kibasis_node_active gauge\n")
+	for _, s := range snap {
+		fmt.Fprintf(b, "kibasis_node_active{node=\"%s\",model=\"%s\"} %d\n", esc(s.ID), esc(s.Model), s.Active)
+	}
+	b.WriteString("# HELP kibasis_node_state Node state (value 1 for the current state).\n# TYPE kibasis_node_state gauge\n")
+	for _, s := range snap {
+		fmt.Fprintf(b, "kibasis_node_state{node=\"%s\",model=\"%s\",state=\"%s\"} 1\n", esc(s.ID), esc(s.Model), esc(s.State))
+	}
+	b.WriteString("# HELP kibasis_queue_waiting Requests waiting per model.\n# TYPE kibasis_queue_waiting gauge\n")
+	seen := map[string]bool{}
+	for _, s := range snap {
+		if !seen[s.Model] {
+			seen[s.Model] = true
+			fmt.Fprintf(b, "kibasis_queue_waiting{model=\"%s\"} %d\n", esc(s.Model), s.Queued)
+		}
+	}
+	b.WriteString("# HELP kibasis_node_tokens_per_second Measured generation speed.\n# TYPE kibasis_node_tokens_per_second gauge\n")
+	for _, s := range snap {
+		fmt.Fprintf(b, "kibasis_node_tokens_per_second{node=\"%s\",model=\"%s\"} %g\n", esc(s.ID), esc(s.Model), s.TokensPerSecond)
+	}
 }

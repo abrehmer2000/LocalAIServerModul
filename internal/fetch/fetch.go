@@ -209,6 +209,14 @@ func mapNetErr(ctx context.Context, stalled *atomic.Bool, err error) error {
 	return err
 }
 
+// writeFailure maps a failed disk write to the fixed fetch error codes.
+func writeFailure(r Request, err error) error {
+	if r.IsDiskFull != nil && r.IsDiskFull(err) {
+		return ErrDiskFull
+	}
+	return ErrFailed
+}
+
 func copyBody(ctx context.Context, r Request, f *os.File, body io.Reader, offset int64, watchdog *time.Timer) (int64, error) {
 	buf := make([]byte, 1<<20)
 	var last time.Time
@@ -230,10 +238,7 @@ func copyBody(ctx context.Context, r Request, f *os.File, body io.Reader, offset
 			written, we := f.Write(buf[:n])
 			offset += int64(written)
 			if we != nil {
-				if r.IsDiskFull != nil && r.IsDiskFull(we) {
-					return offset, ErrDiskFull
-				}
-				return offset, ErrFailed
+				return offset, writeFailure(r, we)
 			}
 		}
 		if time.Since(last) > 250*time.Millisecond {

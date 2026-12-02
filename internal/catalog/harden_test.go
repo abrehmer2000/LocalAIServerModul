@@ -98,7 +98,10 @@ func TestPinnedResolveAndValidModel(t *testing.T) {
 	serve := func(sha, hash string, path *string) *http.Client {
 		return &http.Client{Transport: roundTrip(func(r *http.Request) (*http.Response, error) {
 			*path = r.URL.Path
-			b, _ := json.Marshal(map[string]any{"sha": sha, "siblings": []any{map[string]any{"rfilename": "beispiel-q4.gguf", "size": 5, "lfs": map[string]any{"sha256": hash}}}})
+			b, _ := json.Marshal(map[string]any{
+				"sha":      sha,
+				"siblings": []any{map[string]any{"rfilename": "beispiel-q4.gguf", "size": 5, "lfs": map[string]any{"sha256": hash}}},
+			})
 			return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(string(b)))}, nil
 		})}
 	}
@@ -116,7 +119,14 @@ func TestPinnedResolveAndValidModel(t *testing.T) {
 	if _, err = Resolve(context.Background(), serve(pinC, strings.Repeat("c", 64), &path), "beispiel-modell"); err == nil {
 		t.Fatal("sha mismatch accepted")
 	}
-	mm := management.Model{ID: "beispiel-modell", Repository: "beispiel-org/beispiel-modell-GGUF", Filename: "beispiel-q4.gguf", Commit: pinC, SHA256: pinH, Size: 5}
+	mm := management.Model{
+		ID:         "beispiel-modell",
+		Repository: "beispiel-org/beispiel-modell-GGUF",
+		Filename:   "beispiel-q4.gguf",
+		Commit:     pinC,
+		SHA256:     pinH,
+		Size:       5,
+	}
 	if !ValidModel(mm) {
 		t.Fatal("pinned model rejected")
 	}

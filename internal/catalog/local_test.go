@@ -11,7 +11,14 @@ import (
 )
 
 func entry(mut func(m map[string]string)) string {
-	m := map[string]string{"name": "Beispiel", "alias": "beispiel-modell", "class": "gross", "repository": "beispiel-org/beispiel-modell-GGUF", "filename": "beispiel-q4.gguf", "license": "Apache-2.0"}
+	m := map[string]string{
+		"name":       "Beispiel",
+		"alias":      "beispiel-modell",
+		"class":      "gross",
+		"repository": "beispiel-org/beispiel-modell-GGUF",
+		"filename":   "beispiel-q4.gguf",
+		"license":    "Apache-2.0",
+	}
 	if mut != nil {
 		mut(m)
 	}
@@ -57,7 +64,14 @@ func TestLoadLocalValidation(t *testing.T) {
 func TestValidModelOnlyAfterLoad(t *testing.T) {
 	ResetLocal()
 	defer ResetLocal()
-	m := management.Model{ID: "beispiel-modell", Repository: "beispiel-org/beispiel-modell-GGUF", Filename: "beispiel-q4.gguf", Commit: strings.Repeat("b", 40), SHA256: strings.Repeat("a", 64), Size: 1 << 30}
+	m := management.Model{
+		ID:         "beispiel-modell",
+		Repository: "beispiel-org/beispiel-modell-GGUF",
+		Filename:   "beispiel-q4.gguf",
+		Commit:     strings.Repeat("b", 40),
+		SHA256:     strings.Repeat("a", 64),
+		Size:       1 << 30,
+	}
 	if ValidModel(m) {
 		t.Fatal("unknown model accepted")
 	}

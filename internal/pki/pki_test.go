@@ -135,7 +135,11 @@ func TestInitCreatesLoadableInstallationAndNeverOverwrites(t *testing.T) {
 	if gw.Subject.CommonName != GatewayIdentity {
 		t.Fatalf("gateway CN %q", gw.Subject.CommonName)
 	}
-	if _, err = gw.Verify(x509.VerifyOptions{Roots: roots, DNSName: "127.0.0.1", KeyUsages: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth}}); err != nil {
+	if _, err = gw.Verify(x509.VerifyOptions{
+		Roots:     roots,
+		DNSName:   "127.0.0.1",
+		KeyUsages: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
+	}); err != nil {
 		t.Fatal(err)
 	}
 	if err = Init(filepath.Join(t.TempDir(), "x"), ""); err == nil {

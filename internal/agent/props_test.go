@@ -18,7 +18,8 @@ func TestCollectProps(t *testing.T) {
 			return
 		}
 		calls++
-		w.Write([]byte(`{"default_generation_settings":{"n_ctx":12288},"total_slots":3,"build_info":"b7000-abc<script>\n!!veryveryveryverylongversiontoken"}`))
+		w.Write([]byte(`{"default_generation_settings":{"n_ctx":12288},"total_slots":3,"build_info":` +
+			`"b7000-abc<script>\n!!veryveryveryverylongversiontoken"}`))
 	}))
 	defer srv.Close()
 	m := &ModelManager{engine: srv.URL, report: management.Report{Generation: "g1", State: management.StateRunning, GPU: "RTX"}}

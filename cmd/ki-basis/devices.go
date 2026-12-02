@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"crypto/rand"
+	"crypto/tls"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -72,29 +73,17 @@ func deviceCommand(command string, args []string) error {
 		if *connection == "outbound" && *address == "" {
 			*address = "https://agent.invalid"
 		}
-		n := config.Node{Connection: *connection, ID: *id, URL: *address, Model: *model, UpstreamModel: *upstream, Revision: *revision, Capacity: *capacity, ModelSHA256: *modelHash}
-		if err = config.ValidateNode(n); err != nil {
-			return err
+		n := config.Node{
+			Connection:    *connection,
+			ID:            *id,
+			URL:           *address,
+			Model:         *model,
+			UpstreamModel: *upstream,
+			Revision:      *revision,
+			Capacity:      *capacity,
+			ModelSHA256:   *modelHash,
 		}
-		u, _ := url.Parse(n.URL)
-		if u.Scheme != "https" {
-			return errors.New("agents require HTTPS even on loopback")
-		}
-		for _, other := range c.Nodes {
-			if other.ID == n.ID || other.Model == n.Model && other.Revision != n.Revision {
-				return errors.New("join grant conflicts with static configuration")
-			}
-		}
-		var random [32]byte
-		if _, err = rand.Read(random[:]); err != nil {
-			return err
-		}
-		token := "jt_" + hex.EncodeToString(random[:])
-		expiry := time.Now().Add(10 * time.Minute)
-		if err = s.IssueJoin(ctx, control.TokenHash(token), n, expiry, actor()); err != nil {
-			return err
-		}
-		return json.NewEncoder(os.Stdout).Encode(map[string]any{"token": token, "expires_at": expiry.UTC().Format(time.RFC3339), "node_id": n.ID})
+		return issueJoinToken(ctx, s, c, n)
 	case "node-list":
 		devices, err := s.Devices(ctx)
 		if err != nil {
@@ -106,6 +95,34 @@ func deviceCommand(command string, args []string) error {
 	}
 	return errors.New("unknown device command")
 }
+
+// issueJoinToken validates n against the static config and stores a one-time join grant, printing the token once.
+func issueJoinToken(ctx context.Context, s *store.Store, c config.Config, n config.Node) error {
+	var err error
+	if err = config.ValidateNode(n); err != nil {
+		return err
+	}
+	u, _ := url.Parse(n.URL)
+	if u.Scheme != "https" {
+		return errors.New("agents require HTTPS even on loopback")
+	}
+	for _, other := range c.Nodes {
+		if other.ID == n.ID || other.Model == n.Model && other.Revision != n.Revision {
+			return errors.New("join grant conflicts with static configuration")
+		}
+	}
+	var random [32]byte
+	if _, err = rand.Read(random[:]); err != nil {
+		return err
+	}
+	token := "jt_" + hex.EncodeToString(random[:])
+	expiry := time.Now().Add(10 * time.Minute)
+	if err = s.IssueJoin(ctx, control.TokenHash(token), n, expiry, actor()); err != nil {
+		return err
+	}
+	return json.NewEncoder(os.Stdout).Encode(map[string]any{"token": token, "expires_at": expiry.UTC().Format(time.RFC3339), "node_id": n.ID})
+}
+
 func agentCommand(args []string) error {
 	if len(args) == 0 {
 		return errors.New("usage: ki-basis agent join|run")
@@ -118,8 +135,10 @@ func agentCommand(args []string) error {
 	engine := flags.String("engine", "http://127.0.0.1:8081", "local engine origin")
 	binary := flags.String("engine-binary", "", "optional llama-server executable to supervise")
 	model := flags.String("model-file", "", "local GGUF model path")
-	contextSize := flags.Int("context-size", 4096, "engine context size pro Slot (Gesamt-Kontext = Slots x Wert; mindestens 512, Claude Code braucht >= 32768)")
-	catalogPath := flags.String("catalog", "", "optional local model catalog; must match the gateway's (default: catalog.local.json next to --state)")
+	contextSize := flags.Int("context-size", 4096, "engine context size pro Slot (Gesamt-Kontext = Slots x Wert; mindestens 512, Claude "+
+		"Code braucht >= 32768)")
+	catalogPath := flags.String("catalog", "", "optional local model catalog; must match the gateway's (default: catalog.local.json next "+
+		"to --state)")
 	tokenStdin := flags.Bool("token-stdin", false, "read one-time join token from stdin")
 	if err := flags.Parse(args[1:]); err != nil {
 		return err
@@ -163,19 +182,38 @@ func agentCommand(args []string) error {
 	if stateInfo.Identity.Node.Connection == "outbound" {
 		return runOutboundAgent(ctx, runner, *binary, *model, *contextSize)
 	}
+	return serveDirectAgent(ctx, runner, *listen, *binary, *model, *contextSize)
+}
+
+// newAgentServer builds the agent listener; timeouts bound slow clients, and there is no write timeout because
+// inference responses stream for as long as the model generates.
+func newAgentServer(listen string, handler http.Handler, tlsConfig *tls.Config) *http.Server {
+	return &http.Server{
+		Addr:              listen,
+		Handler:           handler,
+		TLSConfig:         tlsConfig,
+		ReadHeaderTimeout: 10 * time.Second,
+		ReadTimeout:       30 * time.Second,
+		IdleTimeout:       30 * time.Second,
+		MaxHeaderBytes:    16 << 10,
+	}
+}
+
+// serveDirectAgent runs the HTTPS listener and optional managed engine until either ends, then withdraws and shuts down.
+func serveDirectAgent(ctx context.Context, runner *agent.Runner, listen, binary, model string, contextSize int) error {
 	tlsConfig, err := runner.TLSConfig()
 	if err != nil {
 		return err
 	}
-	server := &http.Server{Addr: *listen, Handler: runner.Handler(), TLSConfig: tlsConfig, ReadHeaderTimeout: 10 * time.Second, ReadTimeout: 30 * time.Second, IdleTimeout: 30 * time.Second, MaxHeaderBytes: 16 << 10}
+	server := newAgentServer(listen, runner.Handler(), tlsConfig)
 	runCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	engineDone := make(chan struct{})
 	engineErrors := make(chan error, 1)
-	if *binary != "" {
+	if binary != "" {
 		go func() {
 			defer close(engineDone)
-			if err := runner.RunEngine(runCtx, *binary, *model, *contextSize); err != nil {
+			if err := runner.RunEngine(runCtx, binary, model, contextSize); err != nil {
 				slog.Error("managed engine stopped", "reason", err)
 				engineErrors <- err
 				cancel()
@@ -187,7 +225,7 @@ func agentCommand(args []string) error {
 	go runner.RunHeartbeats(runCtx, func(err error) { slog.Warn("heartbeat failed", "reason", err) })
 	results := make(chan error, 1)
 	go func() { results <- server.ListenAndServeTLS("", "") }()
-	slog.Info("agent listening", "address", *listen)
+	slog.Info("agent listening", "address", listen)
 	select {
 	case err = <-results:
 		cancel()

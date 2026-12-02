@@ -49,7 +49,19 @@ func setup(t *testing.T) *fixture {
 		t.Fatal(err)
 	}
 	h := sha256.Sum256([]byte(key))
-	c := config.Config{Listen: "127.0.0.1:1", Database: filepath.Join(dir, "audit.db"), TLSCert: filepath.Join(pkiDir, "gateway.crt"), TLSKey: filepath.Join(pkiDir, "gateway.key"), ControlCACert: filepath.Join(pkiDir, "ca.crt"), ControlCAKey: filepath.Join(pkiDir, "ca.key"), Keys: []config.Key{{ID: "app", SHA256: hex.EncodeToString(h[:])}}, TimeoutSeconds: 10, QueueWaitSeconds: 1, MaxBodyBytes: 4096, MaxOutputTokens: 128}
+	c := config.Config{
+		Listen:           "127.0.0.1:1",
+		Database:         filepath.Join(dir, "audit.db"),
+		TLSCert:          filepath.Join(pkiDir, "gateway.crt"),
+		TLSKey:           filepath.Join(pkiDir, "gateway.key"),
+		ControlCACert:    filepath.Join(pkiDir, "ca.crt"),
+		ControlCAKey:     filepath.Join(pkiDir, "ca.key"),
+		Keys:             []config.Key{{ID: "app", SHA256: hex.EncodeToString(h[:])}},
+		TimeoutSeconds:   10,
+		QueueWaitSeconds: 1,
+		MaxBodyBytes:     4096,
+		MaxOutputTokens:  128,
+	}
 	st, err := store.Open(c.Database)
 	if err != nil {
 		t.Fatal(err)
@@ -123,7 +135,14 @@ func TestEnrollmentTLSReadinessRevocationAndRestart(t *testing.T) {
 	f := setup(t)
 	// The agent knows its externally reachable address before enrollment.
 	listener := httptest.NewUnstartedServer(nil)
-	n := config.Node{ID: "node-01", URL: "https://" + listener.Listener.Addr().String(), Model: "chat", UpstreamModel: "local-model", Revision: "r1", Capacity: 1}
+	n := config.Node{
+		ID:            "node-01",
+		URL:           "https://" + listener.Listener.Addr().String(),
+		Model:         "chat",
+		UpstreamModel: "local-model",
+		Revision:      "r1",
+		Capacity:      1,
+	}
 	token := "jt_" + string(bytes.Repeat([]byte("a"), 64))
 	f.grant(n, token, time.Now().Add(time.Minute))
 	statePath := filepath.Join(f.dir, "identity.json")
@@ -186,7 +205,10 @@ func TestEnrollmentTLSReadinessRevocationAndRestart(t *testing.T) {
 	}
 	f.chat(200)
 	// Clients without device credentials must never be accepted by the agent.
-	untrusted := &http.Client{Transport: &http.Transport{TLSClientConfig: &tls.Config{RootCAs: f.client.Transport.(*http.Transport).TLSClientConfig.RootCAs}}, Timeout: time.Second}
+	untrusted := &http.Client{
+		Transport: &http.Transport{TLSClientConfig: &tls.Config{RootCAs: f.client.Transport.(*http.Transport).TLSClientConfig.RootCAs}},
+		Timeout:   time.Second,
+	}
 	if resp, err := untrusted.Post(n.URL+"/v1/chat/completions", "application/json", bytes.NewBufferString(`{}`)); err == nil {
 		resp.Body.Close()
 		t.Fatal("client without mTLS accepted")
@@ -208,7 +230,13 @@ func TestEnrollmentTLSReadinessRevocationAndRestart(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	otherClient := &http.Client{Transport: &http.Transport{TLSClientConfig: &tls.Config{RootCAs: f.client.Transport.(*http.Transport).TLSClientConfig.RootCAs, Certificates: []tls.Certificate{otherPair}}}, Timeout: time.Second}
+	otherClient := &http.Client{
+		Transport: &http.Transport{TLSClientConfig: &tls.Config{
+			RootCAs:      f.client.Transport.(*http.Transport).TLSClientConfig.RootCAs,
+			Certificates: []tls.Certificate{otherPair},
+		}},
+		Timeout: time.Second,
+	}
 	if response, err := otherClient.Post(n.URL+"/v1/chat/completions", "application/json", bytes.NewBufferString(`{}`)); err == nil {
 		response.Body.Close()
 		t.Fatal("node impersonated gateway")
@@ -283,7 +311,13 @@ func TestExpiredGrantAndConcurrentSingleUse(t *testing.T) {
 		wg.Add(1)
 		go func(i int) {
 			defer wg.Done()
-			success <- agent.Join(context.Background(), f.server.URL, token, f.c.ControlCACert, filepath.Join(f.dir, fmt.Sprintf("race-%d.json", i))) == nil
+			success <- agent.Join(
+				context.Background(),
+				f.server.URL,
+				token,
+				f.c.ControlCACert,
+				filepath.Join(f.dir, fmt.Sprintf("race-%d.json", i)),
+			) == nil
 		}(i)
 	}
 	wg.Wait()

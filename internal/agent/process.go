@@ -48,7 +48,17 @@ func (r *Runner) RunEngine(ctx context.Context, binary, model string, contextSiz
 	if meta := loadModelMeta(model); meta != nil && !meta.QuantizableKV {
 		profile.KVCacheType = "f16" // head dimension not divisible by 32: q8_0 would make llama-server exit
 	}
-	slog.Info("engine starting", "instances", 1, "slots", profile.Slots, "ctx_per_slot", profile.CtxPerSlot, "kv_type", engine.Defaults(profile).KVCacheType)
+	slog.Info(
+		"engine starting",
+		"instances",
+		1,
+		"slots",
+		profile.Slots,
+		"ctx_per_slot",
+		profile.CtxPerSlot,
+		"kv_type",
+		engine.Defaults(profile).KVCacheType,
+	)
 	s := supervisor{
 		binary: binary,
 		keys:   &r.keys, hostport: u.Host,

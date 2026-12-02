@@ -31,10 +31,16 @@ func Digest(data []byte) string { sum := sha256.Sum256(data); return hex.EncodeT
 
 // Encode builds the manifest of kind for files (name to digest) as JSON.
 func Encode(kind string, files map[string]string) ([]byte, error) {
-	return json.Marshal(Manifest{Format: kind, Version: 2, CreatedAt: time.Now().UTC().Format(time.RFC3339), ContainsSecrets: true, Files: files})
+	return json.Marshal(Manifest{
+		Format:          kind,
+		Version:         2,
+		CreatedAt:       time.Now().UTC().Format(time.RFC3339),
+		ContainsSecrets: true,
+		Files:           files,
+	})
 }
 
-// Versions 1 and 2 share the same file layout. Version 2 additionally checks every payload.
+// Validate checks versions 1 and 2, which share a file layout; version 2 also checks every payload.
 func Validate(raw []byte, files map[string]string) (string, error) {
 	var m Manifest
 	if json.Unmarshal(raw, &m) != nil || (m.Version != 1 && m.Version != 2) {

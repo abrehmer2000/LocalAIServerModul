@@ -31,7 +31,8 @@ func loadOld(t *testing.T, name string) Config {
 
 func TestPreviousReleaseExampleConfigLoads(t *testing.T) {
 	c := loadOld(t, "config.json")
-	if c.Listen != "127.0.0.1:8080" || c.TimeoutSeconds != 180 || c.MaxBodyBytes != 1048576 || c.MaxOutputTokens != 2048 || c.Database != "data/gateway.db" {
+	if c.Listen != "127.0.0.1:8080" || c.TimeoutSeconds != 180 || c.MaxBodyBytes != 1048576 || c.MaxOutputTokens != 2048 ||
+		c.Database != "data/gateway.db" {
 		t.Fatalf("explicit values changed: %+v", c)
 	}
 	if len(c.Keys) != 1 || c.Keys[0].ID != "first-app" || len(c.Nodes) != 1 {

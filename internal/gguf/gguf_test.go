@@ -61,7 +61,8 @@ func TestReadSynthetic(t *testing.T) {
 		if err != nil {
 			t.Fatal(ver, err)
 		}
-		if m.Architecture != "llama" || m.BlockCount != 12 || m.EmbeddingLength != 768 || m.ContextLength != 2048 || m.HeadCount != 16 || m.HeadCountKV != 4 {
+		if m.Architecture != "llama" || m.BlockCount != 12 || m.EmbeddingLength != 768 || m.ContextLength != 2048 || m.HeadCount != 16 ||
+			m.HeadCountKV != 4 {
 			t.Fatalf("%+v", m)
 		}
 		k, v, ok := m.HeadDims()

@@ -48,7 +48,15 @@ func TestUpstream400MapsToClientError(t *testing.T) {
 		name, upstream, path, req, code, outcome string
 		status                                   int
 	}{
-		{"context chat", "the request exceeds the available context size", "/v1/chat/completions", chatBody, "context_too_large", "upstream_context_too_large", 400},
+		{
+			"context chat",
+			"the request exceeds the available context size",
+			"/v1/chat/completions",
+			chatBody,
+			"context_too_large",
+			"upstream_context_too_large",
+			400,
+		},
 		{"context 413", "Prompt is TOO LONG", "/v1/messages", msgBody, "context_too_large", "upstream_context_too_large", 413},
 		{"other", "unknown sampler SECRET_UPSTREAM", "/v1/messages", msgBody, "invalid_request", "upstream_invalid_request", 400},
 	} {
@@ -111,7 +119,12 @@ func TestSingle5xxDoesNotLockNodeButStreakDoes(t *testing.T) {
 }
 
 func TestFaultOutcomes(t *testing.T) {
-	want := map[faultKind]pool.Outcome{faultOK: pool.OutcomeOK, faultNone: pool.OutcomeNeutral, faultTransport: pool.OutcomeFailure, faultServer: pool.OutcomeFailure}
+	want := map[faultKind]pool.Outcome{
+		faultOK:        pool.OutcomeOK,
+		faultNone:      pool.OutcomeNeutral,
+		faultTransport: pool.OutcomeFailure,
+		faultServer:    pool.OutcomeFailure,
+	}
 	for k, o := range want {
 		if k.outcome() != o {
 			t.Fatalf("fault %d -> %v, want %v", k, k.outcome(), o)
@@ -213,11 +226,14 @@ func TestSSEEventNameLastWinsAndIsValidated(t *testing.T) {
 func TestMessagesRejectUnknownNestedKeys(t *testing.T) {
 	url, _ := setup(t, func(w http.ResponseWriter, r *http.Request) { t.Error("must not reach upstream") })
 	for name, body := range map[string]string{
-		"message key":     `{"model":"chat","max_tokens":8,"messages":[{"role":"user","content":"hi","user_id":"U"}]}`,
-		"tool key":        `{"model":"chat","max_tokens":8,"messages":[{"role":"user","content":"hi"}],"tools":[{"name":"t","input_schema":{"type":"object"},"metadata":{"u":1}}]}`,
+		"message key": `{"model":"chat","max_tokens":8,"messages":[{"role":"user","content":"hi","user_id":"U"}]}`,
+		"tool key": `{"model":"chat","max_tokens":8,"messages":[{"role":"user","content":"hi"}],"tools":[{"name":"t",` +
+			`"input_schema":{"type":"object"},"metadata":{"u":1}}]}`,
 		"tool_choice key": `{"model":"chat","max_tokens":8,"messages":[{"role":"user","content":"hi"}],"tool_choice":{"type":"auto","user":"u"}}`,
-		"cache_control":   `{"model":"chat","max_tokens":8,"messages":[{"role":"user","content":[{"type":"text","text":"x","cache_control":{"type":"ephemeral","user":"u"}}]}]}`,
-		"nested result":   `{"model":"chat","max_tokens":8,"messages":[{"role":"user","content":[{"type":"tool_result","tool_use_id":"t","content":[{"type":"text","text":"x","citations":[]}]}]}]}`,
+		"cache_control": `{"model":"chat","max_tokens":8,"messages":[{"role":"user","content":[{"type":"text","text":"x",` +
+			`"cache_control":{"type":"ephemeral","user":"u"}}]}]}`,
+		"nested result": `{"model":"chat","max_tokens":8,"messages":[{"role":"user","content":[{"type":"tool_result","tool_use_id":"t",` +
+			`"content":[{"type":"text","text":"x","citations":[]}]}]}]}`,
 	} {
 		if code, _ := post(t, url, "/v1/messages", body); code != 400 {
 			t.Errorf("%s: status %d", name, code)
@@ -243,7 +259,14 @@ func TestMessagesForwardedBodyIsRebuilt(t *testing.T) {
 		t.Fatalf("%d %s", code, b)
 	}
 	up := <-got
-	for _, want := range []string{`"cache_control":{"type":"ephemeral"}`, `"disable_parallel_tool_use":true`, `"is_error":true`, `"input":{"a":1}`, `"text":"boom"`, `"model":"engine-model"`} {
+	for _, want := range []string{
+		`"cache_control":{"type":"ephemeral"}`,
+		`"disable_parallel_tool_use":true`,
+		`"is_error":true`,
+		`"input":{"a":1}`,
+		`"text":"boom"`,
+		`"model":"engine-model"`,
+	} {
 		if !strings.Contains(up, want) {
 			t.Errorf("missing %s in %s", want, up)
 		}

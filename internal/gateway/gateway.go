@@ -221,6 +221,53 @@ type chatRequest struct {
 	ParallelToolCalls *bool           `json:"parallel_tool_calls,omitempty"`
 }
 
+// validateSampling checks the output limit and sampling parameters, filling in the default output limit.
+func validateSampling(v *chatRequest, c config.Config) error {
+	if v.N != nil && *v.N != 1 {
+		return errors.New("only n=1 supported")
+	}
+	if v.MaxTokens != nil && v.MaxCompletionTokens != nil {
+		return errors.New("choose one output limit")
+	}
+	limit := v.MaxTokens
+	if v.MaxCompletionTokens != nil {
+		limit = v.MaxCompletionTokens
+	}
+	if limit != nil && (*limit < 1 || *limit > c.MaxOutputTokens) {
+		return errors.New("output limit outside configured range")
+	}
+	if limit == nil {
+		x := c.MaxOutputTokens
+		v.MaxTokens = &x
+	}
+	return validSamplingRanges(v)
+}
+
+// validSamplingRanges checks temperature, top_p, penalties and stop sequences.
+func validSamplingRanges(v *chatRequest) error {
+	if v.Temperature != nil && (*v.Temperature < 0 || *v.Temperature > 2) {
+		return errors.New("temperature out of range")
+	}
+	if v.TopP != nil && (*v.TopP < 0 || *v.TopP > 1) {
+		return errors.New("top_p out of range")
+	}
+	for _, p := range []*float64{v.FrequencyPenalty, v.PresencePenalty} {
+		if p != nil && (*p < -2 || *p > 2) {
+			return errors.New("penalty out of range")
+		}
+	}
+	if len(v.Stop) > 0 {
+		var one string
+		var many []string
+		if json.Unmarshal(v.Stop, &one) != nil {
+			if json.Unmarshal(v.Stop, &many) != nil || len(many) > 4 {
+				return errors.New("invalid stop")
+			}
+		}
+	}
+	return nil
+}
+
 func decodeRequest(w http.ResponseWriter, r *http.Request, c config.Config) (chatRequest, error) {
 	var v chatRequest
 	d := json.NewDecoder(http.MaxBytesReader(w, r.Body, c.MaxBodyBytes))
@@ -249,42 +296,8 @@ func decodeRequest(w http.ResponseWriter, r *http.Request, c config.Config) (cha
 			return v, err
 		}
 	}
-	if v.N != nil && *v.N != 1 {
-		return v, errors.New("only n=1 supported")
-	}
-	if v.MaxTokens != nil && v.MaxCompletionTokens != nil {
-		return v, errors.New("choose one output limit")
-	}
-	limit := v.MaxTokens
-	if v.MaxCompletionTokens != nil {
-		limit = v.MaxCompletionTokens
-	}
-	if limit != nil && (*limit < 1 || *limit > c.MaxOutputTokens) {
-		return v, errors.New("output limit outside configured range")
-	}
-	if limit == nil {
-		x := c.MaxOutputTokens
-		v.MaxTokens = &x
-	}
-	if v.Temperature != nil && (*v.Temperature < 0 || *v.Temperature > 2) {
-		return v, errors.New("temperature out of range")
-	}
-	if v.TopP != nil && (*v.TopP < 0 || *v.TopP > 1) {
-		return v, errors.New("top_p out of range")
-	}
-	for _, p := range []*float64{v.FrequencyPenalty, v.PresencePenalty} {
-		if p != nil && (*p < -2 || *p > 2) {
-			return v, errors.New("penalty out of range")
-		}
-	}
-	if len(v.Stop) > 0 {
-		var one string
-		var many []string
-		if json.Unmarshal(v.Stop, &one) != nil {
-			if json.Unmarshal(v.Stop, &many) != nil || len(many) > 4 {
-				return v, errors.New("invalid stop")
-			}
-		}
+	if err := validateSampling(&v, c); err != nil {
+		return v, err
 	}
 	return v, nil
 }

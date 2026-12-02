@@ -49,7 +49,8 @@ func TestSameConversationSameNodeAndContextTooLarge(t *testing.T) {
 	}
 	turn("")
 	turn(`,{"role":"assistant","content":"ok"},{"role":"user","content":"more"}`)
-	turn(`,{"role":"assistant","content":"ok"},{"role":"user","content":"more"},{"role":"assistant","content":"ok"},{"role":"user","content":"again"}`)
+	turn(`,{"role":"assistant","content":"ok"},{"role":"user","content":"more"},{"role":"assistant","content":"ok"},{"role":"user",` +
+		`"content":"again"}`)
 	mu.Lock()
 	if !(hits["a"] == 3 && hits["b"] == 0) && !(hits["a"] == 0 && hits["b"] == 3) {
 		t.Fatalf("conversation split across nodes: %v", hits)

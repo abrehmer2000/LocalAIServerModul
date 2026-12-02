@@ -1,3 +1,4 @@
+// Command ki-basis runs the central, node agent and gateway from one binary.
 package main
 
 import (
@@ -38,15 +39,7 @@ func adminKeyCommand(args []string) error {
 	if err = cfg.Validate(); err != nil {
 		return err
 	}
-	output, err := os.OpenFile(*out, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
-	if err != nil {
-		return err
-	}
-	defer output.Close()
-	if err = json.NewEncoder(output).Encode(map[string]string{"key": key, "id": id}); err != nil {
-		return err
-	}
-	if err = output.Sync(); err != nil {
+	if err = writeCredentialFile(*out, key, id); err != nil {
 		return err
 	}
 	st, err := store.Open(cfg.Database)
@@ -54,11 +47,36 @@ func adminKeyCommand(args []string) error {
 		return err
 	}
 	defer st.Close()
-	if err = st.Append(context.Background(), store.Event{Type: "admin.key_created", Actor: actor(), KeyID: id, Outcome: "configuration_update_requested"}); err != nil {
+	if err = st.Append(
+		context.Background(),
+		store.Event{Type: "admin.key_created", Actor: actor(), KeyID: id, Outcome: "configuration_update_requested"},
+	); err != nil {
 		return err
 	}
+	if err = writeConfigAtomic(*path, cfg); err != nil {
+		return err
+	}
+	fmt.Fprintln(os.Stdout, "Administratorzugang gespeichert. Gateway neu starten. Zugangsdaten bleiben in der angegebenen privaten Datei.")
+	return nil
+}
+
+// writeCredentialFile creates the private credential file; O_EXCL keeps an existing file from being overwritten.
+func writeCredentialFile(path, key, id string) error {
+	output, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+	if err != nil {
+		return err
+	}
+	defer output.Close()
+	if err = json.NewEncoder(output).Encode(map[string]string{"key": key, "id": id}); err != nil {
+		return err
+	}
+	return output.Sync()
+}
+
+// writeConfigAtomic replaces the config through a synced temp file so a crash never leaves a partial file.
+func writeConfigAtomic(path string, cfg config.Config) error {
 	data, _ := json.MarshalIndent(cfg, "", "  ")
-	tmp, err := os.CreateTemp(filepath.Dir(*path), ".config-*")
+	tmp, err := os.CreateTemp(filepath.Dir(path), ".config-*")
 	if err != nil {
 		return err
 	}
@@ -73,9 +91,8 @@ func adminKeyCommand(args []string) error {
 	if closeErr != nil {
 		return closeErr
 	}
-	if err = os.Rename(tmp.Name(), *path); err != nil {
+	if err = os.Rename(tmp.Name(), path); err != nil {
 		return err
 	}
-	fmt.Fprintln(os.Stdout, "Administratorzugang gespeichert. Gateway neu starten. Zugangsdaten bleiben in der angegebenen privaten Datei.")
 	return nil
 }

@@ -87,7 +87,10 @@ func TestMetricsCountCompletedAndRejected(t *testing.T) {
 			t.Errorf("missing %q in:\n%s", want, body)
 		}
 	}
-	if strings.Contains(body, "surprise-model") || strings.Contains(body, "user-01") || strings.Contains(body, "app-01") || strings.Contains(body, "PROMPT_SECRET") {
+	if strings.Contains(
+		body,
+		"surprise-model",
+	) || strings.Contains(body, "user-01") || strings.Contains(body, "app-01") || strings.Contains(body, "PROMPT_SECRET") {
 		t.Errorf("unbounded or sensitive label leaked:\n%s", body)
 	}
 	if n := strings.Count(body, "kibasis_queue_waiting{"); n != 1 {

@@ -16,7 +16,11 @@ func TestClassifyEngineOutput(t *testing.T) {
 		{"error: invalid argument: --fit\n", management.ErrEngineTooOld, true},
 		{"CUDA error: invalid argument\n  current device: 0\n", management.ErrEngineFailed, false},
 		{"error: unknown argument: --kv-unified", management.ErrEngineTooOld, true},
-		{"ggml_cuda: cudaMalloc failed: out of memory\nllama_model_load: error loading model\nfailed to load model", management.ErrEngineOutOfMemory, false},
+		{
+			"ggml_cuda: cudaMalloc failed: out of memory\nllama_model_load: error loading model\nfailed to load model",
+			management.ErrEngineOutOfMemory,
+			false,
+		},
 		{"unable to allocate: failed to allocate CPU buffer", management.ErrEngineOutOfMemory, false},
 		{"llama_model_load: error loading model: bad magic\n", management.ErrModelLoadFailed, true},
 		{"srv load_model: failed to load model, 'x.gguf'\n", management.ErrModelLoadFailed, true},

@@ -64,7 +64,12 @@ func (s *Store) Join(ctx context.Context, hash string, issue func(config.Node) (
 	}
 	defer tx.Rollback()
 	var data string
-	err = tx.QueryRowContext(ctx, `SELECT descriptor FROM join_grants WHERE hash=? AND consumed=0 AND expires>?`, hash, time.Now().Unix()).Scan(&data)
+	err = tx.QueryRowContext(
+		ctx,
+		`SELECT descriptor FROM join_grants WHERE hash=? AND consumed=0 AND expires>?`,
+		hash,
+		time.Now().Unix(),
+	).Scan(&data)
 	if err != nil {
 		return n, "", ErrCredential
 	}
@@ -83,7 +88,11 @@ func (s *Store) Join(ctx context.Context, hash string, issue func(config.Node) (
 	if err != nil {
 		return n, "", err
 	}
-	if err = appendTx(ctx, tx, Event{Type: "node.joined", NodeID: n.ID, Model: n.Model, Revision: n.Revision, Actor: "device:" + n.ID}); err != nil {
+	if err = appendTx(
+		ctx,
+		tx,
+		Event{Type: "node.joined", NodeID: n.ID, Model: n.Model, Revision: n.Revision, Actor: "device:" + n.ID},
+	); err != nil {
 		return n, "", err
 	}
 	return n, cert, tx.Commit()
@@ -127,7 +136,8 @@ func (s *Store) Active(ctx context.Context, id string) (bool, error) {
 func (s *Store) Device(ctx context.Context, id, fingerprint string) (config.Node, error) {
 	var n config.Node
 	var data string
-	err := s.db.QueryRowContext(ctx, `SELECT descriptor FROM devices WHERE id=? AND revoked=0 AND (fingerprint=? OR (previous_fingerprint=? AND previous_until>?))`, id, fingerprint, fingerprint, time.Now().Unix()).Scan(&data)
+	err := s.db.QueryRowContext(ctx, `SELECT descriptor FROM devices WHERE id=? AND revoked=0 `+
+		`AND (fingerprint=? OR (previous_fingerprint=? AND previous_until>?))`, id, fingerprint, fingerprint, time.Now().Unix()).Scan(&data)
 	if err != nil {
 		return n, ErrCredential
 	}
@@ -144,7 +154,18 @@ func (s *Store) Renew(ctx context.Context, id, authenticatedFingerprint, fingerp
 		return err
 	}
 	defer tx.Rollback()
-	result, err := tx.ExecContext(ctx, `UPDATE devices SET previous_fingerprint=?,previous_until=?,fingerprint=? WHERE id=? AND revoked=0 AND (fingerprint=? OR (previous_fingerprint=? AND previous_until>?))`, authenticatedFingerprint, time.Now().Add(10*time.Minute).Unix(), fingerprint, id, authenticatedFingerprint, authenticatedFingerprint, time.Now().Unix())
+	result, err := tx.ExecContext(
+		ctx,
+		`UPDATE devices SET previous_fingerprint=?,previous_until=?,fingerprint=? WHERE id=? AND revoked=0 AND (fingerprint=? OR `+
+			`(previous_fingerprint=? AND previous_until>?))`,
+		authenticatedFingerprint,
+		time.Now().Add(10*time.Minute).Unix(),
+		fingerprint,
+		id,
+		authenticatedFingerprint,
+		authenticatedFingerprint,
+		time.Now().Unix(),
+	)
 	if err != nil {
 		return err
 	}

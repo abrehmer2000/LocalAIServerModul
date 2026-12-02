@@ -33,6 +33,25 @@ func (s *Service) backup(w http.ResponseWriter, r *http.Request) {
 		deny(w, 503)
 		return
 	}
+	archive, err := s.backupZip(snapshot)
+	if err != nil {
+		deny(w, 500)
+		return
+	}
+	e.Type = "admin.backup_created"
+	e.Status = 200
+	if s.store.Append(r.Context(), e) != nil {
+		deny(w, 503)
+		return
+	}
+	w.Header().Set("Content-Type", "application/zip")
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("Content-Disposition", `attachment; filename="ki-basis-zentrale-backup.zip"`)
+	w.Write(archive)
+}
+
+// backupZip assembles the portable central backup (config, database snapshot, PKI, access files and manifest).
+func (s *Service) backupZip(snapshot string) ([]byte, error) {
 	var buffer bytes.Buffer
 	z := zip.NewWriter(&buffer)
 	digests := map[string]string{}
@@ -56,21 +75,18 @@ func (s *Service) backup(w http.ResponseWriter, r *http.Request) {
 	cfg.ControlCACert = "pki/ca.crt"
 	cfg.ControlCAKey = "pki/ca.key"
 	configData, _ := json.MarshalIndent(cfg, "", "  ")
-	err = add("config.json", configData)
-	for name, path := range map[string]string{"gateway.db": snapshot, "pki/gateway.crt": s.config.TLSCert, "pki/gateway.key": s.config.TLSKey, "pki/ca.crt": s.config.ControlCACert, "pki/ca.key": s.config.ControlCAKey} {
+	err := add("config.json", configData)
+	for name, path := range map[string]string{
+		"gateway.db":      snapshot,
+		"pki/gateway.crt": s.config.TLSCert,
+		"pki/gateway.key": s.config.TLSKey,
+		"pki/ca.crt":      s.config.ControlCACert,
+		"pki/ca.key":      s.config.ControlCAKey,
+	} {
 		if err != nil {
 			break
 		}
-		f, e := os.Open(path)
-		if e != nil {
-			err = e
-			break
-		}
-		raw, e := io.ReadAll(io.LimitReader(f, (128<<20)+1))
-		f.Close()
-		if len(raw) > 128<<20 {
-			e = errors.New("backup_file_too_large")
-		}
+		raw, e := readBackupFile(path)
 		if e != nil {
 			err = e
 			break
@@ -90,18 +106,19 @@ func (s *Service) backup(w http.ResponseWriter, r *http.Request) {
 	if closeErr := z.Close(); err == nil {
 		err = closeErr
 	}
+	return buffer.Bytes(), err
+}
+
+// readBackupFile reads one backup member; the cap keeps a wrong path from filling memory.
+func readBackupFile(path string) ([]byte, error) {
+	f, err := os.Open(path)
 	if err != nil {
-		deny(w, 500)
-		return
+		return nil, err
 	}
-	e.Type = "admin.backup_created"
-	e.Status = 200
-	if s.store.Append(r.Context(), e) != nil {
-		deny(w, 503)
-		return
+	defer f.Close()
+	raw, err := io.ReadAll(io.LimitReader(f, (128<<20)+1))
+	if err == nil && len(raw) > 128<<20 {
+		err = errors.New("backup_file_too_large")
 	}
-	w.Header().Set("Content-Type", "application/zip")
-	w.Header().Set("Cache-Control", "no-store")
-	w.Header().Set("Content-Disposition", `attachment; filename="ki-basis-zentrale-backup.zip"`)
-	w.Write(buffer.Bytes())
+	return raw, err
 }

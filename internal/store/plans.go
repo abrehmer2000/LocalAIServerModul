@@ -20,11 +20,28 @@ func (s *Store) SetPlan(ctx context.Context, id string, p management.Plan, actor
 		return ErrCredential
 	}
 	data, _ := json.Marshal(p)
-	_, err = tx.ExecContext(ctx, `INSERT INTO management(node_id,plan) VALUES(?,?) ON CONFLICT(node_id) DO UPDATE SET plan=excluded.plan`, id, string(data))
+	_, err = tx.ExecContext(
+		ctx,
+		`INSERT INTO management(node_id,plan) VALUES(?,?) ON CONFLICT(node_id) DO UPDATE SET plan=excluded.plan`,
+		id,
+		string(data),
+	)
 	if err != nil {
 		return err
 	}
-	if err = appendTx(ctx, tx, Event{Type: "model." + p.Action + "_requested", NodeID: id, Model: p.Model.ID, Actor: actor, KeyID: keyID, UserID: userID, Outcome: p.Generation}); err != nil {
+	if err = appendTx(
+		ctx,
+		tx,
+		Event{
+			Type:    "model." + p.Action + "_requested",
+			NodeID:  id,
+			Model:   p.Model.ID,
+			Actor:   actor,
+			KeyID:   keyID,
+			UserID:  userID,
+			Outcome: p.Generation,
+		},
+	); err != nil {
 		return err
 	}
 	return tx.Commit()

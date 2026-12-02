@@ -16,7 +16,8 @@ func TestMessagesThinkingBlocksAreDroppedButTurnsKept(t *testing.T) {
 		b, _ := io.ReadAll(r.Body)
 		got = string(b)
 		w.Header().Set("Content-Type", "application/json")
-		io.WriteString(w, `{"id":"m","type":"message","role":"assistant","model":"engine-model","content":[{"type":"text","text":"ok"}],"stop_reason":"end_turn","usage":{"input_tokens":3,"output_tokens":1}}`)
+		io.WriteString(w, `{"id":"m","type":"message","role":"assistant","model":"engine-model","content":[{"type":"text","text":"ok"}],`+
+			`"stop_reason":"end_turn","usage":{"input_tokens":3,"output_tokens":1}}`)
 	})
 	body := `{"model":"chat","max_tokens":64,"messages":[` +
 		`{"role":"user","content":"a"},` +

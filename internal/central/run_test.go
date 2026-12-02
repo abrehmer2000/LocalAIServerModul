@@ -118,7 +118,14 @@ func TestFileModeStartsWithoutUIListener(t *testing.T) {
 		"listen":   "127.0.0.1:" + strconv.Itoa(api),
 		"database": db,
 		"keys":     []map[string]string{{"id": "first-app", "sha256": "0000000000000000000000000000000000000000000000000000000000000000"}},
-		"nodes":    []map[string]any{{"id": "n1", "url": "http://127.0.0.1:1", "model": "m", "upstream_model": "m", "revision": "r1", "capacity": 1}},
+		"nodes": []map[string]any{{
+			"id":             "n1",
+			"url":            "http://127.0.0.1:1",
+			"model":          "m",
+			"upstream_model": "m",
+			"revision":       "r1",
+			"capacity":       1,
+		}},
 	})
 	path := filepath.Join(dir, "config.json")
 	if err := os.WriteFile(path, raw, 0600); err != nil {

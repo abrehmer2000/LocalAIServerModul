@@ -45,7 +45,8 @@ func announce(address, key string, launch bool) {
 	if shown == "" {
 		shown = "Bestehende Zugangsdaten verwenden (kein Schlüssel ausgegeben)."
 	}
-	fmt.Fprintf(os.Stdout, "\nKI-Basis lokale Vorschau\n\nBrowser: %s\nAPI-Key: %s\nBenutzer-ID: local-preview\n\nKeine Modellgewichte erforderlich. Beenden mit Ctrl+C.\n\n", address, shown)
+	fmt.Fprintf(os.Stdout, "\nKI-Basis lokale Vorschau\n\nBrowser: %s\nAPI-Key: %s\nBenutzer-ID: local-preview\n\nKeine Modellgewichte "+
+		"erforderlich. Beenden mit Ctrl+C.\n\n", address, shown)
 	if !launch {
 		return
 	}

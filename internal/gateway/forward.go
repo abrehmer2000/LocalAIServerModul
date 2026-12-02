@@ -65,7 +65,8 @@ func (g *Gateway) chatDialect() dialect {
 			out, err := normalize([]byte(data), model, e)
 			return "", string(out), false, err
 		},
-		streamErr: "data: {\"error\":{\"message\":\"Inference stream interrupted\",\"type\":\"gateway_error\",\"code\":\"stream_interrupted\"}}\n\n",
+		streamErr: "data: {\"error\":{\"message\":\"Inference stream interrupted\",\"type\":\"gateway_error\",\"code\":" +
+			"\"stream_interrupted\"}}\n\n",
 	}
 }
 
@@ -103,7 +104,13 @@ func fairnessKey(e event.Event) string { return e.KeyID + "\x00" + e.UserID }
 // capacity that no interactive request is waiting for. The wait is also cancelled when the
 // gateway begins shutting down, and the request then fails with errShuttingDown. A slot, once
 // granted, is not tied to the shutdown signal: in-flight requests may drain.
-func (g *Gateway) acquire(r *http.Request, model string, e event.Event, tokens int, affinity string) (*pool.Node, func(pool.Outcome), error) {
+func (g *Gateway) acquire(
+	r *http.Request,
+	model string,
+	e event.Event,
+	tokens int,
+	affinity string,
+) (*pool.Node, func(pool.Outcome), error) {
 	if g.shutCtx.Err() != nil {
 		return nil, nil, errShuttingDown
 	}
@@ -258,7 +265,8 @@ func contextOverflow(body []byte) bool {
 	return false
 }
 
-func (g *Gateway) forward(w http.ResponseWriter, r *http.Request, e event.Event, start time.Time, model string, stream bool, build func(upstreamModel string) []byte, d dialect) {
+func (g *Gateway) forward(w http.ResponseWriter, r *http.Request, e event.Event, start time.Time, model string, stream bool,
+	build func(upstreamModel string) []byte, d dialect) {
 	body := build(model)
 	affinity, tokens := analyze(model, fairnessKey(e), body)
 	n, release, err := g.acquire(r, model, e, tokens, affinity)
@@ -328,7 +336,12 @@ type upstreamCall struct {
 
 // sendUpstream performs the request. On failure it answers the client, fills e and returns
 // the node fault with ok false.
-func (g *Gateway) sendUpstream(ctx context.Context, w http.ResponseWriter, up upstreamCall, e *event.Event) (*http.Response, faultKind, bool) {
+func (g *Gateway) sendUpstream(
+	ctx context.Context,
+	w http.ResponseWriter,
+	up upstreamCall,
+	e *event.Event,
+) (*http.Response, faultKind, bool) {
 	n, d := up.n, up.d
 	url := n.Endpoint()
 	if d.path != "" {
@@ -382,7 +395,16 @@ func (g *Gateway) failSend(ctx context.Context, w http.ResponseWriter, err error
 }
 
 // handleResponse relays or reads the upstream answer and returns the node fault.
-func (g *Gateway) handleResponse(ctx context.Context, cancel context.CancelFunc, w http.ResponseWriter, resp *http.Response, stream bool, model string, e *event.Event, d dialect) faultKind {
+func (g *Gateway) handleResponse(
+	ctx context.Context,
+	cancel context.CancelFunc,
+	w http.ResponseWriter,
+	resp *http.Response,
+	stream bool,
+	model string,
+	e *event.Event,
+	d dialect,
+) faultKind {
 	if resp.StatusCode != 200 {
 		return g.rejectUpstream(w, resp, e, d)
 	}

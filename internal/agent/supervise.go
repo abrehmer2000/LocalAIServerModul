@@ -49,6 +49,39 @@ type supervisor struct {
 	onExit   func() // the process has ended (also on cancellation)
 }
 
+// runOnce starts the engine once and waits for it; code and deterministic classify why it ended.
+func (s supervisor) runOnce(ctx context.Context) (code string, deterministic bool, exitErr error) {
+	diag := newDiagnostics()
+	cmd := exec.CommandContext(ctx, s.binary, s.args...)
+	cmd.Env = RuntimeEnvironment(s.binary)
+	if s.keys != nil {
+		// Environment instead of --api-key: the key stays out of the process list.
+		key := newEngineKey()
+		s.keys.set(s.hostport, key)
+		cmd.Env = append(cmd.Env, engineKeyEnv+"="+key)
+	}
+	cmd.Stdout, cmd.Stderr = diag, diag
+	configureProcess(cmd)
+	cmd.Cancel = func() error { return killProcessTree(cmd) }
+	cmd.WaitDelay = s.policy.WaitDelay
+	if exitErr = cmd.Start(); exitErr != nil {
+		code, deterministic = management.ErrEngineFailed, false
+		if errors.Is(exitErr, os.ErrNotExist) || errors.Is(exitErr, exec.ErrNotFound) {
+			code, deterministic = management.ErrEngineMissing, true
+		}
+	} else {
+		if s.onStart != nil {
+			s.onStart()
+		}
+		exitErr = cmd.Wait()
+		if s.onExit != nil {
+			s.onExit()
+		}
+		code, deterministic = diag.result()
+	}
+	return code, deterministic, exitErr
+}
+
 // run supervises the process until ctx ends (returns "") or the crash budget is exhausted or the failure is
 // deterministic (returns the report error code). Engine output is scanned for diagnostics only; it is never
 // stored or forwarded because it can contain customer data. A run that lasted StableAfter resets the budget.
@@ -58,37 +91,8 @@ func (s supervisor) run(ctx context.Context) string {
 		defer s.keys.drop(s.hostport)
 	}
 	for ctx.Err() == nil {
-		diag := newDiagnostics()
-		cmd := exec.CommandContext(ctx, s.binary, s.args...)
-		cmd.Env = RuntimeEnvironment(s.binary)
-		if s.keys != nil {
-			// Environment instead of --api-key: the key stays out of the process list.
-			key := newEngineKey()
-			s.keys.set(s.hostport, key)
-			cmd.Env = append(cmd.Env, engineKeyEnv+"="+key)
-		}
-		cmd.Stdout, cmd.Stderr = diag, diag
-		configureProcess(cmd)
-		cmd.Cancel = func() error { return killProcessTree(cmd) }
-		cmd.WaitDelay = s.policy.WaitDelay
 		started := time.Now()
-		var exitErr error
-		code, deterministic := "", false
-		if exitErr = cmd.Start(); exitErr != nil {
-			code, deterministic = management.ErrEngineFailed, false
-			if errors.Is(exitErr, os.ErrNotExist) || errors.Is(exitErr, exec.ErrNotFound) {
-				code, deterministic = management.ErrEngineMissing, true
-			}
-		} else {
-			if s.onStart != nil {
-				s.onStart()
-			}
-			exitErr = cmd.Wait()
-			if s.onExit != nil {
-				s.onExit()
-			}
-			code, deterministic = diag.result()
-		}
+		code, deterministic, exitErr := s.runOnce(ctx)
 		if ctx.Err() != nil {
 			return ""
 		}

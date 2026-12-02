@@ -47,7 +47,10 @@ func TestEngineKeyOnUpstreamRequests(t *testing.T) {
 	if !r.Ready(context.Background()) {
 		t.Fatal("not ready with key")
 	}
-	resp, err := r.forwardTask(context.Background(), tunnel.Task{ID: strings.Repeat("a", 32), Path: "/v1/chat/completions", Body: []byte(`{}`)})
+	resp, err := r.forwardTask(
+		context.Background(),
+		tunnel.Task{ID: strings.Repeat("a", 32), Path: "/v1/chat/completions", Body: []byte(`{}`)},
+	)
 	if err != nil {
 		t.Fatal(err)
 	}

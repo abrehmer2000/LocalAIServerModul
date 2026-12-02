@@ -83,7 +83,11 @@ func TestSuperviseStableRunResetsCrashCounter(t *testing.T) {
 	// Without the stability window the same engine is given up after MaxCrashes runs.
 	pol.StableAfter = time.Hour
 	bin2, starts2 := scriptEngine(t, "sleep 0.05\nexit 1")
-	if code := (supervisor{binary: bin2, policy: pol, log: slog.Default()}).run(context.Background()); code != management.ErrEngineFailed || starts2() != 2 {
+	if code := (supervisor{
+		binary: bin2,
+		policy: pol,
+		log:    slog.Default(),
+	}).run(context.Background()); code != management.ErrEngineFailed || starts2() != 2 {
 		t.Fatal(code, starts2())
 	}
 }
@@ -101,11 +105,19 @@ exec sleep 30`)
 	gpu := Hardware{RAMBytes: 64 << 30, VRAMBytes: 48 << 30, GPU: "2x GPU", PhysicalCores: 8, Backend: engine.BackendCUDA,
 		GPUs: []GPU{{Name: "a", VRAMBytes: 24 << 30}, {Name: "b", VRAMBytes: 24 << 30}}}
 	pol := fastPolicy()
-	m := NewModelManager(dir, bin, "http://127.0.0.1:18080", catalog.DefaultAlias, 0, withDetect(func() Hardware { return gpu }), withPolicy(func(p *policy) { *p = pol }))
+	m := NewModelManager(dir, bin, "http://127.0.0.1:18080", catalog.DefaultAlias, 0,
+		withDetect(func() Hardware { return gpu }), withPolicy(func(p *policy) { *p = pol }))
 	defer m.Close()
 	m.ExistingModel = model
 	m.report.Generation = "g"
-	spec := management.Model{ID: catalog.DefaultAlias, Repository: catalog.Default().Repository, Filename: catalog.Default().Filename, Commit: strings.Repeat("a", 40), SHA256: hex.EncodeToString(sum[:]), Size: int64(len(body))}
+	spec := management.Model{
+		ID:         catalog.DefaultAlias,
+		Repository: catalog.Default().Repository,
+		Filename:   catalog.Default().Filename,
+		Commit:     strings.Repeat("a", 40),
+		SHA256:     hex.EncodeToString(sum[:]),
+		Size:       int64(len(body)),
+	}
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	go func() {
@@ -140,7 +152,14 @@ func TestAllInstancesFailingReportsDiagnosedCode(t *testing.T) {
 	defer m.Close()
 	m.ExistingModel = model
 	m.report.Generation = "g"
-	spec := management.Model{ID: catalog.DefaultAlias, Repository: catalog.Default().Repository, Filename: catalog.Default().Filename, Commit: strings.Repeat("a", 40), SHA256: hex.EncodeToString(sum[:]), Size: int64(len(body))}
+	spec := management.Model{
+		ID:         catalog.DefaultAlias,
+		Repository: catalog.Default().Repository,
+		Filename:   catalog.Default().Filename,
+		Commit:     strings.Repeat("a", 40),
+		SHA256:     hex.EncodeToString(sum[:]),
+		Size:       int64(len(body)),
+	}
 	m.execute(context.Background(), management.Plan{Generation: "g", Action: "start", Model: spec})
 	if r := m.Report(); r.State != management.StateError || r.Error != management.ErrModelLoadFailed {
 		t.Fatalf("%+v", r)
@@ -172,7 +191,14 @@ func TestDownloadStallIsAbortedAndRetried(t *testing.T) {
 		w.Write(body[4:])
 	}))
 	defer srv.Close()
-	spec := management.Model{ID: catalog.DefaultAlias, Repository: catalog.Default().Repository, Filename: catalog.Default().Filename, Commit: strings.Repeat("a", 40), SHA256: hex.EncodeToString(sum[:]), Size: int64(len(body))}
+	spec := management.Model{
+		ID:         catalog.DefaultAlias,
+		Repository: catalog.Default().Repository,
+		Filename:   catalog.Default().Filename,
+		Commit:     strings.Repeat("a", 40),
+		SHA256:     hex.EncodeToString(sum[:]),
+		Size:       int64(len(body)),
+	}
 	dir := t.TempDir()
 	path := filepath.Join(dir, spec.SHA256+".gguf")
 	client := &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {

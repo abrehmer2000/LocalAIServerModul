@@ -42,7 +42,11 @@ func TestParseNvidiaGPUs(t *testing.T) {
 }
 
 func TestParseRocmGPUsTotals(t *testing.T) {
-	name, v := detected(parseRocmGPUs(`{"card0":{"VRAM Total Memory (B)":"17163091968","VRAM Total Used Memory (B)":"1"},"card1":{"VRAM Total Memory (B)":"17163091968"},"system":{"Driver version":"6"}}`, ""))
+	name, v := detected(parseRocmGPUs(
+		`{"card0":{"VRAM Total Memory (B)":"17163091968","VRAM Total Used Memory (B)":"1"},"card1":{"VRAM Total Memory (B)":`+
+			`"17163091968"},"system":{"Driver version":"6"}}`,
+		"",
+	))
 	if name != "2x AMD GPU" || v != 2*17163091968 {
 		t.Fatal(name, v)
 	}
@@ -94,7 +98,14 @@ func TestRedetectRestartsOnceOnChange(t *testing.T) {
 	defer m.Close()
 	m.ExistingModel = model
 	m.report.Generation = "g"
-	spec := management.Model{ID: catalog.DefaultAlias, Repository: catalog.Default().Repository, Filename: catalog.Default().Filename, Commit: strings.Repeat("a", 40), SHA256: hex.EncodeToString(sum[:]), Size: int64(len(body))}
+	spec := management.Model{
+		ID:         catalog.DefaultAlias,
+		Repository: catalog.Default().Repository,
+		Filename:   catalog.Default().Filename,
+		Commit:     strings.Repeat("a", 40),
+		SHA256:     hex.EncodeToString(sum[:]),
+		Size:       int64(len(body)),
+	}
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	go func() {

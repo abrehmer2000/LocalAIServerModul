@@ -101,6 +101,37 @@ type transport struct {
 // Transport returns a RoundTripper that sends requests through node's tunnel.
 func (b *Broker) Transport(node string) http.RoundTripper { return &transport{b, node} }
 
+// enqueue admits j under the per-node in-flight limit and hands it to the node's queue without blocking.
+func (b *Broker) enqueue(node string, j *job) error {
+	b.mu.Lock()
+	limit := DefaultNodeLimit
+	if l := b.limits[node]; l > 0 {
+		limit = l
+	}
+	inflight := 0
+	for _, o := range b.jobs {
+		if o.node == node {
+			inflight++
+		}
+	}
+	if inflight >= limit {
+		b.mu.Unlock()
+		return ErrCapacity
+	}
+	q := b.queue(node)
+	b.jobs[j.task.ID] = j
+	select {
+	case q <- j:
+	default:
+		delete(b.jobs, j.task.ID)
+		j.task.Body = nil
+		b.mu.Unlock()
+		return ErrCapacity
+	}
+	b.mu.Unlock()
+	return nil
+}
+
 // RoundTrip queues req for the node and waits for its response headers.
 func (t *transport) RoundTrip(req *http.Request) (*http.Response, error) {
 	body, err := io.ReadAll(io.LimitReader(req.Body, 16<<20+1))
@@ -121,37 +152,19 @@ func (t *transport) RoundTrip(req *http.Request) (*http.Response, error) {
 		return nil, err
 	}
 	ctx, cancel := context.WithCancel(req.Context())
-	j := &job{task: Task{ID: hex.EncodeToString(random[:]), Path: path, Affinity: affinity, Body: body}, node: t.node, ctx: ctx, cancel: cancel, response: make(chan *http.Response, 1)}
+	j := &job{
+		task:     Task{ID: hex.EncodeToString(random[:]), Path: path, Affinity: affinity, Body: body},
+		node:     t.node,
+		ctx:      ctx,
+		cancel:   cancel,
+		response: make(chan *http.Response, 1),
+	}
 	j.reader, j.writer = io.Pipe()
 	b := t.broker
-	b.mu.Lock()
-	limit := DefaultNodeLimit
-	if l := b.limits[t.node]; l > 0 {
-		limit = l
-	}
-	inflight := 0
-	for _, o := range b.jobs {
-		if o.node == t.node {
-			inflight++
-		}
-	}
-	if inflight >= limit {
-		b.mu.Unlock()
+	if err = b.enqueue(t.node, j); err != nil {
 		cancel()
-		return nil, ErrCapacity
+		return nil, err
 	}
-	q := b.queue(t.node)
-	b.jobs[j.task.ID] = j
-	select {
-	case q <- j:
-	default:
-		delete(b.jobs, j.task.ID)
-		j.task.Body = nil
-		b.mu.Unlock()
-		cancel()
-		return nil, ErrCapacity
-	}
-	b.mu.Unlock()
 	go func() {
 		<-ctx.Done()
 		j.reader.CloseWithError(ctx.Err())

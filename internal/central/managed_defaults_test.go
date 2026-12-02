@@ -21,7 +21,9 @@ func TestFirstRunConfigUsesLoadDefaults(t *testing.T) {
 	if first.TimeoutSeconds != 900 || first.MaxBodyBytes != 8<<20 || first.MaxOutputTokens != 32768 || first.QueueMaxPerKey != 128 {
 		t.Fatalf("first run limits: %+v", first)
 	}
-	if first.TimeoutSeconds != loaded.TimeoutSeconds || first.MaxBodyBytes != loaded.MaxBodyBytes || first.MaxOutputTokens != loaded.MaxOutputTokens || first.QueueMaxPerKey != loaded.QueueMaxPerKey || first.QueueWaitSeconds != loaded.QueueWaitSeconds {
+	if first.TimeoutSeconds != loaded.TimeoutSeconds || first.MaxBodyBytes != loaded.MaxBodyBytes ||
+		first.MaxOutputTokens != loaded.MaxOutputTokens || first.QueueMaxPerKey != loaded.QueueMaxPerKey ||
+		first.QueueWaitSeconds != loaded.QueueWaitSeconds {
 		t.Fatal("first run differs from Load")
 	}
 	raw, _ := os.ReadFile(filepath.Join(dir, "config.json"))

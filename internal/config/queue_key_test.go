@@ -9,7 +9,14 @@ import (
 func TestQueueMaxPerKeyValidation(t *testing.T) {
 	h := sha256.Sum256([]byte("key"))
 	base := func() Config {
-		return Config{Listen: "127.0.0.1:8080", TimeoutSeconds: 60, MaxBodyBytes: 1024, MaxOutputTokens: 128, Keys: []Key{{ID: "app", SHA256: hex.EncodeToString(h[:])}}, Nodes: []Node{{ID: "n", URL: "http://127.0.0.1:1", Model: "m", UpstreamModel: "m", Revision: "r", Capacity: 1}}}
+		return Config{
+			Listen:          "127.0.0.1:8080",
+			TimeoutSeconds:  60,
+			MaxBodyBytes:    1024,
+			MaxOutputTokens: 128,
+			Keys:            []Key{{ID: "app", SHA256: hex.EncodeToString(h[:])}},
+			Nodes:           []Node{{ID: "n", URL: "http://127.0.0.1:1", Model: "m", UpstreamModel: "m", Revision: "r", Capacity: 1}},
+		}
 	}
 	for _, tt := range []struct {
 		max, perKey int

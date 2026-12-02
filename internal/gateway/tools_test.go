@@ -87,7 +87,8 @@ func TestToolCallingForwarded(t *testing.T) {
 		b, _ := io.ReadAll(r.Body)
 		got = string(b)
 		w.Header().Set("Content-Type", "application/json")
-		io.WriteString(w, `{"choices":[{"message":{"role":"assistant","tool_calls":[{"id":"c2","type":"function","function":{"name":"get_w","arguments":"{}"}}]},"finish_reason":"tool_calls"}],"usage":{"prompt_tokens":3,"completion_tokens":1}}`)
+		io.WriteString(w, `{"choices":[{"message":{"role":"assistant","tool_calls":[{"id":"c2","type":"function","function":{"name":`+
+			`"get_w","arguments":"{}"}}]},"finish_reason":"tool_calls"}],"usage":{"prompt_tokens":3,"completion_tokens":1}}`)
 	})
 	code, body := post(t, url, "/v1/chat/completions", toolReq)
 	if code != 200 || !strings.Contains(body, `"finish_reason":"tool_calls"`) {
@@ -117,7 +118,8 @@ func TestToolValidation(t *testing.T) {
 func TestToolCallStreamPassThrough(t *testing.T) {
 	url, a := setup(t, func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/event-stream")
-		io.WriteString(w, "data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"c\",\"function\":{\"name\":\"get_w\",\"arguments\":\"{\"}}]}}],\"usage\":null}\n\n")
+		io.WriteString(w, "data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"c\",\"function\":{\"name\":\"get_w\","+
+			"\"arguments\":\"{\"}}]}}],\"usage\":null}\n\n")
 		io.WriteString(w, "data: {\"choices\":[{\"delta\":{},\"finish_reason\":\"tool_calls\"}]}\n\n")
 		io.WriteString(w, "data: {\"choices\":[],\"usage\":{\"prompt_tokens\":7,\"completion_tokens\":2}}\n\ndata: [DONE]\n\n")
 	})
@@ -141,7 +143,8 @@ func TestMessagesNonStream(t *testing.T) {
 		b, _ := io.ReadAll(r.Body)
 		got, path = string(b), r.URL.Path
 		w.Header().Set("Content-Type", "application/json")
-		io.WriteString(w, `{"id":"m","type":"message","role":"assistant","model":"engine-model","content":[{"type":"text","text":"ok"}],"stop_reason":"end_turn","usage":{"input_tokens":11,"output_tokens":4}}`)
+		io.WriteString(w, `{"id":"m","type":"message","role":"assistant","model":"engine-model","content":[{"type":"text","text":"ok"}],`+
+			`"stop_reason":"end_turn","usage":{"input_tokens":11,"output_tokens":4}}`)
 	})
 	code, body := post(t, url, "/v1/messages", msgReq+`,"thinking":{"type":"enabled","budget_tokens":1024},"top_k":5,"context_management":{}}`)
 	if code != 200 || !strings.Contains(body, `"model":"chat"`) || path != "/v1/messages" {
@@ -159,9 +162,12 @@ func TestMessagesNonStream(t *testing.T) {
 func TestMessagesStream(t *testing.T) {
 	url, a := setup(t, func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/event-stream")
-		io.WriteString(w, "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"id\":\"m\",\"model\":\"engine-model\",\"usage\":{\"input_tokens\":9,\"output_tokens\":1}}}\n\n")
-		io.WriteString(w, "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"hi\"}}\n\n")
-		io.WriteString(w, "event: message_delta\ndata: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"},\"usage\":{\"output_tokens\":5}}\n\n")
+		io.WriteString(w, "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"id\":\"m\",\"model\":\"engine-model\","+
+			"\"usage\":{\"input_tokens\":9,\"output_tokens\":1}}}\n\n")
+		io.WriteString(w, "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":"+
+			"\"text_delta\",\"text\":\"hi\"}}\n\n")
+		io.WriteString(w, "event: message_delta\ndata: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"},\"usage\":"+
+			"{\"output_tokens\":5}}\n\n")
 		io.WriteString(w, "event: message_stop\ndata: {\"type\":\"message_stop\"}\n\n")
 	})
 	code, body := post(t, url, "/v1/messages", msgReq+`,"stream":true}`)

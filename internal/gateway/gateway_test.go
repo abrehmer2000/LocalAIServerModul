@@ -24,7 +24,16 @@ const testKey = "test-only-key-never-used-in-production"
 
 func cfg(nodes ...config.Node) config.Config {
 	h := sha256.Sum256([]byte(testKey))
-	return config.Config{Listen: "127.0.0.1:8080", Database: "unused.db", TimeoutSeconds: 5, QueueWaitSeconds: 1, MaxBodyBytes: 4096, MaxOutputTokens: 128, Keys: []config.Key{{ID: "app-01", SHA256: hex.EncodeToString(h[:])}}, Nodes: nodes}
+	return config.Config{
+		Listen:           "127.0.0.1:8080",
+		Database:         "unused.db",
+		TimeoutSeconds:   5,
+		QueueWaitSeconds: 1,
+		MaxBodyBytes:     4096,
+		MaxOutputTokens:  128,
+		Keys:             []config.Key{{ID: "app-01", SHA256: hex.EncodeToString(h[:])}},
+		Nodes:            nodes,
+	}
 }
 func node(id, url string) config.Node {
 	return config.Node{ID: id, URL: url, Model: "chat", UpstreamModel: "engine-model", Revision: "test-revision", Capacity: 1}
@@ -142,7 +151,8 @@ func TestLiveStreamingAuditAndSecondBackend(t *testing.T) {
 		}
 	}
 	for _, r := range records {
-		if r.Type == "inference.completed" && (r.UserID == "" || r.NodeID == "" || r.RequestID == "" || r.CompletionTokens == nil || *r.CompletionTokens != 2) {
+		if r.Type == "inference.completed" &&
+			(r.UserID == "" || r.NodeID == "" || r.RequestID == "" || r.CompletionTokens == nil || *r.CompletionTokens != 2) {
 			t.Fatalf("incomplete event: %+v", r)
 		}
 	}

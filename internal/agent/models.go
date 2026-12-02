@@ -111,7 +111,6 @@ func (m *ModelManager) Report() management.Report {
 }
 
 // Close cancels the running plan, waits for its engine processes and stops hardware re-detection.
-
 func (m *ModelManager) Close() {
 	m.mu.Lock()
 	cancel, done := m.cancel, m.done

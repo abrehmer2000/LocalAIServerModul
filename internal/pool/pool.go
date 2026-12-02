@@ -36,7 +36,7 @@ type Node struct {
 	probing     bool
 }
 
-// Pool tracks the nodes and queues requests per model; see ARCHITECTURE.md, Queue-Algorithmus.
+// Pool tracks the nodes and queues requests per model; see ARCHITECTURE.md, queue algorithm.
 type Pool struct {
 	mu       sync.Mutex
 	nodes    []*Node
@@ -70,8 +70,11 @@ const (
 type Outcome int
 
 const (
+	// OutcomeOK and the following values classify how a request ended.
 	OutcomeOK Outcome = iota
+	// OutcomeNeutral neither counts for nor against the node.
 	OutcomeNeutral
+	// OutcomeFailure counts against the node.
 	OutcomeFailure
 )
 
@@ -83,7 +86,9 @@ const (
 	// AuthUnknown means the lookup failed or timed out: do not grant, but do not fail
 	// queued waiters either (the revocation state is merely not known right now).
 	AuthUnknown Auth = iota
+	// AuthYes grants the node; AuthRevoked removes it.
 	AuthYes
+	// AuthRevoked means the central withdrew the grant.
 	AuthRevoked
 )
 
@@ -113,8 +118,23 @@ func New(configs []config.Node) (*Pool, error) {
 			}
 			tlsConfig.RootCAs = roots
 		}
-		transport := &http.Transport{Proxy: nil, DialContext: (&net.Dialer{Timeout: 5 * time.Second, KeepAlive: 30 * time.Second}).DialContext, TLSClientConfig: tlsConfig, TLSHandshakeTimeout: 5 * time.Second, ResponseHeaderTimeout: 0, MaxIdleConnsPerHost: c.Capacity, MaxConnsPerHost: c.Capacity, IdleConnTimeout: 60 * time.Second, DisableCompression: true}
-		p.nodes = append(p.nodes, &Node{Config: c, Client: &http.Client{Transport: transport, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}})
+		transport := &http.Transport{
+			Proxy:                 nil,
+			DialContext:           (&net.Dialer{Timeout: 5 * time.Second, KeepAlive: 30 * time.Second}).DialContext,
+			TLSClientConfig:       tlsConfig,
+			TLSHandshakeTimeout:   5 * time.Second,
+			ResponseHeaderTimeout: 0,
+			MaxIdleConnsPerHost:   c.Capacity,
+			MaxConnsPerHost:       c.Capacity,
+			IdleConnTimeout:       60 * time.Second,
+			DisableCompression:    true,
+		}
+		p.nodes = append(p.nodes, &Node{Config: c, Client: &http.Client{Transport: transport, CheckRedirect: func(
+			*http.Request,
+			[]*http.Request,
+		) error {
+			return http.ErrUseLastResponse
+		}}})
 	}
 	return p, nil
 }

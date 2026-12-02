@@ -61,7 +61,12 @@ func TestFewerThanThreeFailuresNoBackoff(t *testing.T) {
 func TestDynamicBackoffAfterThreeFailures(t *testing.T) {
 	p, _ := New(nil)
 	t.Cleanup(p.Close)
-	if err := p.AddDynamic(config.Node{ID: "d", Model: "m", Revision: "r", Capacity: 1}, &tls.Config{MinVersion: tls.VersionTLS12}, func() Auth { return AuthYes }); err != nil {
+	if err := p.AddDynamic(config.Node{
+		ID:       "d",
+		Model:    "m",
+		Revision: "r",
+		Capacity: 1,
+	}, &tls.Config{MinVersion: tls.VersionTLS12}, func() Auth { return AuthYes }); err != nil {
 		t.Fatal(err)
 	}
 	p.Heartbeat("d", true, time.Hour)
@@ -82,7 +87,12 @@ func TestUnknownAuthorizationKeepsWaiters(t *testing.T) {
 	t.Cleanup(p.Close)
 	var state atomic.Int32
 	state.Store(int32(AuthUnknown))
-	if err := p.AddDynamic(config.Node{ID: "d", Model: "m", Revision: "r", Capacity: 1}, &tls.Config{MinVersion: tls.VersionTLS12}, func() Auth { return Auth(state.Load()) }); err != nil {
+	if err := p.AddDynamic(config.Node{
+		ID:       "d",
+		Model:    "m",
+		Revision: "r",
+		Capacity: 1,
+	}, &tls.Config{MinVersion: tls.VersionTLS12}, func() Auth { return Auth(state.Load()) }); err != nil {
 		t.Fatal(err)
 	}
 	p.Heartbeat("d", true, time.Hour)

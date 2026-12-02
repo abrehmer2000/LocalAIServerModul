@@ -10,7 +10,9 @@ import (
 type Class int
 
 const (
+	// Interactive requests are served before Background ones.
 	Interactive Class = iota
+	// Background requests yield to Interactive ones.
 	Background
 )
 
@@ -31,7 +33,9 @@ type Request struct {
 }
 
 var (
-	ErrQueueFull   = errors.New("model queue full")
+	// ErrQueueFull and ErrWaitTimeout are the queue admission failures.
+	ErrQueueFull = errors.New("model queue full")
+	// ErrWaitTimeout is returned when a waiter exceeds its queue deadline.
 	ErrWaitTimeout = errors.New("timed out waiting for model capacity")
 	// ErrUnavailable means no replica of the model is ready, authorized and leased, so
 	// waiting cannot help; callers answer 503 immediately instead of queueing.
@@ -346,7 +350,7 @@ func (p *Pool) dispatch(model string) {
 }
 
 // dispatchLocked grants free slots to queued waiters without head-of-line blocking; p.mu must be held.
-// Fairness order and node reservation for starved waiters: see ARCHITECTURE.md, Queue-Algorithmus.
+// Fairness order and node reservation for starved waiters: see ARCHITECTURE.md, queue algorithm.
 func (p *Pool) dispatchLocked(model string, allowed map[*Node]Auth) {
 	q := p.queues[model]
 	if q == nil {

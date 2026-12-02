@@ -1,0 +1,59 @@
+version: "2"
+run:
+  tests: true
+linters:
+  default: none
+  enable:
+    - govet
+    - staticcheck
+    - errcheck
+    - revive
+    - funlen
+    - lll
+    - gocognit
+    - misspell
+  settings:
+    funlen:
+      lines: 60
+      statements: 45
+    lll:
+      line-length: 140
+    gocognit:
+      min-complexity: 25
+    staticcheck:
+      # Style-only quickfixes (QF1001 De Morgan, QF1003 tagged switch, ST1023 redundant type) are not defects.
+      checks: ["all", "-ST1000", "-ST1003", "-ST1016", "-ST1020", "-ST1021", "-ST1022", "-ST1023", "-QF1001", "-QF1003"]
+    revive:
+      rules:
+        - name: exported
+        - name: package-comments
+        - name: blank-imports
+        - name: var-naming
+  exclusions:
+    generated: lax
+    paths:
+      - testdata
+    rules:
+      - path: _test\.go
+        linters:
+          - funlen
+          - gocognit
+      # Best-effort cleanup, rollback and console output: the error cannot be acted on.
+      - linters:
+          - errcheck
+        text: "Error return value of `[^`]*\\.(Close|Remove|RemoveAll|Rollback|Release|Wait|Kill|Flock|Fprint|Fprintf|Fprintln|Write)` is not checked"
+      # The ssh exit status channel is received only to learn that the process ended.
+      - path: cmd/ki-basis/managed_tunnel\.go
+        linters:
+          - errcheck
+        text: "Error return value is not checked"
+      # Test helpers write to httptest recorders and buffers; failures surface through assertions.
+      - path: _test\.go
+        linters:
+          - errcheck
+formatters:
+  enable:
+    - gofmt
+issues:
+  max-issues-per-linter: 0
+  max-same-issues: 0

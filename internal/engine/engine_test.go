@@ -9,7 +9,21 @@ import (
 func TestArgs(t *testing.T) {
 	th := strconv.Itoa(PhysicalCores())
 	base := func(ctx, par string, fa bool, kv string, tail ...string) []string {
-		a := []string{"--model", "m.gguf", "--alias", "a", "--host", "127.0.0.1", "--port", "8080", "--ctx-size", ctx, "--parallel", par, "--kv-unified"}
+		a := []string{
+			"--model",
+			"m.gguf",
+			"--alias",
+			"a",
+			"--host",
+			"127.0.0.1",
+			"--port",
+			"8080",
+			"--ctx-size",
+			ctx,
+			"--parallel",
+			par,
+			"--kv-unified",
+		}
 		if fa {
 			a = append(a, "-fa", "on")
 		}

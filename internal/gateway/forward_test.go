@@ -108,7 +108,8 @@ func TestAffinityHashDialects(t *testing.T) {
 
 func TestEstimateIgnoresToolSchemaSyntax(t *testing.T) {
 	props := strings.Repeat(`"p":{"type":"string"},`, 2000)
-	body := `{"messages":[{"role":"user","content":"hi"}],"tools":[{"type":"function","function":{"name":"f","parameters":{"type":"object","properties":{` + props + `"z":{}}}}}]}`
+	body := `{"messages":[{"role":"user","content":"hi"}],"tools":[{"type":"function","function":{"name":"f","parameters":{"type":` +
+		`"object","properties":{` + props + `"z":{}}}}}]}`
 	_, tok := analyze("m", "w", []byte(body))
 	if tok > 5000 || tok >= len(body)/4/2 {
 		t.Fatalf("estimate %d too high for body of %d bytes", tok, len(body))
@@ -145,7 +146,11 @@ func TestBackgroundYieldsToInteractive(t *testing.T) {
 		io.WriteString(w, `{"choices":[]}`)
 	})
 	send := func(mark, prio string) {
-		req, _ := http.NewRequest("POST", url+"/v1/chat/completions", strings.NewReader(`{"model":"chat","messages":[{"role":"user","content":"`+mark+`"}]}`))
+		req, _ := http.NewRequest(
+			"POST",
+			url+"/v1/chat/completions",
+			strings.NewReader(`{"model":"chat","messages":[{"role":"user","content":"`+mark+`"}]}`),
+		)
 		req.Header.Set("Content-Type", "application/json")
 		req.Header.Set("Authorization", "Bearer "+testKey)
 		req.Header.Set("X-User-ID", "user-01")
@@ -191,7 +196,8 @@ func TestMessagesNestedAccepted(t *testing.T) {
 		w.Header().Set("Content-Type", "application/json")
 		io.WriteString(w, `{"type":"message","content":[],"usage":{}}`)
 	})
-	body := `{"model":"chat","max_tokens":8,"messages":[{"role":"user","content":[{"type":"tool_result","tool_use_id":"t","is_error":false,"content":[{"type":"text","text":"x","cache_control":{"type":"ephemeral"}}]}]}]}`
+	body := `{"model":"chat","max_tokens":8,"messages":[{"role":"user","content":[{"type":"tool_result","tool_use_id":"t","is_error":` +
+		`false,"content":[{"type":"text","text":"x","cache_control":{"type":"ephemeral"}}]}]}]}`
 	if code, b := post(t, url, "/v1/messages", body); code != 200 {
 		t.Fatal(code, b)
 	}
@@ -202,7 +208,8 @@ func TestToolRoleAcceptsTextParts(t *testing.T) {
 		w.Header().Set("Content-Type", "application/json")
 		io.WriteString(w, `{"choices":[]}`)
 	})
-	body := `{"model":"chat","messages":[{"role":"user","content":"hi"},{"role":"tool","tool_call_id":"c1","content":[{"type":"text","text":"r"}]}]}`
+	body := `{"model":"chat","messages":[{"role":"user","content":"hi"},{"role":"tool","tool_call_id":"c1","content":[{"type":"text",` +
+		`"text":"r"}]}]}`
 	if code, b := post(t, url, "/v1/chat/completions", body); code != 200 {
 		t.Fatal(code, b)
 	}
@@ -230,7 +237,15 @@ func TestUpstreamHeadersAffinityOnlyForAgents(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer p.Close()
-	agent := config.Node{ID: "agent", URL: "https://agent.invalid", Model: "m", UpstreamModel: "m", Revision: "r", Capacity: 1, Connection: "outbound"}
+	agent := config.Node{
+		ID:            "agent",
+		URL:           "https://agent.invalid",
+		Model:         "m",
+		UpstreamModel: "m",
+		Revision:      "r",
+		Capacity:      1,
+		Connection:    "outbound",
+	}
 	if err = p.AddDynamic(agent, &tls.Config{MinVersion: tls.VersionTLS12}, func() pool.Auth { return pool.AuthYes }); err != nil {
 		t.Fatal(err)
 	}

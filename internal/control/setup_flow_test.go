@@ -38,7 +38,10 @@ func TestSetupTestTargetsExactNodeAndRejectsEmptyAnswer(t *testing.T) {
 				if empty.Load() {
 					content = ""
 				}
-				json.NewEncoder(w).Encode(map[string]any{"choices": []any{map[string]any{"finish_reason": "stop", "message": map[string]string{"content": content, "reasoning_content": "private hidden reasoning"}}}})
+				json.NewEncoder(w).Encode(map[string]any{"choices": []any{map[string]any{
+					"finish_reason": "stop",
+					"message":       map[string]string{"content": content, "reasoning_content": "private hidden reasoning"},
+				}}})
 			}
 		}))
 		defer backend.Close()

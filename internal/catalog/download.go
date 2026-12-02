@@ -23,7 +23,10 @@ func ValidModel(m management.Model) bool {
 	if ok && p.SHA256 != "" && m.SHA256 != p.SHA256 {
 		return false
 	}
-	return ok && m.Repository == p.Repository && fileAllowed(p, m.Filename) && commitPattern.MatchString(m.Commit) && hashPattern.MatchString(m.SHA256) && m.Size > 0 && m.Size < 100<<30
+	return ok && m.Repository == p.Repository && fileAllowed(
+		p,
+		m.Filename,
+	) && commitPattern.MatchString(m.Commit) && hashPattern.MatchString(m.SHA256) && m.Size > 0 && m.Size < 100<<30
 }
 
 // fileAllowed accepts exactly the catalog filename, or, for entries whose file is
@@ -45,6 +48,37 @@ func DownloadURL(m management.Model) string {
 	return "https://huggingface.co/" + m.Repository + "/resolve/" + m.Commit + "/" + m.Filename
 }
 
+// hubMeta is the part of the Hugging Face model API response that pinning needs.
+type hubMeta struct {
+	SHA      string `json:"sha"`
+	Siblings []struct {
+		Filename string `json:"rfilename"`
+		Size     int64  `json:"size"`
+		LFS      struct {
+			SHA  string `json:"sha256"`
+			Size int64  `json:"size"`
+		} `json:"lfs"`
+	} `json:"siblings"`
+}
+
+// fetchHubMeta loads and decodes the model metadata; failures map to fixed catalog error codes.
+func fetchHubMeta(ctx context.Context, client *http.Client, url string) (hubMeta, error) {
+	var meta hubMeta
+	req, _ := http.NewRequestWithContext(ctx, "GET", url, nil)
+	resp, err := client.Do(req)
+	if err != nil {
+		return meta, errors.New("catalog_unreachable")
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != 200 {
+		return meta, errors.New("catalog_access_required")
+	}
+	if json.NewDecoder(io.LimitReader(resp.Body, 4<<20)).Decode(&meta) != nil {
+		return meta, errors.New("catalog_invalid")
+	}
+	return meta, nil
+}
+
 // Resolve pins an approved catalog entry to its immutable upstream commit and LFS hash.
 func Resolve(ctx context.Context, client *http.Client, alias string) (management.Model, error) {
 	p, ok := Lookup(alias)
@@ -57,28 +91,9 @@ func Resolve(ctx context.Context, client *http.Client, alias string) (management
 		// Pinned: ask for exactly that revision, never the moving head.
 		url = "https://huggingface.co/api/models/" + m.Repository + "/revision/" + p.Commit + "?blobs=true"
 	}
-	req, _ := http.NewRequestWithContext(ctx, "GET", url, nil)
-	resp, err := client.Do(req)
+	meta, err := fetchHubMeta(ctx, client, url)
 	if err != nil {
-		return m, errors.New("catalog_unreachable")
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != 200 {
-		return m, errors.New("catalog_access_required")
-	}
-	var meta struct {
-		SHA      string `json:"sha"`
-		Siblings []struct {
-			Filename string `json:"rfilename"`
-			Size     int64  `json:"size"`
-			LFS      struct {
-				SHA  string `json:"sha256"`
-				Size int64  `json:"size"`
-			} `json:"lfs"`
-		} `json:"siblings"`
-	}
-	if json.NewDecoder(io.LimitReader(resp.Body, 4<<20)).Decode(&meta) != nil {
-		return m, errors.New("catalog_invalid")
+		return m, err
 	}
 	if p.Commit != "" && meta.SHA != p.Commit {
 		return management.Model{}, errors.New("catalog_pin_mismatch")
