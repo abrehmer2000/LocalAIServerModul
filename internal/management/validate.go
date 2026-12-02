@@ -1,0 +1,48 @@
+package management
+
+// Engine sizing limits shared by the engine command line builder, the agent and the control plane.
+const (
+	MaxSlots      = 64
+	MinCtxPerSlot = 512
+	MaxCtxPerSlot = 131072
+)
+
+// Report.State values.
+const (
+	StateIdle        = "idle"
+	StateExternal    = "external"
+	StateDownloading = "downloading"
+	StateVerifying   = "verifying"
+	StateDownloaded  = "downloaded"
+	StateStarting    = "starting"
+	StateRunning     = "running"
+	StateStopped     = "stopped"
+	StateError       = "error"
+)
+
+// Report.Backend values.
+const (
+	BackendCPU    = "cpu"
+	BackendCUDA   = "cuda"
+	BackendROCm   = "rocm"
+	BackendVulkan = "vulkan"
+	BackendMetal  = "metal"
+)
+
+var validStates = map[string]bool{StateIdle: true, StateExternal: true, StateDownloading: true, StateVerifying: true,
+	StateDownloaded: true, StateStarting: true, StateRunning: true, StateStopped: true, StateError: true}
+
+var validErrors = map[string]bool{ErrDownloadFailed: true, ErrDownloadStalled: true, ErrDiskFull: true, ErrHashMismatch: true,
+	ErrEngineMissing: true, ErrEngineFailed: true, ErrEngineTooOld: true, ErrEngineOutOfMemory: true, ErrModelLoadFailed: true,
+	ErrExternalEngineRunning: true, ErrInvalidModel: true, ErrModelNotDownloaded: true}
+
+var validBackends = map[string]bool{BackendCPU: true, BackendCUDA: true, BackendROCm: true, BackendVulkan: true, BackendMetal: true}
+
+// ValidState reports whether s is a known report state; the empty state is accepted (not reported yet).
+func ValidState(s string) bool { return s == "" || validStates[s] }
+
+// ValidError reports whether code is a known report error code; "" means no error.
+func ValidError(code string) bool { return code == "" || validErrors[code] }
+
+// ValidBackend reports whether b is a known backend; "" means unknown.
+func ValidBackend(b string) bool { return b == "" || validBackends[b] }

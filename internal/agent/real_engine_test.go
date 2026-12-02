@@ -69,7 +69,7 @@ func TestRealEngine(t *testing.T) {
 	client := &http.Client{Timeout: 10 * time.Second}
 	deadline := time.Now().Add(90 * time.Second)
 	for {
-		if r := m.Report(); r.State == "error" {
+		if r := m.Report(); r.State == management.StateError {
 			t.Fatalf("engine failed: %+v", r)
 		}
 		if resp, err := client.Get(base + "/health"); err == nil {
@@ -84,7 +84,14 @@ func TestRealEngine(t *testing.T) {
 		}
 		time.Sleep(200 * time.Millisecond)
 	}
-	slots, per, version, err := fetchProps(context.Background(), client, base)
+	key := m.keys.get(hostOf(base))
+	if key == "" {
+		t.Fatal("no engine api key registered")
+	}
+	if _, _, _, err := fetchProps(context.Background(), client, base, ""); err == nil {
+		t.Fatal("engine accepted a request without the api key")
+	}
+	slots, per, version, err := fetchProps(context.Background(), client, base, key)
 	if err != nil || slots != prof.Slots || per < 1 {
 		t.Fatalf("props slots=%d per=%d version=%q err=%v (profile slots %d)", slots, per, version, err, prof.Slots)
 	}
@@ -92,11 +99,14 @@ func TestRealEngine(t *testing.T) {
 	for time.Now().Before(deadline) && m.Report().Slots == 0 {
 		time.Sleep(100 * time.Millisecond)
 	}
-	if r := m.Report(); r.State != "running" || r.Slots != slots || r.Instances != 1 {
+	if r := m.Report(); r.State != management.StateRunning || r.Slots != slots || r.Instances != 1 {
 		t.Fatalf("report %+v", r)
 	}
-	resp, err := client.Post(base+"/v1/chat/completions", "application/json",
+	chat, _ := http.NewRequest("POST", base+"/v1/chat/completions",
 		strings.NewReader(`{"model":"`+catalog.DefaultAlias+`","messages":[{"role":"user","content":"Once upon a time"}],"max_tokens":8}`))
+	chat.Header.Set("Content-Type", "application/json")
+	chat.Header.Set("Authorization", "Bearer "+key)
+	resp, err := client.Do(chat)
 	if err != nil {
 		t.Fatal(err)
 	}

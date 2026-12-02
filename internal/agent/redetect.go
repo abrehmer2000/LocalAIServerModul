@@ -2,6 +2,7 @@ package agent
 
 import (
 	"context"
+	"localaiserver/internal/management"
 	"log/slog"
 	"reflect"
 	"time"
@@ -64,7 +65,7 @@ func (m *ModelManager) redetect() {
 	m.pending, m.pendingN = nil, 0
 	m.hw = h
 	m.report.GPU, m.report.VRAMBytes, m.report.RAMBytes = h.GPU, h.VRAMBytes, h.RAMBytes
-	if m.report.State != "running" {
+	if m.report.State != management.StateRunning {
 		m.report.Backend = h.Backend
 	}
 	if r := m.run; r != nil && r.auto && !r.restart {

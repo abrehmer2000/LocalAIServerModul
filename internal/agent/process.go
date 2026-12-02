@@ -8,6 +8,7 @@ import (
 	"net/url"
 
 	"localaiserver/internal/engine"
+	"localaiserver/internal/management"
 )
 
 // RunEngine uses fixed arguments, never a shell, and stops the owned process tree on cancellation.
@@ -31,7 +32,7 @@ func (r *Runner) RunEngine(ctx context.Context, binary, model string, contextSiz
 	}
 	u, _ := url.Parse(r.upstream.String())
 	port := u.Port()
-	if port == "" || contextSize < 512 || contextSize > 131072 {
+	if port == "" || contextSize < management.MinCtxPerSlot || contextSize > management.MaxCtxPerSlot {
 		return errors.New("engine port and valid context size required")
 	}
 	if known, err := checkEngineVersion(ctx, binary); err != nil {
@@ -49,6 +50,7 @@ func (r *Runner) RunEngine(ctx context.Context, binary, model string, contextSiz
 	slog.Info("engine starting", "instances", 1, "slots", profile.Slots, "ctx_per_slot", profile.CtxPerSlot, "kv_type", engine.Defaults(profile).KVCacheType)
 	s := supervisor{
 		binary: binary,
+		keys:   &r.keys, hostport: u.Host,
 		args:   engine.Args(profile, model, n.UpstreamModel, u.Hostname(), port),
 		policy: defaultPolicy(),
 		log:    slog.Default(),

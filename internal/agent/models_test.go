@@ -105,7 +105,7 @@ func TestExistingModelIsVerifiedAndReusedWithoutCopy(t *testing.T) {
 	m.report.Generation = "reuse"
 	p := management.Plan{Generation: "reuse", Action: "download", Model: spec}
 	m.execute(context.Background(), p)
-	if m.Report().State != "downloaded" {
+	if m.Report().State != management.StateDownloaded {
 		t.Fatal(m.Report())
 	}
 	entries, err := os.ReadDir(dir)

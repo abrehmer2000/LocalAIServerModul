@@ -34,15 +34,13 @@ type Report struct {
 
 	// Effective engine profile, measured by the agent after the engine is ready.
 	// Zero values mean "unknown"; the gateway then keeps its configured capacity.
-	Slots         int     `json:"slots,omitempty"`          // parallel request slots of the running engine
-	CtxPerSlot    int     `json:"ctx_per_slot,omitempty"`   // context tokens available to one slot
-	Backend       string  `json:"backend,omitempty"`        // one of engine.Backend* values
-	DecodeTPS     float64 `json:"decode_tps,omitempty"`     // measured generation tokens/s (single stream)
-	PromptTPS     float64 `json:"prompt_tps,omitempty"`     // measured prompt processing tokens/s
-	EngineVersion string  `json:"engine_version,omitempty"` // short version token, e.g. "b7000" or "1.0.0"
-	RAMBytes      uint64  `json:"ram_bytes,omitempty"`      // total system memory, 0 = unknown
-	Constrained   bool    `json:"constrained,omitempty"`    // memory is tight for this model; profile was reduced
-	Instances     int     `json:"instances,omitempty"`      // engine processes behind this node (e.g. one per GPU)
+	Slots         int    `json:"slots,omitempty"`          // parallel request slots of the running engine
+	CtxPerSlot    int    `json:"ctx_per_slot,omitempty"`   // context tokens available to one slot
+	Backend       string `json:"backend,omitempty"`        // one of engine.Backend* values
+	EngineVersion string `json:"engine_version,omitempty"` // short version token, e.g. "b7000" or "1.0.0"
+	RAMBytes      uint64 `json:"ram_bytes,omitempty"`      // total system memory, 0 = unknown
+	Constrained   bool   `json:"constrained,omitempty"`    // memory is tight for this model; profile was reduced
+	Instances     int    `json:"instances,omitempty"`      // engine processes behind this node (e.g. one per GPU)
 }
 
 // Report.Error codes. They are fixed identifiers, never engine or download output, so the

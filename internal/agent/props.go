@@ -7,10 +7,12 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 
 	"localaiserver/internal/engine"
+	"localaiserver/internal/management"
 )
 
 // errInvalidProps marks a /props answer that is not usable (bad status or implausible numbers).
@@ -40,10 +42,13 @@ func sanitizeVersion(s string) string {
 
 // fetchProps queries GET /props once. Engine text never reaches the report
 // except through numeric fields and the sanitized version token.
-func fetchProps(ctx context.Context, client *http.Client, base string) (slots, ctxPerSlot int, version string, err error) {
+func fetchProps(ctx context.Context, client *http.Client, base, key string) (slots, ctxPerSlot int, version string, err error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, strings.TrimRight(base, "/")+"/props", nil)
 	if err != nil {
 		return 0, 0, "", err
+	}
+	if key != "" {
+		req.Header.Set("Authorization", "Bearer "+key)
 	}
 	resp, err := client.Do(req)
 	if err != nil {
@@ -57,7 +62,7 @@ func fetchProps(ctx context.Context, client *http.Client, base string) (slots, c
 	if err = json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&pr); err != nil {
 		return 0, 0, "", err
 	}
-	if pr.TotalSlots < 1 || pr.TotalSlots > 64 || pr.DefaultGenerationSettings.NCtx < 1 {
+	if pr.TotalSlots < 1 || pr.TotalSlots > management.MaxSlots || pr.DefaultGenerationSettings.NCtx < 1 {
 		return 0, 0, "", errInvalidProps
 	}
 	// With --kv-unified llama-server reports the whole shared KV pool as n_ctx
@@ -85,7 +90,7 @@ func (m *ModelManager) collectInstanceProps(ctx context.Context, gen, planGPU, b
 	deadline := time.NewTimer(15 * time.Minute)
 	defer deadline.Stop()
 	for {
-		slots, per, ver, err := fetchProps(ctx, client, base)
+		slots, per, ver, err := fetchProps(ctx, client, base, m.keys.get(hostOf(base)))
 		if err == nil {
 			m.mu.Lock()
 			if run == nil {
@@ -104,4 +109,13 @@ func (m *ModelManager) collectInstanceProps(ctx context.Context, gen, planGPU, b
 		case <-time.After(2 * time.Second):
 		}
 	}
+}
+
+// hostOf returns the host:port of a base URL ("" when it does not parse).
+func hostOf(base string) string {
+	u, err := url.Parse(base)
+	if err != nil {
+		return ""
+	}
+	return u.Host
 }

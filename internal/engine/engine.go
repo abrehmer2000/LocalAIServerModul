@@ -5,15 +5,17 @@ package engine
 import (
 	"runtime"
 	"strconv"
+
+	"localaiserver/internal/management"
 )
 
 // Backend values reported in management.Report.Backend.
 const (
-	BackendCPU    = "cpu"
-	BackendCUDA   = "cuda"
-	BackendROCm   = "rocm"
-	BackendVulkan = "vulkan"
-	BackendMetal  = "metal"
+	BackendCPU    = management.BackendCPU
+	BackendCUDA   = management.BackendCUDA
+	BackendROCm   = management.BackendROCm
+	BackendVulkan = management.BackendVulkan
+	BackendMetal  = management.BackendMetal
 )
 
 // Profile describes how one llama-server process should run.
@@ -36,9 +38,9 @@ type Profile struct {
 
 // Limits applied by Defaults.
 const (
-	maxSlots      = 64
-	minCtxPerSlot = 512
-	maxCtxPerSlot = 131072
+	maxSlots      = management.MaxSlots
+	minCtxPerSlot = management.MinCtxPerSlot
+	maxCtxPerSlot = management.MaxCtxPerSlot
 	maxTotalCtx   = 1048576
 )
 

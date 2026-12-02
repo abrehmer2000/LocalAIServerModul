@@ -22,6 +22,7 @@ import (
 
 // ModelManager owns only its own process and files in its private model directory.
 type ModelManager struct {
+	keys                       keyring // per-start API keys of the owned engine instances
 	ExistingModel              string
 	mu                         sync.Mutex
 	report                     management.Report
@@ -88,7 +89,7 @@ func NewModelManager(dir, binary, engineURL, alias string, capacity int, opts ..
 	}
 	hw := m.detect()
 	m.hw = hw
-	m.report = management.Report{OS: runtime.GOOS, Arch: runtime.GOARCH, CPUs: runtime.NumCPU(), GPU: hw.GPU, VRAMBytes: hw.VRAMBytes, RAMBytes: hw.RAMBytes, Backend: hw.Backend, State: "idle"}
+	m.report = management.Report{OS: runtime.GOOS, Arch: runtime.GOARCH, CPUs: runtime.NumCPU(), GPU: hw.GPU, VRAMBytes: hw.VRAMBytes, RAMBytes: hw.RAMBytes, Backend: hw.Backend, State: management.StateIdle}
 	m.startWatch()
 	return m
 }
@@ -121,7 +122,7 @@ func (m *ModelManager) update(gen string, u stateUpdate) {
 	m.report.Downloaded = u.Downloaded
 	m.report.Total = u.Total
 	m.report.SHA256 = u.SHA256
-	if u.State != "running" {
+	if u.State != management.StateRunning {
 		// The measured engine profile is only valid while that engine process runs.
 		m.report.Slots, m.report.CtxPerSlot, m.report.Backend, m.report.EngineVersion = 0, 0, "", ""
 		m.report.Instances, m.report.Constrained = 0, false
@@ -165,16 +166,16 @@ func (m *ModelManager) Apply(ctx context.Context, p *management.Plan) {
 
 // fail reports a terminal error state for the plan.
 func (m *ModelManager) fail(p management.Plan, code string, downloaded int64, hash string) {
-	m.update(p.Generation, stateUpdate{State: "error", Error: code, Downloaded: downloaded, Total: p.Model.Size, SHA256: hash})
+	m.update(p.Generation, stateUpdate{State: management.StateError, Error: code, Downloaded: downloaded, Total: p.Model.Size, SHA256: hash})
 }
 
 func (m *ModelManager) execute(ctx context.Context, p management.Plan) {
 	if p.Action == "stop" {
-		m.update(p.Generation, stateUpdate{State: "stopped"})
+		m.update(p.Generation, stateUpdate{State: management.StateStopped})
 		return
 	}
 	if !catalog.ValidModel(p.Model) || p.Model.ID != m.alias {
-		m.update(p.Generation, stateUpdate{State: "error", Error: management.ErrInvalidModel})
+		m.update(p.Generation, stateUpdate{State: management.StateError, Error: management.ErrInvalidModel})
 		return
 	}
 	if err := os.MkdirAll(m.dir, 0700); err != nil {
@@ -187,7 +188,7 @@ func (m *ModelManager) execute(ctx context.Context, p management.Plan) {
 	}
 	switch p.Action {
 	case "download":
-		m.update(p.Generation, stateUpdate{State: "downloaded", Downloaded: p.Model.Size, Total: p.Model.Size, SHA256: p.Model.SHA256})
+		m.update(p.Generation, stateUpdate{State: management.StateDownloaded, Downloaded: p.Model.Size, Total: p.Model.Size, SHA256: p.Model.SHA256})
 	case "start":
 		m.startEngine(ctx, p, path)
 	}
@@ -204,7 +205,7 @@ func (m *ModelManager) prepareModel(ctx context.Context, p management.Plan) (str
 			m.fail(p, management.ErrHashMismatch, 0, "")
 			return "", false
 		}
-		m.update(p.Generation, stateUpdate{State: "verifying", Downloaded: p.Model.Size, Total: p.Model.Size})
+		m.update(p.Generation, stateUpdate{State: management.StateVerifying, Downloaded: p.Model.Size, Total: p.Model.Size})
 		hash, e := fileHash(downloadContext, m.ExistingModel)
 		if e != nil || hash != p.Model.SHA256 {
 			m.fail(p, management.ErrHashMismatch, 0, "")
@@ -228,7 +229,7 @@ func (m *ModelManager) startEngine(ctx context.Context, p management.Plan, path 
 		return
 	}
 	overrides := engine.Overrides{Slots: p.Slots, CtxPerSlot: p.CtxPerSlot, MaxSlots: m.capacity, ForceCPU: p.GPU == "cpu", Model: loadModelMeta(path)}
-	m.update(p.Generation, stateUpdate{State: "starting", Downloaded: p.Model.Size, Total: p.Model.Size, SHA256: p.Model.SHA256})
+	m.update(p.Generation, stateUpdate{State: management.StateStarting, Downloaded: p.Model.Size, Total: p.Model.Size, SHA256: p.Model.SHA256})
 	code := ""
 	for ctx.Err() == nil {
 		// The plan is made once per start, from the current hardware, and used for the port check and the launch.
@@ -244,7 +245,7 @@ func (m *ModelManager) startEngine(ctx context.Context, p management.Plan, path 
 			case <-time.After(time.Second):
 			}
 			if portInUse(m.engine, len(profs)) {
-				m.update(p.Generation, stateUpdate{State: "error", Error: management.ErrExternalEngineRunning})
+				m.update(p.Generation, stateUpdate{State: management.StateError, Error: management.ErrExternalEngineRunning})
 				return
 			}
 		}
@@ -283,14 +284,14 @@ func (m *ModelManager) startEngine(ctx context.Context, p management.Plan, path 
 			break
 		}
 		// Deliberate restart (hardware change), not a crash: no backoff, fresh retry budget.
-		m.update(p.Generation, stateUpdate{State: "starting", Downloaded: p.Model.Size, Total: p.Model.Size, SHA256: p.Model.SHA256})
+		m.update(p.Generation, stateUpdate{State: management.StateStarting, Downloaded: p.Model.Size, Total: p.Model.Size, SHA256: p.Model.SHA256})
 	}
 	if ctx.Err() == nil {
 		if code == "" {
 			code = management.ErrEngineFailed
 		}
 		slog.Error("engine stopped, all instances failed", "code", code)
-		m.update(p.Generation, stateUpdate{State: "error", Error: code, Downloaded: p.Model.Size, Total: p.Model.Size, SHA256: p.Model.SHA256})
+		m.update(p.Generation, stateUpdate{State: management.StateError, Error: code, Downloaded: p.Model.Size, Total: p.Model.Size, SHA256: p.Model.SHA256})
 	}
 }
 
@@ -339,16 +340,17 @@ func (m *ModelManager) runInstance(runCtx context.Context, p management.Plan, pa
 	var stopProps context.CancelFunc
 	s := supervisor{
 		binary: m.binary,
+		keys:   &m.keys, hostport: u.Host,
 		args:   engine.Args(run.profiles[i], path, m.alias, u.Hostname(), u.Port()),
 		policy: m.policy,
 		log:    slog.With("instance", i),
 		onStart: func() {
 			m.mu.Lock()
 			run.alive++
-			if m.report.Generation == p.Generation && m.report.State != "running" {
+			if m.report.Generation == p.Generation && m.report.State != management.StateRunning {
 				m.mu.Unlock()
 				// Actual readiness is checked by Runner.Ready, not this process-start event.
-				m.update(p.Generation, stateUpdate{State: "running", Downloaded: p.Model.Size, Total: p.Model.Size, SHA256: p.Model.SHA256})
+				m.update(p.Generation, stateUpdate{State: management.StateRunning, Downloaded: p.Model.Size, Total: p.Model.Size, SHA256: p.Model.SHA256})
 				m.mu.Lock()
 			}
 			m.syncInstances(run, p.Generation)
@@ -384,14 +386,14 @@ func (m *ModelManager) runInstance(runCtx context.Context, p management.Plan, pa
 
 // syncInstances publishes the running process count. Caller holds m.mu.
 func (m *ModelManager) syncInstances(run *engineRun, gen string) {
-	if m.report.Generation == gen && m.report.State == "running" {
+	if m.report.Generation == gen && m.report.State == management.StateRunning {
 		m.report.Instances = run.alive
 	}
 }
 
 // aggregate sums slots and takes the minimum per-slot context over instances that reported props. Caller holds m.mu.
 func (m *ModelManager) aggregate(run *engineRun, gen, planGPU string) {
-	if m.report.Generation != gen || m.report.State != "running" {
+	if m.report.Generation != gen || m.report.State != management.StateRunning {
 		return
 	}
 	slots, per, ver := 0, 0, ""

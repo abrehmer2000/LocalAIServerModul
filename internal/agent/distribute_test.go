@@ -2,6 +2,7 @@ package agent
 
 import (
 	"context"
+	"localaiserver/internal/management"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -11,7 +12,6 @@ import (
 	"time"
 
 	"localaiserver/internal/config"
-	"localaiserver/internal/control"
 	"localaiserver/internal/engine"
 )
 
@@ -63,7 +63,7 @@ func distRunner(t *testing.T, fs ...*fakeEngine) *Runner {
 }
 
 func distRunner2(urls []*url.URL) *Runner {
-	return &Runner{state: State{Identity: control.Identity{Node: config.Node{UpstreamModel: "m"}}}, upstream: urls[0], transport: &http.Transport{}, instances: func() []*url.URL { return urls }}
+	return &Runner{state: State{Identity: management.Identity{Node: config.Node{UpstreamModel: "m"}}}, upstream: urls[0], transport: &http.Transport{}, instances: func() []*url.URL { return urls }}
 }
 
 func doPost(h http.Handler, key string) int {

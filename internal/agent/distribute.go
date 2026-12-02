@@ -40,6 +40,14 @@ func (r *Runner) upstreams() []*url.URL {
 	return []*url.URL{r.upstream}
 }
 
+// authorize adds the engine API key (if the instance is one we started) to a request for target.
+func (r *Runner) authorize(req *http.Request, target *url.URL) {
+	r.keys.authorize(req, target.Host)
+	if r.Manager != nil {
+		r.Manager.keys.authorize(req, target.Host)
+	}
+}
+
 func (r *Runner) instState(u *url.URL) *instState {
 	st, _ := r.insts.LoadOrStore(u.Host, &instState{})
 	return st.(*instState)
@@ -108,6 +116,7 @@ func (r *Runner) Handler() http.Handler {
 		pr.SetURL(target)
 		pr.Out.Host = target.Host
 		pr.Out.Header.Del("Authorization")
+		r.authorize(pr.Out, target) // after stripping the client's credentials: only the engine key goes upstream
 		pr.Out.Header.Del("X-User-ID")
 		pr.Out.Header.Del(affinityHeader)
 		pr.Out.Header.Del("Forwarded")
@@ -150,6 +159,7 @@ func (r *Runner) forwardTask(ctx context.Context, task tunnel.Task) (*http.Respo
 		return nil, err
 	}
 	req.Header.Set("Content-Type", "application/json")
+	r.authorize(req, target)
 	local := &http.Client{Transport: r.transport, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	resp, err := local.Do(req)
 	if err != nil {
@@ -189,6 +199,7 @@ func (r *Runner) Ready(ctx context.Context) bool {
 func (r *Runner) instanceReady(ctx context.Context, base *url.URL) bool {
 	c := &http.Client{Transport: r.transport, Timeout: 3 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	req, _ := http.NewRequestWithContext(ctx, "GET", base.String()+"/health", nil)
+	r.authorize(req, base)
 	resp, err := c.Do(req)
 	if err != nil {
 		return false
@@ -198,6 +209,7 @@ func (r *Runner) instanceReady(ctx context.Context, base *url.URL) bool {
 		return false
 	}
 	req, _ = http.NewRequestWithContext(ctx, "GET", base.String()+"/v1/models", nil)
+	r.authorize(req, base)
 	resp, err = c.Do(req)
 	if err != nil {
 		return false

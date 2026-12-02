@@ -114,9 +114,9 @@ exec sleep 30`)
 	}()
 	deadline := time.Now().Add(5 * time.Second)
 	for time.Now().Before(deadline) {
-		if r := m.Report(); r.State == "running" && r.Instances == 1 {
+		if r := m.Report(); r.State == management.StateRunning && r.Instances == 1 {
 			time.Sleep(200 * time.Millisecond) // stays at one instance, no error
-			if r = m.Report(); r.State == "running" && r.Instances == 1 {
+			if r = m.Report(); r.State == management.StateRunning && r.Instances == 1 {
 				cancel()
 				<-done
 				return
@@ -142,7 +142,7 @@ func TestAllInstancesFailingReportsDiagnosedCode(t *testing.T) {
 	m.report.Generation = "g"
 	spec := management.Model{ID: catalog.DefaultAlias, Repository: catalog.Default().Repository, Filename: catalog.Default().Filename, Commit: strings.Repeat("a", 40), SHA256: hex.EncodeToString(sum[:]), Size: int64(len(body))}
 	m.execute(context.Background(), management.Plan{Generation: "g", Action: "start", Model: spec})
-	if r := m.Report(); r.State != "error" || r.Error != management.ErrModelLoadFailed {
+	if r := m.Report(); r.State != management.StateError || r.Error != management.ErrModelLoadFailed {
 		t.Fatalf("%+v", r)
 	}
 	if starts() != 1 {

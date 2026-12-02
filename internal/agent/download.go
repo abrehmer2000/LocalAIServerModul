@@ -20,9 +20,9 @@ import (
 
 // Download failure kinds. The messages double as report error codes where one exists.
 var (
-	errHashMismatch    = errors.New("hash_mismatch")
-	errDiskFull        = errors.New("disk_full")
-	errDownloadFailed  = errors.New("download_failed")
+	errHashMismatch    = errors.New(management.ErrHashMismatch)
+	errDiskFull        = errors.New(management.ErrDiskFull)
+	errDownloadFailed  = errors.New(management.ErrDownloadFailed)
 	errDownloadStalled = errors.New(management.ErrDownloadStalled)
 )
 
@@ -92,7 +92,7 @@ func (m *ModelManager) download(ctx context.Context, p management.Plan, path str
 	spec := p.Model
 	gen := p.Generation
 	if info, err := os.Stat(path); err == nil && info.Size() == spec.Size {
-		m.update(gen, stateUpdate{State: "verifying", Downloaded: spec.Size, Total: spec.Size})
+		m.update(gen, stateUpdate{State: management.StateVerifying, Downloaded: spec.Size, Total: spec.Size})
 		h, e := fileHash(ctx, path)
 		if e == nil && h == spec.SHA256 {
 			return nil
@@ -138,7 +138,7 @@ func (m *ModelManager) download(ctx context.Context, p management.Plan, path str
 	if err = f.Close(); err != nil {
 		return err
 	}
-	m.update(gen, stateUpdate{State: "verifying", Downloaded: offset, Total: spec.Size})
+	m.update(gen, stateUpdate{State: management.StateVerifying, Downloaded: offset, Total: spec.Size})
 	hash, err := fileHash(ctx, part)
 	if err != nil {
 		return err
@@ -191,7 +191,7 @@ func (m *ModelManager) transfer(ctx context.Context, p management.Plan, f *os.Fi
 	if _, err = f.Seek(offset, 0); err != nil {
 		return offset, err
 	}
-	m.update(p.Generation, stateUpdate{State: "downloading", Downloaded: offset, Total: spec.Size})
+	m.update(p.Generation, stateUpdate{State: management.StateDownloading, Downloaded: offset, Total: spec.Size})
 	buf := make([]byte, 1<<20)
 	last := time.Time{}
 	for {
@@ -213,7 +213,7 @@ func (m *ModelManager) transfer(ctx context.Context, p management.Plan, f *os.Fi
 			offset += int64(written)
 		}
 		if time.Since(last) > 250*time.Millisecond {
-			m.update(p.Generation, stateUpdate{State: "downloading", Downloaded: offset, Total: spec.Size})
+			m.update(p.Generation, stateUpdate{State: management.StateDownloading, Downloaded: offset, Total: spec.Size})
 			last = time.Now()
 		}
 		if e == io.EOF {
