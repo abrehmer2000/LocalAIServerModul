@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -80,7 +81,6 @@ func TestOutboundStreamingSecondNodeCancellationAndRevocation(t *testing.T) {
 				w.Header().Set("Content-Type", "text/event-stream")
 				fmt.Fprintf(w, "data: {\"choices\":[{\"delta\":{\"content\":\"node-%d\"}}]}\n\n", index)
 				w.(http.Flusher).Flush()
-				time.Sleep(50 * time.Millisecond)
 				fmt.Fprint(w, "data: [DONE]\n\n")
 			}
 		}))
@@ -97,10 +97,7 @@ func TestOutboundStreamingSecondNodeCancellationAndRevocation(t *testing.T) {
 		done := make(chan struct{})
 		go func() { defer close(done); runner.RunOutbound(ctx, func(error) {}) }()
 		t.Cleanup(func() { cancel(); <-done })
-		time.Sleep(100 * time.Millisecond)
-		if err = runner.Heartbeat(ctx, true); err != nil {
-			t.Fatal(err)
-		}
+		f.waitReady(runner, ctx, fmt.Sprintf("outbound-%d", i))
 		// Adding the second node requires no gateway restart and both receive requests.
 		// Several users, because one conversation deliberately sticks to one replica.
 		for request := 0; request < 6; request++ {
@@ -163,5 +160,34 @@ func TestAdminRequiresPrivilegeAndBundleDoesNotLeakSecrets(t *testing.T) {
 	}
 	if _, err := f.store.Verify(context.Background(), func(r store.Record) error { return nil }); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// waitReady heartbeats until the pool reports the node ready; an outbound node only counts as
+// ready once its poll loop is connected.
+func (f *fixture) waitReady(runner *agent.Runner, ctx context.Context, id string) {
+	f.t.Helper()
+	waitFor(f.t, func() bool {
+		if err := runner.Heartbeat(ctx, true); err != nil {
+			f.t.Fatal(err)
+		}
+		for _, n := range f.g.Pool().Snapshot() {
+			if n.ID == id && n.State == "ready" {
+				return true
+			}
+		}
+		return false
+	})
+}
+
+func waitFor(t *testing.T, cond func() bool) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for !cond() {
+		if time.Now().After(deadline) {
+			t.Fatal("condition not met before deadline")
+		}
+		runtime.Gosched()
+		time.Sleep(time.Millisecond)
 	}
 }

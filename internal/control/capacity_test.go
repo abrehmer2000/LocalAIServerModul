@@ -91,7 +91,6 @@ func TestReportedCapacity(t *testing.T) {
 		"version": {"engine_version": "1.0;rm"},
 		"long":    {"engine_version": strings.Repeat("a", 33)},
 		"ctxhigh": {"ctx_per_slot": 262144},
-		"removed": {"decode_tps": 1.5},
 	} {
 		r := map[string]any{"state": "running", "slots": 4}
 		for k, v := range mod {

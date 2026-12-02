@@ -11,7 +11,6 @@ import (
 	"net/http/httptest"
 	"sync/atomic"
 	"testing"
-	"time"
 
 	"localaiserver/internal/agent"
 )
@@ -52,10 +51,7 @@ func TestSetupTestTargetsExactNodeAndRejectsEmptyAnswer(t *testing.T) {
 		done := make(chan struct{})
 		go func() { defer close(done); runner.RunOutbound(ctx, func(error) {}) }()
 		t.Cleanup(func() { cancel(); <-done })
-		time.Sleep(100 * time.Millisecond)
-		if e = runner.Heartbeat(ctx, true); e != nil {
-			t.Fatal(e)
-		}
+		f.waitReady(runner, ctx, fmt.Sprintf("setup-%d", i))
 	}
 	if status, data := f.admin("POST", "/admin/nodes/setup-1/test", `{}`); status != 200 {
 		t.Fatalf("test %d %s", status, data)

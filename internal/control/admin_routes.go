@@ -1,0 +1,14 @@
+package control
+
+import "net/http"
+
+// adminRoutes registers every /admin endpoint; access control is applied by AdminHandler.
+func (s *Service) adminRoutes(mux *http.ServeMux) {
+	mux.HandleFunc("GET /admin/overview", s.overview)
+	mux.HandleFunc("POST /admin/enroll", s.enroll)
+	mux.HandleFunc("POST /admin/nodes/{id}/test", s.testNode)
+	mux.HandleFunc("POST /admin/nodes/{id}/action", s.action)
+	mux.HandleFunc("POST /admin/nodes/{id}/revoke", s.revoke)
+	mux.HandleFunc("GET /admin/audit", s.recentAudit)
+	mux.HandleFunc("GET /admin/backup", s.backup)
+}
