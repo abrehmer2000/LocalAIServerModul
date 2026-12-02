@@ -134,6 +134,7 @@ func run() error {
 		}
 		mux := http.NewServeMux()
 		mux.Handle("/internal/", controller.Handler())
+		mux.Handle("GET /admin/metrics", g.Admin(g.MetricsHandler()))
 		mux.Handle("/admin/", g.Admin(controller.AdminHandler()))
 		mux.Handle("/", g.Handler())
 		server.Handler = mux

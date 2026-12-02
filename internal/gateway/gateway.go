@@ -36,6 +36,7 @@ type Gateway struct {
 	shutCancel  context.CancelFunc
 	idleTimeout time.Duration
 	inflight    inflight
+	met         metrics
 }
 
 func New(c config.Config, a Auditor) (*Gateway, error) {
@@ -49,6 +50,7 @@ func New(c config.Config, a Auditor) (*Gateway, error) {
 	p.SetQueueLimits(c.QueueLimits())
 	p.SetQueueKeyLimit(c.QueueKeyLimit())
 	g := &Gateway{cfg: c, audit: a, pool: p, idleTimeout: defaultIdleTimeout}
+	g.met.init()
 	g.shutCtx, g.shutCancel = context.WithCancel(context.Background())
 	return g, nil
 }
@@ -63,6 +65,7 @@ func (g *Gateway) Handler() http.Handler {
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) { writeJSON(w, 200, map[string]string{"status": "ok"}) })
 	mux.HandleFunc("GET /v1/models", g.models)
 	mux.HandleFunc("GET /v1/status", g.status)
+	mux.Handle("GET /admin/metrics", g.Admin(g.MetricsHandler()))
 	ui := webui.Handler()
 	for _, path := range []string{"/{$}", "/app.js", "/style.css", "/model-profile"} {
 		mux.Handle(path, ui)
@@ -95,6 +98,7 @@ func (g *Gateway) append(e event.Event) error {
 	ctx, cancel := context.WithTimeout(context.Background(), auditAppendTimeout)
 	defer cancel()
 	err := g.audit.Append(ctx, e)
+	g.recordTerminal(e)
 	if err != nil {
 		g.auditFailed.Store(true)
 	}
@@ -129,6 +133,9 @@ func (g *Gateway) identify(w http.ResponseWriter, r *http.Request) (event.Event,
 		return e, false
 	}
 	w.Header().Set("X-Request-ID", e.RequestID)
+	if ep := endpointLabel(r.URL.Path); ep != "" {
+		g.met.endpoints.Store(e.RequestID, ep)
+	}
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	auth := r.Header.Get("Authorization")
