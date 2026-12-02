@@ -128,6 +128,7 @@ func TestExistingModelIsVerifiedAndReusedWithoutCopy(t *testing.T) {
 		return nil, fmt.Errorf("unexpected download")
 	})}))
 	m.ExistingModel = existing
+	m.modelCheck = func(string) error { return nil }
 	m.report.Generation = "reuse"
 	p := management.Plan{Generation: "reuse", Action: "download", Model: spec}
 	m.execute(context.Background(), p)

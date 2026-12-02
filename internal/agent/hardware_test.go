@@ -97,6 +97,7 @@ func TestRedetectRestartsOnceOnChange(t *testing.T) {
 	m = NewModelManager(dir, bin, "http://127.0.0.1:1", catalog.DefaultAlias, 0, withDetect(func() Hardware { return cur }))
 	defer m.Close()
 	m.ExistingModel = model
+	m.modelCheck = func(string) error { return nil }
 	m.report.Generation = "g"
 	spec := management.Model{
 		ID:         catalog.DefaultAlias,

@@ -172,6 +172,8 @@ func (s *Service) action(w http.ResponseWriter, r *http.Request) {
 		GPU    string `json:"gpu"`
 		Slots  int    `json:"slots"`
 		Ctx    int    `json:"ctx_per_slot"`
+		// Approve is the SHA-256 of an agent-supplied local file the operator confirms in the GUI.
+		Approve string `json:"approve_sha256"`
 	}
 	if decode(w, r, &in) != nil || !validAction(in.Action, in.GPU, in.Slots, in.Ctx) {
 		deny(w, 400)
@@ -201,7 +203,7 @@ func (s *Service) action(w http.ResponseWriter, r *http.Request) {
 			respond(w, 409, map[string]string{"error": "model_not_in_catalog"})
 			return
 		}
-		m, status, code := s.pinModel(r.Context(), n)
+		m, status, code := s.pinModel(r.Context(), n, in.Approve)
 		if status != 0 {
 			if code == "" {
 				deny(w, status)
@@ -233,21 +235,36 @@ func activeNode(devices []store.Device, id string) config.Node {
 
 // pinModel returns the pinned catalog model for n, resolving and pinning it on first use. A non-zero status
 // is the HTTP status to answer with; code is the error code for it (empty means a bare deny).
-func (s *Service) pinModel(ctx context.Context, n config.Node) (m management.Model, status int, code string) {
+func (s *Service) pinModel(ctx context.Context, n config.Node, approve string) (m management.Model, status int, code string) {
 	m, err := s.store.PinnedModel(ctx, n.Model)
 	if err != nil {
-		rctx, cancel := context.WithTimeout(ctx, 20*time.Second)
-		defer cancel()
-		m, err = s.resolve(rctx, &http.Client{Timeout: 20 * time.Second}, n.Model)
-		if err != nil {
-			return m, 502, err.Error()
-		}
-		if m, err = s.store.PinModel(ctx, m); err != nil {
-			return m, 503, ""
+		if m, status, code = s.resolveAndPin(ctx, n, approve); status != 0 {
+			return m, status, code
 		}
 	}
-	if n.ModelSHA256 != "" && n.ModelSHA256 != m.SHA256 {
+	if s.localConflict(n.ID, m) || n.ModelSHA256 != "" && n.ModelSHA256 != m.SHA256 {
 		return m, 409, "model_hash_conflict"
+	}
+	return m, 0, ""
+}
+
+// resolveAndPin pins a model that has no pin yet: the agent's own file for local entries, else the Hugging Face
+// resolution, falling back to the agent's file (explicitly approved) when Hugging Face cannot be reached.
+func (s *Service) resolveAndPin(ctx context.Context, n config.Node, approve string) (management.Model, int, string) {
+	if p, _ := catalog.Lookup(n.Model); p.Local {
+		return s.pinFromAgent(ctx, n.ID, n.Model, approve)
+	}
+	rctx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	defer cancel()
+	m, err := s.resolve(rctx, &http.Client{Timeout: 20 * time.Second}, n.Model)
+	if err != nil {
+		if err.Error() == "catalog_unreachable" && approve != "" {
+			return s.pinFromAgent(ctx, n.ID, n.Model, approve)
+		}
+		return m, 502, err.Error()
+	}
+	if m, err = s.store.PinModel(ctx, m); err != nil {
+		return m, 503, ""
 	}
 	return m, 0, ""
 }
@@ -306,12 +323,13 @@ func validReport(r management.Report) bool {
 func validBounds(r management.Report) bool {
 	return len(r.GPU) <= 512 && r.VRAMBytes <= 1<<50 && r.RAMBytes <= 1<<50 && r.Instances >= 0 && r.Instances <= 16 &&
 		r.FreeBytes <= 1<<60 && len(r.OS) < 32 && len(r.Arch) < 32 && r.CPUs >= 0 && r.CPUs <= 65536 &&
-		len(r.Generation) < 128 && r.Downloaded >= 0 && r.Total >= 0 && (r.SHA256 == "" || len(r.SHA256) == 64)
+		len(r.Generation) < 128 && r.Downloaded >= 0 && r.Total >= 0 && (r.SHA256 == "" || len(r.SHA256) == 64) &&
+		validLocalReport(r)
 }
 
 func validProfile(r management.Report) bool {
 	if r.Slots < 0 || r.Slots > management.MaxSlots ||
-		!(r.CtxPerSlot == 0 || (r.CtxPerSlot >= management.MinCtxPerSlot && r.CtxPerSlot <= management.MaxCtxPerSlot)) ||
+		!(r.CtxPerSlot == 0 || (r.CtxPerSlot >= management.MinReportedCtxPerSlot && r.CtxPerSlot <= management.MaxCtxPerSlot)) ||
 		len(r.EngineVersion) > 32 {
 		return false
 	}

@@ -73,6 +73,7 @@ func TestHardwareRestartReselectsRuntime(t *testing.T) {
 		withAllowlist(list), withDetect(func() Hardware { return cur }))
 	defer m.Close()
 	m.ExistingModel = model
+	m.modelCheck = func(string) error { return nil }
 	m.report.Generation = "g"
 	spec := management.Model{
 		ID: catalog.DefaultAlias, Repository: catalog.Default().Repository, Filename: catalog.Default().Filename,

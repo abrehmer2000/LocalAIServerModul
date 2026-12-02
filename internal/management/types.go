@@ -55,6 +55,13 @@ type Report struct {
 	RAMBytes      uint64 `json:"ram_bytes,omitempty"`      // total system memory, 0 = unknown
 	Constrained   bool   `json:"constrained,omitempty"`    // memory is tight for this model; profile was reduced
 	Instances     int    `json:"instances,omitempty"`      // engine processes behind this node (e.g. one per GPU)
+
+	// The operator-chosen local GGUF file, measured on the agent; the central pins it only after operator approval.
+	LocalName    string `json:"local_name,omitempty"`    // base file name
+	LocalSize    int64  `json:"local_size,omitempty"`    // bytes
+	LocalSHA256  string `json:"local_sha256,omitempty"`  // empty while LocalChecked is still counting up
+	LocalChecked int64  `json:"local_checked,omitempty"` // bytes hashed so far
+	LocalError   string `json:"local_error,omitempty"`   // fixed code: local_model_invalid | local_model_unreadable
 }
 
 // Report.Error codes. They are fixed identifiers, never engine or download output, so the
@@ -72,6 +79,8 @@ const (
 	ErrExternalEngineRunning = "external_engine_running"
 	ErrInvalidModel          = "invalid_model"
 	ErrModelNotDownloaded    = "model_not_downloaded"
+	ErrLocalInvalid          = "local_model_invalid"     // Report.LocalError: the chosen file is not a usable GGUF
+	ErrLocalUnreadable       = "local_model_unreadable"  // Report.LocalError: the chosen file cannot be read
 	ErrRuntimeUnsupported    = "runtime_unsupported"     // no official llama.cpp build for this platform/GPU
 	ErrRuntimeDownloadFailed = "runtime_download_failed" // runtime download or unpacking failed
 	ErrRuntimeHashMismatch   = "runtime_hash_mismatch"   // downloaded runtime does not match the pinned SHA-256

@@ -21,6 +21,8 @@ import (
 type ModelManager struct {
 	keys                       keyring // per-start API keys of the owned engine instances
 	ExistingModel              string
+	local                      localFile               // measurement of ExistingModel for the report
+	modelCheck                 func(path string) error // GGUF validation of an operator-supplied file (test seam)
 	mu                         sync.Mutex
 	report                     management.Report
 	cancel                     context.CancelFunc
@@ -109,7 +111,9 @@ func newDownloadClient() *http.Client {
 func (m *ModelManager) Report() management.Report {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	return m.report
+	r := m.report
+	m.local.overlay(m.ExistingModel, &r)
+	return r
 }
 
 // Close cancels the running plan, waits for its engine processes and stops hardware re-detection.
@@ -127,6 +131,7 @@ func (m *ModelManager) Close() {
 		m.stopWatch()
 		<-m.watchDone
 	}
+	m.local.stop()
 	m.client.CloseIdleConnections()
 }
 
@@ -240,10 +245,19 @@ func (m *ModelManager) prepareModel(ctx context.Context, p management.Plan) (str
 	path := filepath.Join(m.dir, p.Model.SHA256+".gguf")
 	downloadContext, cancelDownload := context.WithTimeout(ctx, 6*time.Hour)
 	defer cancelDownload()
+	if m.ExistingModel == "" && catalog.IsLocalCommit(p.Model.Commit) {
+		m.fail(p, management.ErrModelNotDownloaded, 0, "")
+		return "", false
+	}
 	if m.ExistingModel != "" {
 		info, e := os.Stat(m.ExistingModel)
 		if e != nil || info.Size() != p.Model.Size {
 			m.fail(p, management.ErrHashMismatch, 0, "")
+			return "", false
+		}
+		// The engine only ever sees files the bounded reader accepts as GGUF.
+		if e = m.checkModel(m.ExistingModel); e != nil {
+			m.fail(p, management.ErrInvalidModel, 0, "")
 			return "", false
 		}
 		m.update(p.Generation, stateUpdate{State: management.StateVerifying, Downloaded: p.Model.Size, Total: p.Model.Size})
