@@ -1,0 +1,1 @@
+{"connection":"outbound","model_sha256":"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef","id":"node-1","url":"https://node.example:8443","model":"gemma","upstream_model":"gemma-4","revision":"r1","capacity":4,"ca_file":"ca.pem","key_env":"NODE_KEY"}
