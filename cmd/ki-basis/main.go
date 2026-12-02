@@ -10,11 +10,11 @@ import (
 	"errors"
 	"flag"
 	"fmt"
-	"localaiserver/internal/audit"
 	"localaiserver/internal/catalog"
 	"localaiserver/internal/config"
 	"localaiserver/internal/control"
 	"localaiserver/internal/gateway"
+	"localaiserver/internal/store"
 	"log/slog"
 	"net/http"
 	"os"
@@ -97,18 +97,18 @@ func run() error {
 		return err
 	}
 	warnLegacyQuickstartLimits(cfg)
-	store, err := audit.Open(cfg.Database)
+	st, err := store.Open(cfg.Database)
 	if err != nil {
 		return err
 	}
-	defer store.Close()
+	defer st.Close()
 	if command != "serve" {
-		var emit func(audit.Record) error
+		var emit func(store.Record) error
 		if command == "audit-export" {
 			enc := json.NewEncoder(os.Stdout)
-			emit = func(r audit.Record) error { return enc.Encode(r) }
+			emit = func(r store.Record) error { return enc.Encode(r) }
 		}
-		head, err := store.Verify(context.Background(), emit)
+		head, err := st.Verify(context.Background(), emit)
 		if err != nil {
 			return err
 		}
@@ -117,18 +117,18 @@ func run() error {
 		}
 		return nil
 	}
-	g, err := gateway.New(cfg, store)
+	g, err := gateway.New(cfg, st)
 	if err != nil {
 		return err
 	}
 	defer g.Close()
-	if err = store.Append(context.Background(), audit.Event{Type: "gateway.started", Outcome: "configuration_loaded"}); err != nil {
+	if err = st.Append(context.Background(), store.Event{Type: "gateway.started", Outcome: "configuration_loaded"}); err != nil {
 		return err
 	}
 	server := &http.Server{Addr: cfg.Listen, Handler: g.Handler(), ReadHeaderTimeout: 10 * time.Second, ReadTimeout: 30 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 16 << 10, TLSConfig: &tls.Config{MinVersion: tls.VersionTLS12}}
 	var controller *control.Service
 	if cfg.ControlCACert != "" {
-		controller, err = control.New(cfg, store, g.Pool())
+		controller, err = control.New(cfg, st, g.Pool())
 		if err != nil {
 			return err
 		}

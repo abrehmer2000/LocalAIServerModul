@@ -10,12 +10,12 @@ import (
 	"errors"
 	"flag"
 	"fmt"
-	"localaiserver/internal/audit"
 	"localaiserver/internal/catalog"
 	"localaiserver/internal/config"
 	"localaiserver/internal/control"
 	"localaiserver/internal/gateway"
 	"localaiserver/internal/pki"
+	"localaiserver/internal/store"
 	"log/slog"
 	"net"
 	"net/http"
@@ -149,17 +149,17 @@ func quickstartCommand(args []string) error {
 	if err != nil {
 		return err
 	}
-	store, err := audit.Open(c.Database)
+	st, err := store.Open(c.Database)
 	if err != nil {
 		return err
 	}
-	defer store.Close()
-	g, err := gateway.New(c, store)
+	defer st.Close()
+	g, err := gateway.New(c, st)
 	if err != nil {
 		return err
 	}
 	defer g.Close()
-	controller, err := control.New(c, store, g.Pool())
+	controller, err := control.New(c, st, g.Pool())
 	if err != nil {
 		return err
 	}
@@ -187,7 +187,7 @@ func quickstartCommand(args []string) error {
 		return err
 	}
 	defer frontListener.Close()
-	if err = store.Append(context.Background(), audit.Event{Type: "gateway.started", Outcome: "local_preview"}); err != nil {
+	if err = st.Append(context.Background(), store.Event{Type: "gateway.started", Outcome: "local_preview"}); err != nil {
 		return err
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)

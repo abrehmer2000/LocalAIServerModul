@@ -1,4 +1,4 @@
-package audit
+package store
 
 import (
 	"context"
@@ -9,8 +9,10 @@ import (
 	"time"
 )
 
+// ErrCredential is returned for any unusable join token or device credential, without saying which.
 var ErrCredential = errors.New("invalid, expired, consumed or revoked credential")
 
+// Device is the operator-visible state of one enrolled node.
 type Device struct {
 	Node          config.Node
 	Fingerprint   string
@@ -19,6 +21,7 @@ type Device struct {
 	Revoked       bool
 }
 
+// IssueJoin stores a single-use join grant for node n, keyed by the token hash.
 func (s *Store) IssueJoin(ctx context.Context, hash string, n config.Node, expires time.Time, actor string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -50,6 +53,7 @@ func (s *Store) IssueJoin(ctx context.Context, hash string, n config.Node, expir
 }
 
 // Join consumes the grant and appends its audit event in the same transaction.
+// Join consumes the grant for hash and enrolls the device returned by issue, atomically.
 func (s *Store) Join(ctx context.Context, hash string, issue func(config.Node) (string, string, error)) (config.Node, string, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -84,6 +88,8 @@ func (s *Store) Join(ctx context.Context, hash string, issue func(config.Node) (
 	}
 	return n, cert, tx.Commit()
 }
+
+// Devices lists all enrolled devices.
 func (s *Store) Devices(ctx context.Context) ([]Device, error) {
 	rows, err := s.db.QueryContext(ctx, `SELECT descriptor,fingerprint,previous_fingerprint,previous_until,revoked FROM devices ORDER BY id`)
 	if err != nil {
@@ -116,6 +122,8 @@ func (s *Store) Active(ctx context.Context, id string) (bool, error) {
 	}
 	return err == nil, err
 }
+
+// Device returns the node for id if fingerprint is current or inside its renewal grace window.
 func (s *Store) Device(ctx context.Context, id, fingerprint string) (config.Node, error) {
 	var n config.Node
 	var data string
@@ -126,6 +134,8 @@ func (s *Store) Device(ctx context.Context, id, fingerprint string) (config.Node
 	err = json.Unmarshal([]byte(data), &n)
 	return n, err
 }
+
+// Renew rotates the device fingerprint; the previous one stays valid for 10 minutes.
 func (s *Store) Renew(ctx context.Context, id, authenticatedFingerprint, fingerprint string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -147,6 +157,8 @@ func (s *Store) Renew(ctx context.Context, id, authenticatedFingerprint, fingerp
 	}
 	return tx.Commit()
 }
+
+// Revoke permanently disables device id and audits the actor.
 func (s *Store) Revoke(ctx context.Context, id, actor string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()

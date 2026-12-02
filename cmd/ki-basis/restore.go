@@ -19,8 +19,8 @@ import (
 	"path/filepath"
 
 	"localaiserver/internal/agent"
-	"localaiserver/internal/audit"
 	"localaiserver/internal/config"
+	"localaiserver/internal/store"
 )
 
 func unpackBackup(path, destination string) (string, error) {
@@ -224,12 +224,12 @@ func restoreArchive(archive, dir, expectedKind string) error {
 		if e = cfg.Validate(); e != nil {
 			return e
 		}
-		store, e := audit.Open(filepath.Join(stage, "gateway.db"))
+		st, e := store.Open(filepath.Join(stage, "gateway.db"))
 		if e != nil {
 			return e
 		}
-		_, e = store.Verify(context.Background(), nil)
-		store.Close()
+		_, e = st.Verify(context.Background(), nil)
+		st.Close()
 		if e != nil {
 			return e
 		}

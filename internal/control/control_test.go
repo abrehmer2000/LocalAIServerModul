@@ -13,12 +13,12 @@ import (
 	"fmt"
 	"io"
 	"localaiserver/internal/agent"
-	"localaiserver/internal/audit"
 	"localaiserver/internal/config"
 	"localaiserver/internal/control"
 	"localaiserver/internal/gateway"
 	"localaiserver/internal/pki"
 	"localaiserver/internal/pool"
+	"localaiserver/internal/store"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -34,7 +34,7 @@ type fixture struct {
 	t       *testing.T
 	dir     string
 	c       config.Config
-	store   *audit.Store
+	store   *store.Store
 	g       *gateway.Gateway
 	control *control.Service
 	server  *httptest.Server
@@ -50,13 +50,13 @@ func setup(t *testing.T) *fixture {
 	}
 	h := sha256.Sum256([]byte(key))
 	c := config.Config{Listen: "127.0.0.1:1", Database: filepath.Join(dir, "audit.db"), TLSCert: filepath.Join(pkiDir, "gateway.crt"), TLSKey: filepath.Join(pkiDir, "gateway.key"), ControlCACert: filepath.Join(pkiDir, "ca.crt"), ControlCAKey: filepath.Join(pkiDir, "ca.key"), Keys: []config.Key{{ID: "app", SHA256: hex.EncodeToString(h[:])}}, TimeoutSeconds: 10, QueueWaitSeconds: 1, MaxBodyBytes: 4096, MaxOutputTokens: 128}
-	store, err := audit.Open(c.Database)
+	st, err := store.Open(c.Database)
 	if err != nil {
 		t.Fatal(err)
 	}
-	f := &fixture{t: t, dir: dir, c: c, store: store}
+	f := &fixture{t: t, dir: dir, c: c, store: st}
 	f.start()
-	t.Cleanup(func() { f.server.Close(); f.g.Close(); f.control.Close(); store.Close() })
+	t.Cleanup(func() { f.server.Close(); f.g.Close(); f.control.Close(); st.Close() })
 	return f
 }
 func (f *fixture) start() {
@@ -254,8 +254,8 @@ func TestEnrollmentTLSReadinessRevocationAndRestart(t *testing.T) {
 	if err = f.store.Revoke(context.Background(), n.ID, "local-os:test"); err == nil {
 		t.Fatal("duplicate revoke unexpectedly succeeded")
 	}
-	var events []audit.Event
-	head, err := f.store.Verify(context.Background(), func(r audit.Record) error { events = append(events, r.Event); return nil })
+	var events []store.Event
+	head, err := f.store.Verify(context.Background(), func(r store.Record) error { events = append(events, r.Event); return nil })
 	if err != nil || head.Sequence == 0 {
 		t.Fatal(err)
 	}

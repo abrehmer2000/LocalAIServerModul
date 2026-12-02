@@ -9,11 +9,11 @@ import (
 	"flag"
 	"io"
 	"localaiserver/internal/agent"
-	"localaiserver/internal/audit"
 	"localaiserver/internal/catalog"
 	"localaiserver/internal/config"
 	"localaiserver/internal/control"
 	"localaiserver/internal/pki"
+	"localaiserver/internal/store"
 	"log/slog"
 	"net"
 	"net/http"
@@ -60,7 +60,7 @@ func deviceCommand(command string, args []string) error {
 	if c.ControlCACert == "" {
 		return errors.New("control CA must be configured")
 	}
-	s, err := audit.Open(c.Database)
+	s, err := store.Open(c.Database)
 	if err != nil {
 		return err
 	}

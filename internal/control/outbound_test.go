@@ -7,9 +7,9 @@ import (
 	"fmt"
 	"io"
 	"localaiserver/internal/agent"
-	"localaiserver/internal/audit"
 	"localaiserver/internal/catalog"
 	"localaiserver/internal/control"
+	"localaiserver/internal/store"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -161,7 +161,7 @@ func TestAdminRequiresPrivilegeAndBundleDoesNotLeakSecrets(t *testing.T) {
 	if status != 200 || bytes.Contains(records, []byte(bundle.Token)) {
 		t.Fatal("token leaked to audit")
 	}
-	if _, err := f.store.Verify(context.Background(), func(r audit.Record) error { return nil }); err != nil {
+	if _, err := f.store.Verify(context.Background(), func(r store.Record) error { return nil }); err != nil {
 		t.Fatal(err)
 	}
 }

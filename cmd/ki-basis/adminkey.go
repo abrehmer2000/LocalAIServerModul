@@ -9,8 +9,8 @@ import (
 	"errors"
 	"flag"
 	"fmt"
-	"localaiserver/internal/audit"
 	"localaiserver/internal/config"
+	"localaiserver/internal/store"
 	"os"
 	"path/filepath"
 )
@@ -52,12 +52,12 @@ func adminKeyCommand(args []string) error {
 	if err = output.Sync(); err != nil {
 		return err
 	}
-	store, err := audit.Open(cfg.Database)
+	st, err := store.Open(cfg.Database)
 	if err != nil {
 		return err
 	}
-	defer store.Close()
-	if err = store.Append(context.Background(), audit.Event{Type: "admin.key_created", Actor: actor(), KeyID: id, Outcome: "configuration_update_requested"}); err != nil {
+	defer st.Close()
+	if err = st.Append(context.Background(), store.Event{Type: "admin.key_created", Actor: actor(), KeyID: id, Outcome: "configuration_update_requested"}); err != nil {
 		return err
 	}
 	data, _ := json.MarshalIndent(cfg, "", "  ")

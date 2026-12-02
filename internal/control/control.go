@@ -11,11 +11,11 @@ import (
 	"encoding/pem"
 	"errors"
 	"io"
-	"localaiserver/internal/audit"
 	"localaiserver/internal/config"
 	"localaiserver/internal/management"
 	"localaiserver/internal/pki"
 	"localaiserver/internal/pool"
+	"localaiserver/internal/store"
 	"localaiserver/internal/tunnel"
 	"log/slog"
 	"net/http"
@@ -32,7 +32,7 @@ type Service struct {
 	gatewayCert *x509.Certificate
 	reports     map[string]management.Report
 	broker      *tunnel.Broker
-	store       *audit.Store
+	store       *store.Store
 	pool        *pool.Pool
 	authority   *pki.Authority
 	clientTLS   *tls.Config
@@ -44,7 +44,7 @@ type Service struct {
 
 func Fingerprint(der []byte) string { h := sha256.Sum256(der); return hex.EncodeToString(h[:]) }
 func TokenHash(token string) string { return Fingerprint([]byte(token)) }
-func New(c config.Config, store *audit.Store, p *pool.Pool) (*Service, error) {
+func New(c config.Config, store *store.Store, p *pool.Pool) (*Service, error) {
 	a, err := pki.Load(c.ControlCACert, c.ControlCAKey)
 	if err != nil {
 		return nil, err
@@ -158,7 +158,7 @@ func (s *Service) join(w http.ResponseWriter, r *http.Request) {
 		return s.issue(req.CSR, n)
 	})
 	if err != nil {
-		if !errors.Is(err, audit.ErrCredential) {
+		if !errors.Is(err, store.ErrCredential) {
 			deny(w, 503)
 		} else {
 			deny(w, 401)
@@ -173,12 +173,12 @@ func (s *Service) join(w http.ResponseWriter, r *http.Request) {
 }
 func (s *Service) authenticate(r *http.Request) (config.Node, string, error) {
 	if r.TLS == nil || len(r.TLS.VerifiedChains) == 0 || len(r.TLS.PeerCertificates) == 0 {
-		return config.Node{}, "", audit.ErrCredential
+		return config.Node{}, "", store.ErrCredential
 	}
 	cert := r.TLS.PeerCertificates[0]
 	id := cert.Subject.CommonName
 	if len(id) < 6 || id[:5] != "node:" {
-		return config.Node{}, "", audit.ErrCredential
+		return config.Node{}, "", store.ErrCredential
 	}
 	fingerprint := Fingerprint(cert.Raw)
 	n, err := s.store.Device(r.Context(), id[5:], fingerprint)
@@ -204,7 +204,7 @@ func (s *Service) heartbeat(w http.ResponseWriter, r *http.Request) {
 		}
 		old := s.reports[n.ID]
 		if old.State != h.Report.State || old.Generation != h.Report.Generation || old.Error != h.Report.Error {
-			if s.store.Append(r.Context(), audit.Event{Type: "model.state_changed", NodeID: n.ID, Actor: "device:" + n.ID, Outcome: h.Report.State, Revision: h.Report.Generation}) != nil {
+			if s.store.Append(r.Context(), store.Event{Type: "model.state_changed", NodeID: n.ID, Actor: "device:" + n.ID, Outcome: h.Report.State, Revision: h.Report.Generation}) != nil {
 				deny(w, 503)
 				return
 			}
@@ -217,7 +217,7 @@ func (s *Service) heartbeat(w http.ResponseWriter, r *http.Request) {
 			}
 			if ok && old != now {
 				slog.Info("node capacity changed", "node", n.ID, "old_slots", old, "new_slots", now)
-				if s.store.Append(r.Context(), audit.Event{Type: "node.capacity_changed", NodeID: n.ID, Actor: "device:" + n.ID, Outcome: "slots=" + strconv.Itoa(now)}) != nil {
+				if s.store.Append(r.Context(), store.Event{Type: "node.capacity_changed", NodeID: n.ID, Actor: "device:" + n.ID, Outcome: "slots=" + strconv.Itoa(now)}) != nil {
 					deny(w, 503)
 					return
 				}
@@ -233,7 +233,7 @@ func (s *Service) heartbeat(w http.ResponseWriter, r *http.Request) {
 		if h.Ready {
 			outcome = "ready"
 		}
-		if err = s.store.Append(r.Context(), audit.Event{Type: "node.readiness_changed", NodeID: n.ID, Actor: "device:" + n.ID, Outcome: outcome}); err != nil {
+		if err = s.store.Append(r.Context(), store.Event{Type: "node.readiness_changed", NodeID: n.ID, Actor: "device:" + n.ID, Outcome: outcome}); err != nil {
 			deny(w, 503)
 			return
 		}
@@ -284,7 +284,7 @@ func (s *Service) Monitor(ctx context.Context) {
 			for id, last := range s.seen {
 				if now.Sub(last) > Lease && s.states[id] {
 					auditCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
-					err := s.store.Append(auditCtx, audit.Event{Type: "node.lease_expired", NodeID: id, Actor: "gateway", Outcome: "unavailable"})
+					err := s.store.Append(auditCtx, store.Event{Type: "node.lease_expired", NodeID: id, Actor: "gateway", Outcome: "unavailable"})
 					cancel()
 					if err == nil {
 						s.states[id] = false
@@ -385,7 +385,7 @@ func (s *Service) agentEvent(w http.ResponseWriter, r *http.Request) {
 		deny(w, 400)
 		return
 	}
-	if s.store.Append(r.Context(), audit.Event{Type: "agent." + in.Action, NodeID: n.ID, Actor: "device:" + n.ID}) != nil {
+	if s.store.Append(r.Context(), store.Event{Type: "agent." + in.Action, NodeID: n.ID, Actor: "device:" + n.ID}) != nil {
 		deny(w, 503)
 		return
 	}

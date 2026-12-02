@@ -1,12 +1,12 @@
-package audit
+package store
 
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"localaiserver/internal/management"
 )
 
+// SetPlan stores the management plan for node id and audits the change.
 func (s *Store) SetPlan(ctx context.Context, id string, p management.Plan, actor, keyID, userID string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -29,6 +29,8 @@ func (s *Store) SetPlan(ctx context.Context, id string, p management.Plan, actor
 	}
 	return tx.Commit()
 }
+
+// Plan returns the stored plan for node id; sql.ErrNoRows when none is set.
 func (s *Store) Plan(ctx context.Context, id string) (*management.Plan, error) {
 	var data string
 	err := s.db.QueryRowContext(ctx, "SELECT plan FROM management WHERE node_id=?", id).Scan(&data)
@@ -49,6 +51,8 @@ func (s *Store) PinModel(ctx context.Context, m management.Model) (management.Mo
 	}
 	return s.PinnedModel(ctx, m.ID)
 }
+
+// PinnedModel returns the pinned descriptor for id.
 func (s *Store) PinnedModel(ctx context.Context, id string) (management.Model, error) {
 	var m management.Model
 	var data string
@@ -58,28 +62,4 @@ func (s *Store) PinnedModel(ctx context.Context, id string) (management.Model, e
 	}
 	err = json.Unmarshal([]byte(data), &m)
 	return m, err
-}
-func (s *Store) Recent(ctx context.Context, limit int) ([]Record, error) {
-	if limit < 1 || limit > 200 {
-		return nil, errors.New("invalid limit")
-	}
-	rows, err := s.db.QueryContext(ctx, "SELECT payload,hash FROM audit ORDER BY sequence DESC LIMIT ?", limit)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	out := make([]Record, 0)
-	for rows.Next() {
-		var data, h string
-		if err = rows.Scan(&data, &h); err != nil {
-			return nil, err
-		}
-		var r Record
-		if err = json.Unmarshal([]byte(data), &r); err != nil {
-			return nil, err
-		}
-		r.Hash = h
-		out = append(out, r)
-	}
-	return out, rows.Err()
 }
