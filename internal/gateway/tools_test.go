@@ -193,7 +193,7 @@ func TestMessagesValidation(t *testing.T) {
 			t.Errorf("%s: %d %s", name, code, b)
 		}
 	}
-	if code, b := post(t, url, "/v1/messages/count_tokens", msgReq+`}`); code != 404 || !strings.Contains(b, "not_found_error") {
+	if code, b := post(t, url, "/v1/messages/count_tokens", msgReq+`}`); code != 200 || !strings.Contains(b, "input_tokens") {
 		t.Error(code, b)
 	}
 }

@@ -1,8 +1,7 @@
 package gateway
 
 // Anthropic Messages API (POST /v1/messages) so that tools such as Claude Code
-// can use the gateway. POST /v1/messages/count_tokens is intentionally not
-// implemented and answers 404 in Anthropic error shape.
+// can use the gateway. count_tokens answers with a character-based estimate.
 
 import (
 	"bytes"
@@ -86,7 +85,44 @@ func (g *Gateway) countTokens(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	g.rejectA(w, e, 404, "not_supported", "count_tokens is not supported by this gateway")
+	if ct := strings.Split(r.Header.Get("Content-Type"), ";")[0]; ct != "application/json" {
+		g.rejectA(w, e, 415, "invalid_content_type", "Content-Type application/json required")
+		return
+	}
+	q, err := decodeAnthropicBody(w, r, g.cfg, true)
+	if err != nil {
+		status := 400
+		var tooLarge *http.MaxBytesError
+		if errors.As(err, &tooLarge) {
+			status = 413
+		}
+		g.rejectA(w, e, status, "invalid_request", genericInvalid)
+		return
+	}
+	chars := 0
+	for _, k := range []string{"system", "messages", "tools"} {
+		chars += textChars(q.fields[k])
+	}
+	// An estimate, not the engine's tokenizer: no node is occupied for a count.
+	n := int64(max(1, chars/4))
+	e.Model, e.Type, e.Status, e.PromptTokens = q.model, "tokens.counted", 200, &n
+	if err = g.append(e); err != nil {
+		anthropicError(w, 503, "Audit storage unavailable")
+		return
+	}
+	writeJSON(w, 200, map[string]int64{"input_tokens": n})
+}
+
+// bearerOrAPIKey returns the presented API key: Bearer everywhere, x-api-key (Anthropic SDKs)
+// on the Messages endpoints only.
+func bearerOrAPIKey(r *http.Request) string {
+	if auth := r.Header.Get("Authorization"); strings.HasPrefix(auth, "Bearer ") {
+		return strings.TrimPrefix(auth, "Bearer ")
+	}
+	if strings.HasPrefix(r.URL.Path, "/v1/messages") {
+		return r.Header.Get("x-api-key")
+	}
+	return ""
 }
 
 // Allowed keys per content block type; cache_control is accepted (and ignored by the engine).
@@ -289,6 +325,11 @@ type anthropicReq struct {
 
 // decodeAnthropic parses and validates a /v1/messages body; errors are never echoed to clients.
 func decodeAnthropic(w http.ResponseWriter, r *http.Request, c config.Config) (anthropicReq, error) {
+	return decodeAnthropicBody(w, r, c, false)
+}
+
+// decodeAnthropicBody is decodeAnthropic; countOnly waives max_tokens, which count_tokens does not carry.
+func decodeAnthropicBody(w http.ResponseWriter, r *http.Request, c config.Config, countOnly bool) (anthropicReq, error) {
 	var q anthropicReq
 	d := json.NewDecoder(http.MaxBytesReader(w, r.Body, c.MaxBodyBytes))
 	if err := d.Decode(&q.fields); err != nil || q.fields == nil {
@@ -302,7 +343,12 @@ func decodeAnthropic(w http.ResponseWriter, r *http.Request, c config.Config) (a
 	}
 	steps := []func() error{
 		q.checkFields, q.checkMessages, q.checkSystem,
-		func() error { return q.checkLimits(c) }, q.checkSampling, q.checkTools, q.checkToolChoice,
+		func() error {
+			if countOnly {
+				return nil
+			}
+			return q.checkLimits(c)
+		}, q.checkSampling, q.checkTools, q.checkToolChoice,
 	}
 	for _, step := range steps {
 		if err := step(); err != nil {

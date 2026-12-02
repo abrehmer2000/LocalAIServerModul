@@ -9,7 +9,6 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"io"
 	"localaiserver/internal/apikey"
 	"localaiserver/internal/config"
 	"localaiserver/internal/event"
@@ -19,6 +18,7 @@ import (
 	"net/http"
 	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 )
@@ -42,6 +42,8 @@ type Gateway struct {
 	idleTimeout time.Duration
 	inflight    inflight
 	met         metrics
+	statusSeen  sync.Map // key id -> time of the last audited status read
+	now         func() time.Time
 }
 
 // New validates c and builds a gateway whose key ring starts with c.Keys; central replaces
@@ -56,7 +58,7 @@ func New(c config.Config, a Auditor) (*Gateway, error) {
 	}
 	p.SetQueueLimits(c.QueueLimits())
 	p.SetQueueKeyLimit(c.QueueKeyLimit())
-	g := &Gateway{cfg: c, keys: apikey.NewRing(apikey.FromConfig(c.Keys)), audit: a, pool: p, idleTimeout: defaultIdleTimeout}
+	g := &Gateway{cfg: c, keys: apikey.NewRing(apikey.FromConfig(c.Keys)), audit: a, pool: p, idleTimeout: defaultIdleTimeout, now: time.Now}
 	g.met.init()
 	g.shutCtx, g.shutCancel = context.WithCancel(context.Background())
 	return g, nil
@@ -101,6 +103,17 @@ func writeJSON(w http.ResponseWriter, status int, v any) {
 func apiError(w http.ResponseWriter, status int, code, message string) {
 	writeJSON(w, status, map[string]any{"error": map[string]any{"message": message, "type": "gateway_error", "param": nil, "code": code}})
 }
+
+// paramWriter answers in the OpenAI error shape with the offending field as param.
+func paramWriter(param string) errorWriter {
+	return func(w http.ResponseWriter, status int, code, msg string) {
+		var p any
+		if param != "" {
+			p = param
+		}
+		writeJSON(w, status, map[string]any{"error": map[string]any{"message": msg, "type": "gateway_error", "param": p, "code": code}})
+	}
+}
 func newID() string {
 	var b [16]byte
 	if _, err := rand.Read(b[:]); err != nil {
@@ -122,7 +135,10 @@ func (g *Gateway) append(e event.Event) error {
 	return err
 }
 
-const auditAppendTimeout = 5 * time.Second
+const (
+	auditAppendTimeout  = 5 * time.Second
+	statusAuditInterval = time.Minute
+)
 
 // errorWriter writes an API error in one wire format (OpenAI or Anthropic).
 type errorWriter func(w http.ResponseWriter, status int, code, msg string)
@@ -164,11 +180,7 @@ func (g *Gateway) identifyKey(w http.ResponseWriter, r *http.Request) (event.Eve
 	}
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
-	auth := r.Header.Get("Authorization")
-	candidate := ""
-	if strings.HasPrefix(auth, "Bearer ") {
-		candidate = strings.TrimPrefix(auth, "Bearer ")
-	}
+	candidate := bearerOrAPIKey(r)
 	key, found := g.keys.Lookup(sha256.Sum256([]byte(candidate)))
 	if !found || candidate == "" {
 		g.reject(w, e, 401, "invalid_api_key", "Valid Bearer API key required")
@@ -225,6 +237,14 @@ type chatRequest struct {
 	} `json:"chat_template_kwargs,omitempty"`
 	User string `json:"user,omitempty"`
 	N    *int   `json:"n,omitempty"`
+	// Engine-specific sampling and format fields llama-server understands (see fields.go).
+	MinP                 *float64        `json:"min_p,omitempty"`
+	TopK                 *int            `json:"top_k,omitempty"`
+	RepeatPenalty        *float64        `json:"repeat_penalty,omitempty"`
+	LogitBias            json.RawMessage `json:"logit_bias,omitempty"`
+	ResponseFormat       json.RawMessage `json:"response_format,omitempty"`
+	ContinueFinalMessage *bool           `json:"continue_final_message,omitempty"`
+	AddGenerationPrompt  *bool           `json:"add_generation_prompt,omitempty"`
 	// Tool calling: validated in tools.go and forwarded unchanged.
 	Tools             json.RawMessage `json:"tools,omitempty"`
 	ToolChoice        json.RawMessage `json:"tool_choice,omitempty"`
@@ -234,36 +254,39 @@ type chatRequest struct {
 // validateSampling checks the output limit and sampling parameters, filling in the default output limit.
 func validateSampling(v *chatRequest, c config.Config) error {
 	if v.N != nil && *v.N != 1 {
-		return errors.New("only n=1 supported")
+		return badField("n")
 	}
 	if v.MaxTokens != nil && v.MaxCompletionTokens != nil {
-		return errors.New("choose one output limit")
+		return badField("max_tokens")
 	}
 	limit := v.MaxTokens
 	if v.MaxCompletionTokens != nil {
 		limit = v.MaxCompletionTokens
 	}
 	if limit != nil && (*limit < 1 || *limit > c.MaxOutputTokens) {
-		return errors.New("output limit outside configured range")
+		return badField("max_tokens")
 	}
 	if limit == nil {
 		x := c.MaxOutputTokens
 		v.MaxTokens = &x
 	}
-	return validSamplingRanges(v)
+	if err := validSamplingRanges(v); err != nil {
+		return err
+	}
+	return validateExtras(v)
 }
 
 // validSamplingRanges checks temperature, top_p, penalties and stop sequences.
 func validSamplingRanges(v *chatRequest) error {
 	if v.Temperature != nil && (*v.Temperature < 0 || *v.Temperature > 2) {
-		return errors.New("temperature out of range")
+		return badField("temperature")
 	}
 	if v.TopP != nil && (*v.TopP < 0 || *v.TopP > 1) {
-		return errors.New("top_p out of range")
+		return badField("top_p")
 	}
 	for _, p := range []*float64{v.FrequencyPenalty, v.PresencePenalty} {
 		if p != nil && (*p < -2 || *p > 2) {
-			return errors.New("penalty out of range")
+			return badField("frequency_penalty")
 		}
 	}
 	if len(v.Stop) > 0 {
@@ -271,45 +294,39 @@ func validSamplingRanges(v *chatRequest) error {
 		var many []string
 		if json.Unmarshal(v.Stop, &one) != nil {
 			if json.Unmarshal(v.Stop, &many) != nil || len(many) > 4 {
-				return errors.New("invalid stop")
+				return badField("stop")
 			}
 		}
 	}
 	return nil
 }
 
-func decodeRequest(w http.ResponseWriter, r *http.Request, c config.Config) (chatRequest, error) {
-	var v chatRequest
-	d := json.NewDecoder(http.MaxBytesReader(w, r.Body, c.MaxBodyBytes))
-	d.DisallowUnknownFields()
-	if err := d.Decode(&v); err != nil {
-		return v, err
-	}
-	if d.Decode(new(any)) != io.EOF {
-		return v, errors.New("trailing JSON")
+func decodeRequest(w http.ResponseWriter, r *http.Request, c config.Config) (v chatRequest, ignored []string, err error) {
+	if v, ignored, err = parseChatBody(w, r, c); err != nil {
+		return v, nil, err
 	}
 	if !config.ValidID(v.Model) || len(v.Messages) == 0 || len(v.Messages) > 1024 {
-		return v, errors.New("model and 1-1024 messages required")
+		return v, nil, &fieldError{param: "messages", msg: "Ungültiges Feld"}
 	}
 	for _, raw := range v.Messages {
 		if err := validateChatMessage(raw); err != nil {
-			return v, err
+			return v, nil, err
 		}
 	}
 	if len(v.Tools) > 0 {
 		if err := validateTools(v.Tools); err != nil {
-			return v, err
+			return v, nil, err
 		}
 	}
 	if len(v.ToolChoice) > 0 {
 		if err := validateToolChoice(v.ToolChoice); err != nil {
-			return v, err
+			return v, nil, err
 		}
 	}
 	if err := validateSampling(&v, c); err != nil {
-		return v, err
+		return v, nil, err
 	}
-	return v, nil
+	return v, ignored, nil
 }
 
 func (g *Gateway) chat(w http.ResponseWriter, r *http.Request) {
@@ -322,17 +339,19 @@ func (g *Gateway) chat(w http.ResponseWriter, r *http.Request) {
 		g.reject(w, e, 415, "invalid_content_type", "Content-Type application/json required")
 		return
 	}
-	v, err := decodeRequest(w, r, g.cfg)
+	v, ignored, err := decodeRequest(w, r, g.cfg)
 	if err != nil {
 		status := 400
 		var tooLarge *http.MaxBytesError
 		if errors.As(err, &tooLarge) {
 			status = 413
 		}
-		g.reject(w, e, status, "invalid_request", genericInvalid)
+		param, msg := paramOf(err)
+		g.rejectWith(paramWriter(param), w, e, status, "invalid_request", msg)
 		return
 	}
 	e.Model = v.Model
+	e.IgnoredFields = strings.Join(ignored, ",")
 	if v.User != "" && e.SubUser != "" && v.User != e.SubUser {
 		g.reject(w, e, 400, "user_mismatch", "Body user must match X-User-ID")
 		return
@@ -397,13 +416,26 @@ func (g *Gateway) status(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	e.Type = "status.viewed"
-	e.Status = 200
-	if err := g.append(e); err != nil {
-		apiError(w, 503, "audit_unavailable", "Audit storage unavailable")
-		return
+	if g.statusDue(e.KeyID) {
+		e.Type = "status.viewed"
+		e.Status = 200
+		if err := g.append(e); err != nil {
+			apiError(w, 503, "audit_unavailable", "Audit storage unavailable")
+			return
+		}
 	}
 	writeJSON(w, 200, map[string]any{"nodes": g.pool.Snapshot(), "models": g.pool.Models()})
+}
+
+// statusDue reports whether a status read of key is audited: dashboards poll every few
+// seconds, so only the first read per key and minute is recorded.
+func (g *Gateway) statusDue(key string) bool {
+	now := g.now()
+	if last, ok := g.statusSeen.Load(key); ok && now.Sub(last.(time.Time)) < statusAuditInterval {
+		return false
+	}
+	g.statusSeen.Store(key, now)
+	return true
 }
 
 // Admin separates management privileges from ordinary inference API credentials.

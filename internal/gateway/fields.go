@@ -1,0 +1,166 @@
+package gateway
+
+// Request-field tolerance for /v1/chat/completions: which fields are forwarded, which are
+// dropped with an audit note, and how a rejected field is named to the client.
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"io"
+	"localaiserver/internal/config"
+	"net/http"
+	"reflect"
+	"regexp"
+	"slices"
+	"strings"
+)
+
+const (
+	maxLogitBias = 300
+	maxTopK      = 10000
+)
+
+var paramNameRE = regexp.MustCompile(`^[A-Za-z0-9_.\[\]-]{1,64}$`)
+
+// ignoredChatFields are accepted from OpenAI clients (Open WebUI, SDKs), never forwarded and
+// only named in the audit note: they are harmless for a local engine or could carry identifiers.
+func ignoredChatFields() []string {
+	return []string{"reasoning_effort", "metadata", "store", "service_tier", "prompt_cache_key", "safety_identifier", "verbosity"}
+}
+
+// fieldError names the offending request field; the name goes to the client as `param`.
+type fieldError struct {
+	param string
+	msg   string
+}
+
+func (e *fieldError) Error() string { return e.msg + ": " + e.param }
+
+func badField(param string) error {
+	return &fieldError{param: param, msg: "Ungültiger Wert für Feld"}
+}
+
+// paramOf returns a client-safe field name from err, or "" when err names none.
+func paramOf(err error) (param, msg string) {
+	var fe *fieldError
+	if errors.As(err, &fe) && paramNameRE.MatchString(fe.param) {
+		return fe.param, fe.msg + ": " + fe.param
+	}
+	return "", genericInvalid
+}
+
+// chatJSONFields lists the JSON names of the chatRequest struct.
+func chatJSONFields() []string {
+	t := reflect.TypeFor[chatRequest]()
+	var out []string
+	for i := range t.NumField() {
+		if name, _, _ := strings.Cut(t.Field(i).Tag.Get("json"), ","); name != "" && name != "-" {
+			out = append(out, name)
+		}
+	}
+	return out
+}
+
+// parseChatBody reads the bounded body, rejects unknown fields by name and decodes the rest.
+// ignored lists the dropped fields (names only, never values).
+func parseChatBody(w http.ResponseWriter, r *http.Request, c config.Config) (v chatRequest, ignored []string, err error) {
+	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, c.MaxBodyBytes))
+	if err != nil {
+		return v, nil, err
+	}
+	var top map[string]json.RawMessage
+	d := json.NewDecoder(bytes.NewReader(body))
+	if err = d.Decode(&top); err != nil || top == nil {
+		return v, nil, errors.New("object required")
+	}
+	if d.Decode(new(any)) != io.EOF {
+		return v, nil, errors.New("trailing JSON")
+	}
+	known, drop := chatJSONFields(), ignoredChatFields()
+	for k := range top {
+		switch {
+		case slices.Contains(drop, k):
+			ignored = append(ignored, k)
+		case !slices.Contains(known, k):
+			return v, nil, &fieldError{param: k, msg: "Unbekanntes Feld"}
+		}
+	}
+	slices.Sort(ignored)
+	if err = json.Unmarshal(body, &v); err != nil {
+		var te *json.UnmarshalTypeError
+		if errors.As(err, &te) && te.Field != "" {
+			return v, nil, badField(te.Field)
+		}
+		return v, nil, err
+	}
+	return v, ignored, nil
+}
+
+// validateExtras checks the sampling and format fields that are forwarded to llama-server.
+func validateExtras(v *chatRequest) error {
+	if v.MinP != nil && (*v.MinP < 0 || *v.MinP > 1) {
+		return badField("min_p")
+	}
+	if v.TopK != nil && (*v.TopK < 0 || *v.TopK > maxTopK) {
+		return badField("top_k")
+	}
+	if v.RepeatPenalty != nil && (*v.RepeatPenalty <= 0 || *v.RepeatPenalty > 4) {
+		return badField("repeat_penalty")
+	}
+	if v.ContinueFinalMessage != nil && *v.ContinueFinalMessage && v.AddGenerationPrompt == nil {
+		f := false // llama.cpp refuses both flags true; continuing implies no new turn
+		v.AddGenerationPrompt = &f
+	}
+	if len(v.LogitBias) > 0 {
+		if err := validLogitBias(v.LogitBias); err != nil {
+			return err
+		}
+	}
+	if len(v.ResponseFormat) > 0 {
+		return normalizeResponseFormat(v)
+	}
+	return nil
+}
+
+// validLogitBias accepts the OpenAI shape {"<token id>": -100..100}.
+func validLogitBias(raw json.RawMessage) error {
+	var m map[string]float64
+	if json.Unmarshal(raw, &m) != nil || len(m) > maxLogitBias {
+		return badField("logit_bias")
+	}
+	for k, x := range m {
+		if k == "" || strings.Trim(k, "0123456789") != "" || len(k) > 9 || x < -100 || x > 100 {
+			return badField("logit_bias")
+		}
+	}
+	return nil
+}
+
+// normalizeResponseFormat keeps only type and json_schema; "text" is the default and is dropped.
+func normalizeResponseFormat(v *chatRequest) error {
+	var rf struct {
+		Type       string          `json:"type"`
+		JSONSchema json.RawMessage `json:"json_schema"`
+	}
+	if json.Unmarshal(v.ResponseFormat, &rf) != nil {
+		return badField("response_format")
+	}
+	switch rf.Type {
+	case "text":
+		v.ResponseFormat = nil
+	case "json_object":
+		v.ResponseFormat = json.RawMessage(`{"type":"json_object"}`)
+	case "json_schema":
+		var js struct {
+			Schema map[string]json.RawMessage `json:"schema"`
+		}
+		if json.Unmarshal(rf.JSONSchema, &js) != nil || js.Schema == nil {
+			return badField("response_format.json_schema")
+		}
+		v.ResponseFormat, _ = marshalRaw(map[string]any{"type": rf.Type, "json_schema": rf.JSONSchema})
+	default:
+		return badField("response_format.type")
+	}
+	return nil
+}

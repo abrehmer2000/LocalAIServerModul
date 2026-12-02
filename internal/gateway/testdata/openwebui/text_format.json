@@ -1,0 +1,1 @@
+{"model":"chat","stream":false,"messages":[{"role":"user","content":"hi"}],"max_tokens":8,"response_format":{"type":"text"},"parallel_tool_calls":true,"prompt_cache_key":"k","safety_identifier":"s","verbosity":"low"}

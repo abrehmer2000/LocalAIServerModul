@@ -182,7 +182,7 @@ func TestValidationAndAuditFailClosed(t *testing.T) {
 		{"missing key", "", "u", chat, false, 401},
 		{"invalid user", testKey, "bad user", chat, false, 400},
 		{"unknown parameter", testKey, "u", `{"model":"chat","messages":[],"tools":[]}`, false, 400},
-		{"oversized", testKey, "u", strings.Repeat("x", 5000), false, 400},
+		{"oversized", testKey, "u", strings.Repeat("x", 5000), false, 413},
 		{"unknown model", testKey, "u", strings.Replace(chat, `"chat"`, `"other"`, 1), false, 404},
 		{"audit unavailable", testKey, "u", chat, true, 503},
 	} {
