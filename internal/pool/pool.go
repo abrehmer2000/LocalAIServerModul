@@ -91,6 +91,10 @@ const (
 )
 
 // New builds a Pool from the static node configs.
+// maxConnsPerNode is the transport's hard connection backstop. It is the upper bound of any
+// grant, so raising a grant at runtime needs no new transport; the queue enforces the grant.
+const maxConnsPerNode = 128
+
 func New(configs []config.Node) (*Pool, error) {
 	p := &Pool{queues: map[string]*modelQueue{}, maxQueue: fallbackMaxQueue, maxWait: fallbackMaxWait, aff: newAffinityLRU(affinityCapacity)}
 	for _, c := range configs {
@@ -116,7 +120,7 @@ func New(configs []config.Node) (*Pool, error) {
 			TLSHandshakeTimeout:   5 * time.Second,
 			ResponseHeaderTimeout: 0,
 			MaxIdleConnsPerHost:   c.Capacity,
-			MaxConnsPerHost:       c.Capacity,
+			MaxConnsPerHost:       maxConnsPerNode,
 			IdleConnTimeout:       60 * time.Second,
 			DisableCompression:    true,
 		}
@@ -463,7 +467,7 @@ func (p *Pool) AddDynamic(c config.Node, clientTLS *tls.Config, authorized func(
 	n := temporary.nodes[0]
 	n.Client.Transport.(*http.Transport).TLSClientConfig = clientTLS.Clone()
 	n.dynamic = true
-	n.grant = c.Capacity // New sized the transport (MaxConnsPerHost) from this grant
+	n.grant = c.Capacity
 	n.authorized = authorized
 	p.mu.Lock()
 	defer p.mu.Unlock()
