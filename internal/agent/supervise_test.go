@@ -114,6 +114,7 @@ exec sleep 30`, basePort+1))
 		withDetect(func() Hardware { return gpu }), withPolicy(func(p *policy) { *p = pol }))
 	defer m.Close()
 	m.ExistingModel = model
+	m.modelCheck = func(string) error { return nil }
 	m.report.Generation = "g"
 	spec := management.Model{
 		ID:         catalog.DefaultAlias,
@@ -156,6 +157,7 @@ func TestAllInstancesFailingReportsDiagnosedCode(t *testing.T) {
 		withPolicy(func(p *policy) { *p = fastPolicy() }))
 	defer m.Close()
 	m.ExistingModel = model
+	m.modelCheck = func(string) error { return nil }
 	m.report.Generation = "g"
 	spec := management.Model{
 		ID:         catalog.DefaultAlias,

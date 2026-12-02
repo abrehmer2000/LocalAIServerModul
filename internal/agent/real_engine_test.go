@@ -56,6 +56,7 @@ func TestRealEngine(t *testing.T) {
 	m := NewModelManager(dir, bin, base, catalog.DefaultAlias, 0, withDetect(func() Hardware { return hw }))
 	defer m.Close()
 	m.ExistingModel = model
+	m.modelCheck = func(string) error { return nil }
 	m.report.Generation = "real"
 	spec := management.Model{ID: catalog.DefaultAlias, Repository: catalog.Default().Repository, Filename: catalog.Default().Filename,
 		Commit: strings.Repeat("a", 40), SHA256: hex.EncodeToString(sum[:]), Size: int64(len(data))}

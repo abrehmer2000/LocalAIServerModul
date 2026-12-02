@@ -301,6 +301,27 @@
               Paket importieren und prüfen
             </button>
             <p id="runtime-result" role="status" aria-live="polite"></p>
+            <h3>Eigene GGUF-Datei (ohne Internetzugang)</h3>
+            <label for="existing-model">Vorhandene GGUF-Datei (optional)</label
+            ><input
+              id="existing-model"
+              placeholder="Vollständiger Pfad, leer lassen für den Modell-Download"
+            />
+            <button type="button" id="pick-model" class="secondary">
+              Datei auswählen …
+            </button>
+            <p class="muted">
+              Die Datei wird auf diesem Rechner geprüft (GGUF-Format,
+              SHA-256) und ohne zweite Kopie verwendet. Der Betreiber gibt
+              die Prüfsumme anschließend im Dashboard frei. Es wird nichts
+              von Hugging Face geladen.
+            </p>
+            <p
+              id="local-model-status"
+              role="status"
+              aria-live="polite"
+              style="white-space: pre-line"
+            ></p>
             <details id="advanced-settings">
               <summary>Erweiterte Einstellungen</summary>
               <label for="binary"
@@ -308,16 +329,6 @@
               ><input id="binary" placeholder="Wird automatisch gesucht" />
               <label for="engine">Lokale Modellserver-Adresse</label
               ><input id="engine" value="http://127.0.0.1:8082" />
-              <label for="existing-model"
-                >Vorhandene GGUF-Datei (optional)</label
-              ><input
-                id="existing-model"
-                placeholder="Leer lassen, um das Modell später herunterzuladen"
-              />
-              <p>
-                Eine vorhandene Datei wird vor dem Start gegen die
-                Modell-Prüfsumme geprüft und ohne zweite Kopie verwendet.
-              </p>
               <label for="models">Modellverzeichnis</label><input id="models" />
             </details>
           </section>

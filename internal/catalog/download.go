@@ -23,9 +23,23 @@ func ValidModel(m management.Model) bool {
 	if ok && p.SHA256 != "" && m.SHA256 != p.SHA256 {
 		return false
 	}
-	pinned := commitPattern.MatchString(m.Commit) && hashPattern.MatchString(m.SHA256)
+	if ok && p.Local && m.Repository != LocalRepository {
+		return false
+	}
+	pinned := (commitPattern.MatchString(m.Commit) || m.Commit == LocalCommit(m.SHA256)) && hashPattern.MatchString(m.SHA256)
 	return ok && m.Repository == p.Repository && fileAllowed(p, m.Filename) && pinned && m.Size > 0 && m.Size < 100<<30
 }
+
+// LocalCommit is the revision of a model pinned from a file on the agent rather than from Hugging Face.
+func LocalCommit(sha256 string) string {
+	if !hashPattern.MatchString(sha256) {
+		return ""
+	}
+	return "local-" + sha256[:12]
+}
+
+// IsLocalCommit reports whether commit names an agent-supplied file; such a model is never downloaded.
+func IsLocalCommit(commit string) bool { return strings.HasPrefix(commit, "local-") }
 
 // fileAllowed accepts exactly the catalog filename, or, for entries whose file is
 // discovered at resolve time, any plain model .gguf name in the allowlisted repository.

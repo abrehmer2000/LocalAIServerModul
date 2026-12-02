@@ -112,6 +112,45 @@ KB.register("setup", (ctx) => {
     } catch {}
     byId("loopback-confirm").hidden = !loopback;
   }
+  // Approval of the agent's own GGUF file: required for local entries, optional fallback when Hugging Face is unreachable.
+  function ensureLocalBox() {
+    let box = byId("setup-local");
+    if (box) return box;
+    box = document.createElement("div");
+    box.id = "setup-local";
+    box.hidden = true;
+    const text = document.createElement("p");
+    text.id = "setup-local-text";
+    text.style.whiteSpace = "pre-line";
+    const label = document.createElement("label");
+    label.className = "check-label";
+    const check = document.createElement("input");
+    check.type = "checkbox";
+    check.id = "setup-local-ack";
+    check.addEventListener("change", () => updateSetup(S.latestOverview));
+    label.append(check, " Ich habe die Prüfsumme geprüft und gebe diese Datei frei.");
+    box.append(text, label);
+    byId("setup-start").before(box);
+    return box;
+  }
+  function renderLocalOffer(device) {
+    const box = ensureLocalBox();
+    const r = device?.report || {};
+    box.hidden = !r.local_name;
+    if (!r.local_name) return false;
+    const required = Boolean(catalogProfile(device?.model)?.local);
+    const mb = r.local_size ? Math.round(r.local_size / 1048576) + " MB" : "";
+    byId("setup-local-text").textContent = r.local_error
+      ? "Eigene GGUF-Datei „" + r.local_name + "“ ist nicht verwendbar (" + r.local_error + ")."
+      : r.local_sha256
+        ? "Eigene GGUF-Datei „" + r.local_name + "“ (" + mb + ")\nSHA-256: " + r.local_sha256 +
+          (required
+            ? "\nNicht gegen Hugging Face geprüft: Die Freigabe legt genau diese Datei fest."
+            : "\nOptional: Ist Hugging Face nicht erreichbar, kann diese Datei freigegeben werden (nicht gegen Hugging Face geprüft).")
+        : "Eigene GGUF-Datei „" + r.local_name + "“: Prüfsumme wird berechnet (" +
+          (r.local_size ? Math.floor((100 * (r.local_checked || 0)) / r.local_size) : 0) + " %) …";
+    return required && !(r.local_sha256 && byId("setup-local-ack").checked);
+  }
   function updateSetup(data) {
     if (!S.setupNode) return;
     const device = data.devices.find((d) => d.id === S.setupNode);
@@ -132,9 +171,11 @@ KB.register("setup", (ctx) => {
         : report.os
           ? states[report.state] || "Agent verbunden"
           : "Warte auf den Agenten. Verbindungsdatei auf dem gewünschten Rechner öffnen.";
+    const needsApproval = renderLocalOffer(device);
     byId("setup-start").disabled =
       !report.os ||
       device?.revoked ||
+      needsApproval ||
       ["downloading", "verifying", "starting", "running"].includes(
         report.state,
       );
@@ -170,12 +211,21 @@ KB.register("setup", (ctx) => {
   byId("connection-kind").addEventListener("change", updateConnectionHelp);
   byId("gateway-address").addEventListener("input", updateConnectionHelp);
   byId("setup-renew").addEventListener("click", () => showServerStep(2));
+  function localApproval() {
+    const device = S.latestOverview?.devices.find((d) => d.id === S.setupNode);
+    const hash = device?.report?.local_sha256;
+    return hash && byId("setup-local-ack")?.checked ? { approve_sha256: hash } : {};
+  }
   byId("setup-start").addEventListener("click", async () => {
     byId("setup-start").disabled = true;
     try {
       await adminRequest(
         "/admin/nodes/" + encodeURIComponent(S.setupNode) + "/action",
-        { action: "start", gpu: byId("setup-gpu").value },
+        {
+          action: "start",
+          gpu: byId("setup-gpu").value,
+          ...localApproval(),
+        },
       );
       byId("setup-progress").textContent =
         "Auftrag gespeichert. Der Agent beginnt mit Download und Start.";

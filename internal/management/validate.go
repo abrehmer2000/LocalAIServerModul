@@ -4,7 +4,9 @@ package management
 const (
 	MaxSlots      = 64
 	MinCtxPerSlot = 512
-	MaxCtxPerSlot = 131072
+	// MinReportedCtxPerSlot is the smallest measured context a report may carry: tiny models train on 256.
+	MinReportedCtxPerSlot = 128
+	MaxCtxPerSlot         = 131072
 )
 
 // Report.State values.

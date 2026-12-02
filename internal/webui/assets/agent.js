@@ -100,10 +100,27 @@
       return "Laufzeit: automatisch (" + backend + ", " + rt.version + ")";
     return "Laufzeit: wird beim ersten Modellstart automatisch geladen.";
   }
+  function localModelText(r) {
+    if (!r?.local_name) return "";
+    if (r.local_error)
+      return "Eigene GGUF-Datei „" + r.local_name + "“: " +
+        (r.local_error === "local_model_invalid"
+          ? "keine gültige GGUF-Datei."
+          : "Datei nicht lesbar.");
+    if (!r.local_sha256) {
+      const part = r.local_size
+        ? Math.floor((100 * (r.local_checked || 0)) / r.local_size)
+        : 0;
+      return "Eigene GGUF-Datei „" + r.local_name + "“: Prüfsumme wird berechnet (" + part + " %) …";
+    }
+    return "Eigene GGUF-Datei „" + r.local_name + "“ geprüft. SHA-256: " + r.local_sha256 +
+      "\nIm Dashboard freigeben, dann kann das Modell starten.";
+  }
   async function status() {
     try {
       const s = await api("/setup/status");
       connected = s.connected;
+      $("local-model-status").textContent = localModelText(s.report);
       if (s.runtime) $("runtime-note").textContent = runtimeText(s.runtime);
       $("restart-mode").textContent = {
         systemd:
@@ -484,6 +501,18 @@
         $(button).disabled = false;
       }
     });
+  $("pick-model").addEventListener("click", async () => {
+    $("pick-model").disabled = true;
+    try {
+      const value = await api("/setup/pick-file", { kind: "runtime" });
+      $("existing-model").value = value.path;
+    } catch {
+      $("local-model-status").textContent =
+        "Dateiauswahl abgebrochen oder auf diesem Rechner nicht verfügbar. Den vollständigen Pfad eintragen.";
+    } finally {
+      $("pick-model").disabled = false;
+    }
+  });
   $("unlock-ssh-key").addEventListener("click", async () => {
     if (!$("ssh-key").value.trim()) {
       $("ssh-result").textContent = "Zuerst eine Schlüsseldatei auswählen.";

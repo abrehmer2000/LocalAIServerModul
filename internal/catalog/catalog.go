@@ -31,6 +31,13 @@ const (
 
 const gib = 1 << 30
 
+const (
+	// LocalAlias is the catalog entry for a GGUF file the operator already has on the agent.
+	LocalAlias = "local-gguf"
+	// LocalRepository is the placeholder repository of locally supplied models; nothing is ever fetched from it.
+	LocalRepository = "local/gguf"
+)
+
 // Profile is one downloadable model with its hardware requirements.
 type Profile struct {
 	Name                  string `json:"name"`
@@ -47,6 +54,8 @@ type Profile struct {
 	// Commit and SHA256 optionally pin the entry (40 / 64 lowercase hex). Empty = unpinned.
 	Commit string `json:"commit,omitempty"`
 	SHA256 string `json:"sha256,omitempty"`
+	// Local marks the entry that takes its file from the agent instead of Hugging Face; built-in only.
+	Local bool `json:"local,omitempty"`
 }
 
 // builtin is the Gemma 4 family in Google's official QAT Q4_0 GGUF repositories.
@@ -80,6 +89,10 @@ var builtin = []Profile{{
 	Repository:   "google/gemma-4-31B-it-qat-q4_0-gguf",
 	Quantization: "QAT Q4_0 · GGUF", Source: "https://huggingface.co/google/gemma-4-31B-it-qat-q4_0-gguf",
 	License: "Apache-2.0", MinRAMBytes: 22 * gib, MinVRAMBytes: 20 * gib, RecommendedCtxPerSlot: 32768,
+}, {
+	// No download: the agent reports the hash of its own file and the operator approves it.
+	Name: "Eigene GGUF-Datei", Alias: LocalAlias, Class: ClassStandard, Repository: LocalRepository,
+	Quantization: "GGUF", Source: "local", License: "Betreiber", Local: true,
 }}
 
 var (
@@ -183,6 +196,9 @@ func setLocal(in []Profile) error {
 		seen[p.Alias] = true
 	}
 	for _, p := range in {
+		if p.Local {
+			return fmt.Errorf("catalog entry %q: invalid local", p.Alias)
+		}
 		if err := validProfile(p); err != nil {
 			return fmt.Errorf("catalog entry %q: invalid %v", p.Alias, err)
 		}

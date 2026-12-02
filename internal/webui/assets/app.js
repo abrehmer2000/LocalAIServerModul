@@ -182,6 +182,10 @@ window.KB = {
       "Anmeldung nicht erstellt. Verwende einen neuen Servernamen.",
     catalog_unreachable:
       "Modellquelle nicht erreichbar. Netzwerkzugang der Zentrale prüfen.",
+    local_model_not_ready:
+      "Der Agent hat noch keine geprüfte GGUF-Datei gemeldet. Auf dem Agenten eine Datei wählen und die Prüfsumme abwarten.",
+    local_model_approval_required:
+      "Die Prüfsumme der Datei muss zuerst freigegeben werden.",
     catalog_access_required:
       "Die Modellquelle verlangt eine Freigabe. Download wurde nicht gestartet.",
     outbound_agent_required:
