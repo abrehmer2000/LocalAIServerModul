@@ -72,6 +72,9 @@ const (
 	ErrExternalEngineRunning = "external_engine_running"
 	ErrInvalidModel          = "invalid_model"
 	ErrModelNotDownloaded    = "model_not_downloaded"
+	ErrRuntimeUnsupported    = "runtime_unsupported"     // no official llama.cpp build for this platform/GPU
+	ErrRuntimeDownloadFailed = "runtime_download_failed" // runtime download or unpacking failed
+	ErrRuntimeHashMismatch   = "runtime_hash_mismatch"   // downloaded runtime does not match the pinned SHA-256
 )
 
 // AffinityHeader carries the conversation affinity hash (never content) from the gateway to

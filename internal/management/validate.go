@@ -18,6 +18,8 @@ const (
 	StateRunning     = "running"
 	StateStopped     = "stopped"
 	StateError       = "error"
+	// StateRuntimeDownloading means the agent fetches and verifies its llama.cpp runtime.
+	StateRuntimeDownloading = "runtime_downloading"
 )
 
 // Report.Backend values.
@@ -30,11 +32,13 @@ const (
 )
 
 var validStates = map[string]bool{StateIdle: true, StateExternal: true, StateDownloading: true, StateVerifying: true,
-	StateDownloaded: true, StateStarting: true, StateRunning: true, StateStopped: true, StateError: true}
+	StateDownloaded: true, StateStarting: true, StateRunning: true, StateStopped: true, StateError: true,
+	StateRuntimeDownloading: true}
 
 var validErrors = map[string]bool{ErrDownloadFailed: true, ErrDownloadStalled: true, ErrDiskFull: true, ErrHashMismatch: true,
 	ErrEngineMissing: true, ErrEngineFailed: true, ErrEngineTooOld: true, ErrEngineOutOfMemory: true, ErrModelLoadFailed: true,
-	ErrExternalEngineRunning: true, ErrInvalidModel: true, ErrModelNotDownloaded: true}
+	ErrExternalEngineRunning: true, ErrInvalidModel: true, ErrModelNotDownloaded: true,
+	ErrRuntimeUnsupported: true, ErrRuntimeDownloadFailed: true, ErrRuntimeHashMismatch: true}
 
 var validBackends = map[string]bool{BackendCPU: true, BackendCUDA: true, BackendROCm: true, BackendVulkan: true, BackendMetal: true}
 

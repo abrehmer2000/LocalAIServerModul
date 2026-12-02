@@ -37,6 +37,8 @@ type ModelManager struct {
 	pending                    *Hardware // last differing observation awaiting confirmation
 	pendingN                   int
 	warnedNoGPU                bool
+	rt                         runtimeConfig
+	rtBackend, rtVersion       string // of the automatically downloaded runtime in use
 }
 
 // Option customises a ModelManager at construction (the single test-seam mechanism).
@@ -210,7 +212,9 @@ func (m *ModelManager) execute(ctx context.Context, p management.Plan) {
 	case "download":
 		m.update(p.Generation, modelUpdate(p, management.StateDownloaded))
 	case "start":
-		m.startEngine(ctx, p, path)
+		if m.ensureRuntime(ctx, p) {
+			m.startEngine(ctx, p, path)
+		}
 	}
 }
 
