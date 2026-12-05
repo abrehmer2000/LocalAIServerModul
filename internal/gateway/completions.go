@@ -142,8 +142,7 @@ func (g *Gateway) completions(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if ct := strings.Split(r.Header.Get("Content-Type"), ";")[0]; ct != "application/json" {
-		g.reject(w, e, 415, "invalid_content_type", "Content-Type application/json required")
+	if !g.requireJSON(w, r, e) {
 		return
 	}
 	v, ignored, err := decodeCompletion(w, r, g.cfg)
@@ -153,7 +152,7 @@ func (g *Gateway) completions(w http.ResponseWriter, r *http.Request) {
 	}
 	e.Model = v.Model
 	e.IgnoredFields = strings.Join(ignored, ",")
-	if !g.checkUser(w, e, v.User) || !g.checkModel(w, e, v.Model) {
+	if !g.checkUser(w, e, v.User) || !g.checkModel(w, e, v.Model, false) {
 		return
 	}
 	v.User = "" // never disclose the customer identity to the engine
@@ -181,22 +180,4 @@ func (g *Gateway) rejectBody(w http.ResponseWriter, e event.Event, err error) {
 	}
 	param, msg := paramOf(err)
 	g.rejectWith(paramWriter(param), w, e, status, "invalid_request", msg)
-}
-
-// checkUser enforces that a body user matches X-User-ID; it answers the client on mismatch.
-func (g *Gateway) checkUser(w http.ResponseWriter, e event.Event, user string) bool {
-	if user != "" && e.SubUser != "" && user != e.SubUser {
-		g.reject(w, e, 400, "user_mismatch", "Body user must match X-User-ID")
-		return false
-	}
-	return true
-}
-
-// checkModel answers 404 for a model no node serves.
-func (g *Gateway) checkModel(w http.ResponseWriter, e event.Event, model string) bool {
-	if !g.pool.Has(model) {
-		g.reject(w, e, 404, "model_not_found", "Unknown model")
-		return false
-	}
-	return true
 }

@@ -3,10 +3,13 @@ package gateway
 // POST /v1/embeddings (OpenAI): vectors from an embedding model, with auth, fair queue and metadata-only audit.
 
 import (
+	"encoding/base64"
+	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"localaiserver/internal/config"
 	"localaiserver/internal/event"
+	"math"
 	"net/http"
 	"strings"
 	"time"
@@ -35,8 +38,7 @@ func decodeEmbedding(w http.ResponseWriter, r *http.Request, c config.Config) (v
 	if err = validTextList(v.Input, "input", maxEmbeddingInputs); err != nil {
 		return v, nil, err
 	}
-	// base64 is not offered: the engine's support differs between builds.
-	if v.EncodingFormat != "" && v.EncodingFormat != "float" {
+	if v.EncodingFormat != "" && v.EncodingFormat != "float" && v.EncodingFormat != "base64" {
 		return v, nil, badField("encoding_format")
 	}
 	return v, ignored, nil
@@ -48,8 +50,7 @@ func (g *Gateway) embeddings(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if ct := strings.Split(r.Header.Get("Content-Type"), ";")[0]; ct != "application/json" {
-		g.reject(w, e, 415, "invalid_content_type", "Content-Type application/json required")
+	if !g.requireJSON(w, r, e) {
 		return
 	}
 	v, ignored, err := decodeEmbedding(w, r, g.cfg)
@@ -59,12 +60,18 @@ func (g *Gateway) embeddings(w http.ResponseWriter, r *http.Request) {
 	}
 	e.Model = v.Model
 	e.IgnoredFields = strings.Join(ignored, ",")
-	if !g.checkUser(w, e, v.User) || !g.checkModel(w, e, v.Model) {
+	if !g.checkUser(w, e, v.User) || !g.checkModel(w, e, v.Model, true) {
 		return
 	}
 	v.User = ""
 	d := g.chatDialect()
-	d.path, d.normalize = pathEmbeddings, normalizeEmbeddings
+	d.path = pathEmbeddings
+	// The engine always answers floats; base64 is produced here because the OpenAI SDKs request it by default.
+	base64Out := v.EncodingFormat == "base64"
+	v.EncodingFormat = "float"
+	d.normalize = func(data []byte, model string, e *event.Event) ([]byte, error) {
+		return normalizeEmbeddings(data, model, e, base64Out)
+	}
 	model := v.Model
 	g.forward(w, r, e, start, model, false, func(upstream string) []byte {
 		v.Model = upstream
@@ -74,22 +81,25 @@ func (g *Gateway) embeddings(w http.ResponseWriter, r *http.Request) {
 }
 
 // normalizeEmbeddings checks the engine answer, records the token usage and restores the public model name.
-func normalizeEmbeddings(data []byte, model string, e *event.Event) ([]byte, error) {
+func normalizeEmbeddings(data []byte, model string, e *event.Event, base64Out bool) ([]byte, error) {
 	var obj map[string]json.RawMessage
 	if err := json.Unmarshal(data, &obj); err != nil || obj == nil {
 		return nil, errors.New("invalid embeddings")
 	}
-	var items []struct {
-		Embedding []float64 `json:"embedding"`
-	}
+	var items []map[string]json.RawMessage
 	if json.Unmarshal(obj["data"], &items) != nil || len(items) == 0 {
 		return nil, errors.New("data missing")
 	}
 	for _, it := range items {
-		if len(it.Embedding) == 0 {
+		var vec []float32
+		if json.Unmarshal(it["embedding"], &vec) != nil || len(vec) == 0 {
 			return nil, errors.New("empty embedding")
 		}
+		if base64Out {
+			it["embedding"], _ = json.Marshal(encodeFloat32LE(vec))
+		}
 	}
+	obj["data"], _ = json.Marshal(items)
 	var u struct {
 		Prompt *int64 `json:"prompt_tokens"`
 	}
@@ -98,4 +108,13 @@ func normalizeEmbeddings(data []byte, model string, e *event.Event) ([]byte, err
 	}
 	obj["model"], _ = json.Marshal(model)
 	return json.Marshal(obj)
+}
+
+// encodeFloat32LE packs vec as little-endian float32 in Base64, the OpenAI base64 embedding format.
+func encodeFloat32LE(vec []float32) string {
+	buf := make([]byte, 4*len(vec))
+	for i, f := range vec {
+		binary.LittleEndian.PutUint32(buf[4*i:], math.Float32bits(f))
+	}
+	return base64.StdEncoding.EncodeToString(buf)
 }

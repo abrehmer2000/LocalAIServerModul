@@ -361,8 +361,7 @@ func (g *Gateway) chat(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if ct := strings.Split(r.Header.Get("Content-Type"), ";")[0]; ct != "application/json" {
-		g.reject(w, e, 415, "invalid_content_type", "Content-Type application/json erforderlich (curl: -H 'Content-Type: application/json')")
+	if !g.requireJSON(w, r, e) {
 		return
 	}
 	v, ignored, err := decodeRequest(w, r, g.cfg)
@@ -378,16 +377,11 @@ func (g *Gateway) chat(w http.ResponseWriter, r *http.Request) {
 	}
 	e.Model = v.Model
 	e.IgnoredFields = strings.Join(ignored, ",")
-	if v.User != "" && e.SubUser != "" && v.User != e.SubUser {
-		g.reject(w, e, 400, "user_mismatch", "Das Feld user im Body muss mit X-User-ID übereinstimmen")
+	if !g.checkUser(w, e, v.User) || !g.checkModel(w, e, v.Model, false) {
 		return
 	}
 	// Do not disclose the customer identity to the inference engine.
 	v.User = ""
-	if !g.pool.Has(v.Model) {
-		g.reject(w, e, 404, "model_not_found", g.unknownModelMsg())
-		return
-	}
 	model := v.Model
 	g.forward(w, r, e, start, model, v.Stream, func(upstream string) []byte {
 		v.Model = upstream
