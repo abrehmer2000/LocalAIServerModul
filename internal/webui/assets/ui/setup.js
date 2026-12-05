@@ -451,7 +451,7 @@ KB.register("setup", (ctx) => {
     }
     note.textContent = enabled
       ? "Der Agent startet künftig mit diesem Rechner."
-      : "Autostart konnte nicht eingerichtet werden. Nach einem Neustart den Agenten auf der Server-Karte starten.";
+      : "Läuft jetzt; startet nach einem Neustart nicht automatisch – bitte Dienst einrichten (siehe BETRIEB.md).";
   }
   async function applyLocalResult(result) {
     if (result.code === "local_agent_unavailable") {
