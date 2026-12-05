@@ -34,6 +34,8 @@ window.KB = {
   if (startupFragment)
     history.replaceState(null, "", location.pathname + location.search);
   let loading = false;
+  // A load asked for while one runs (e.g. right after a save) must not be dropped: it may carry the saved state.
+  let reloadPending = false;
   const dash = "–";
   const gib = (b) => (b > 0 ? (b / 1073741824).toFixed(1) + " GiB" : dash);
   const ctxLabel = (n) =>
@@ -116,8 +118,13 @@ window.KB = {
     }
   }
   async function load() {
-    if (loading || !S.apiKey) return;
+    if (!S.apiKey) return;
+    if (loading) {
+      reloadPending = true;
+      return;
+    }
     loading = true;
+    reloadPending = false;
     const currentSession = S.session;
     byId("connect-button").disabled = true;
     byId("refresh").disabled = true;
@@ -170,6 +177,7 @@ window.KB = {
       byId("refresh").disabled = !S.apiKey;
     }
     await health();
+    if (reloadPending) void load();
   }
 
   const errorMessages = {
@@ -276,8 +284,10 @@ window.KB = {
   }
   byId("disconnect-top").addEventListener("click", clear);
   byId("refresh-top").addEventListener("click", load);
+  // The periodic refresh rebuilds the admin cards; skip it while the user types in a field there.
+  const editing = () => document.activeElement?.matches?.("input:not([type=checkbox]):not([type=radio]), textarea") ?? false;
   setInterval(() => {
-    if (S.apiKey && !document.hidden) void load();
+    if (S.apiKey && !document.hidden && !editing()) void load();
   }, 10000);
   byId("connect-form").addEventListener("submit", (event) => {
     event.preventDefault();

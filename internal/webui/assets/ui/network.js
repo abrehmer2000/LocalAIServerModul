@@ -27,6 +27,8 @@ KB.register("network", (ctx) => {
   let caPem = "";
   // A slow GET started before a save must not overwrite the saved view: only the newest answer renders.
   let latest = 0;
+  // A GET that lands after the user started editing must not reset the form under their hands.
+  let edited = false;
   async function call(payload, path = "network") {
     const response = await fetch("/admin/settings/" + path, {
       method: payload ? "POST" : "GET",
@@ -49,13 +51,15 @@ KB.register("network", (ctx) => {
     return label;
   }
   function render(view) {
-    exposed.checked = view.exposed;
     exposed.disabled = view.mode !== "managed";
     apply.disabled = view.mode !== "managed";
-    port.value = view.port;
-    const known = [...new Set([...view.suggestions, ...view.hosts])];
-    hostList.replaceChildren(...known.map((h) => hostBox(h, view.hosts.includes(h))));
-    extra.value = "";
+    if (!edited) {
+      exposed.checked = view.exposed;
+      port.value = view.port;
+      const known = [...new Set([...view.suggestions, ...view.hosts])];
+      hostList.replaceChildren(...known.map((h) => hostBox(h, view.hosts.includes(h))));
+      extra.value = "";
+    }
     caPem = view.ca_pem || "";
     const parts = [];
     if (view.mode !== "managed") parts.push(el("p", messages.managed_by_config_file, { className: "muted" }));
@@ -101,6 +105,7 @@ KB.register("network", (ctx) => {
     try {
       const seq = ++latest;
       const view = await call({ exposed: exposed.checked, port: Number(port.value) || 0, hosts: selectedHosts() });
+      edited = false;
       if (seq === latest) render(view);
       note.textContent = "Gespeichert. Hinweis: Firewall des Rechners für den Port öffnen und das CA-Zertifikat auf Clients verteilen.";
     } catch (error) {
@@ -108,6 +113,7 @@ KB.register("network", (ctx) => {
       apply.disabled = false;
     }
   });
+  form.addEventListener("input", () => (edited = true));
   const heading = el("div", "", { className: "panel-heading" });
   heading.append(el("h2", "Im Netzwerk freigeben"));
   form.append(
@@ -139,12 +145,16 @@ KB.register("network", (ctx) => {
   const ollamaApply = el("button", "Übernehmen", { type: "submit" });
   const ollamaNote = el("p", "", { id: "ollama-note", role: "status" });
   const ollamaForm = el("form");
+  let ollamaEdited = false;
+  ollamaForm.addEventListener("input", () => (ollamaEdited = true));
   function renderOllama(view) {
-    ollamaOn.checked = view.enabled;
-    ollamaNets.value = view.cidrs.join(", ");
-    const options = view.keys.map((k) => el("option", k.id + " (" + k.owner + ")", { value: k.id }));
-    ollamaKey.replaceChildren(el("option", "Schlüssel wählen", { value: "" }), ...options);
-    ollamaKey.value = view.key_id;
+    if (!ollamaEdited) {
+      ollamaOn.checked = view.enabled;
+      ollamaNets.value = view.cidrs.join(", ");
+      const options = view.keys.map((k) => el("option", k.id + " (" + k.owner + ")", { value: k.id }));
+      ollamaKey.replaceChildren(el("option", "Schlüssel wählen", { value: "" }), ...options);
+      ollamaKey.value = view.key_id;
+    }
     ollamaNote.classList.toggle("error", view.enabled && !view.running);
     if (view.enabled && !view.running) {
       ollamaNote.textContent =
@@ -180,6 +190,7 @@ KB.register("network", (ctx) => {
     try {
       const seq = ++latestOllama;
       const view = await call({ enabled: ollamaOn.checked, cidrs, key_id: ollamaKey.value }, "ollama");
+      ollamaEdited = false;
       if (seq === latestOllama) renderOllama(view);
     } catch (error) {
       ollamaNote.textContent = error.message;
@@ -221,6 +232,8 @@ KB.register("network", (ctx) => {
   });
   const hide = () => {
     panel.hidden = true;
+    edited = false;
+    ollamaEdited = false;
     result.replaceChildren();
     note.textContent = "";
     ollamaNote.textContent = "";
