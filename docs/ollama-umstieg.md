@@ -1,6 +1,6 @@
 # Umstieg von Ollama auf KI-Basis
 
-Für Teams, die bisher Ollama auf Einzelrechnern nutzen und eine gemeinsame, steuerbare Zentrale wollen. KI-Basis ersetzt Ollama nicht eins zu eins: Es spricht die **OpenAI-** und die **Anthropic-Schnittstelle**, nicht die Ollama-Schnittstelle (`/api/chat`, `/api/generate`, `/api/embed`).
+Für Teams, die bisher Ollama auf Einzelrechnern nutzen und eine gemeinsame, steuerbare Zentrale wollen. KI-Basis ersetzt Ollama nicht eins zu eins: Es spricht die **OpenAI-** und die **Anthropic-Schnittstelle**, dazu eine minimale Ollama-Schnittstelle (`/api/chat`, `/api/generate`, `/api/embed`, `/api/tags`, `/api/version`; Details im README, Abschnitt „Ollama-kompatible Endpunkte“).
 
 ## Begriffe
 
@@ -33,7 +33,7 @@ Ollama-Clients setzen `OLLAMA_HOST=http://host:11434`. Bei KI-Basis gibt es den 
 | Claude Code | `ANTHROPIC_BASE_URL=https://<zentrale>:8443`, `ANTHROPIC_AUTH_TOKEN=<Schlüssel>` (Panel „Claude Code verbinden“) |
 | Embeddings (`/api/embed`) | `POST https://<zentrale>:8443/v1/embeddings` mit `model` und `input`; Embedding-GGUF-Datei als „Eigene Embedding-GGUF-Datei“ einrichten |
 | Textfortsetzung (`/api/generate`) | `POST /v1/completions` mit `model` und `prompt` |
-| Werkzeuge, die nur die Ollama-Schnittstelle sprechen | nicht unterstützt; den OpenAI-Modus des Werkzeugs wählen |
+| Werkzeuge, die nur die Ollama-Schnittstelle sprechen | `OLLAMA_HOST=https://<zentrale>:8443` plus Schlüssel als Bearer-Token; ohne `tools`, `images` und Modellverwaltung (`pull` u. a.), das geht über das Dashboard |
 
 Der Schlüssel ist Pflicht. Das TLS-Zertifikat stammt aus der Installations-CA: CA-Datei im Dashboard unter „Im Netzwerk freigeben“ herunterladen und im Client hinterlegen (`NODE_EXTRA_CA_CERTS`, `SSL_CERT_FILE`).
 

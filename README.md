@@ -47,6 +47,13 @@ Wichtig:
 - Jede Antwort enthält `X-Request-ID` zur Zuordnung im Audit. Fehlercodes: [FEHLERCODES.md](FEHLERCODES.md). Faire Warteschlange: 429 `model_busy` mit `Retry-After`, 503 `model_unavailable` ohne bereiten Server.
 - Weder Prompts noch Antworten werden gespeichert. Es gibt keine Kontingente je Schlüssel und keine Bild-Endpunkte. Fehler sind deutsch, nennen das fehlerhafte Feld in `param` und tragen einen stabilen `code` ([FEHLERCODES.md](FEHLERCODES.md)).
 
+## Ollama-kompatible Endpunkte
+
+Werkzeuge, die nur Ollama sprechen, laufen gegen KI-Basis: `OLLAMA_HOST=https://<zentrale>:8443` bzw. die Base-URL des Werkzeugs setzen und den API-Schlüssel als `Authorization: Bearer <Schlüssel>` hinterlegen (Schlüssel ist Pflicht, auch für `/api/tags` und `/api/version`). Die Aufrufe laufen über denselben Pfad wie `/v1/...` (Schlüssel, faire Warteschlange, Audit).
+
+- Unterstützt: `POST /api/chat` und `POST /api/generate` (streamend als NDJSON oder mit `stream: false`; `options` `temperature`, `top_p`, `top_k`, `min_p`, `num_predict`, `stop`, `seed`, `repeat_penalty`, `presence_penalty`, `frequency_penalty`; `format` `"json"` oder JSON-Schema), `POST /api/embed`, `GET /api/tags`, `GET /api/version`.
+- Nicht unterstützt: `tools` und `images` (400 mit Hinweis), Modellverwaltung (`pull`, `push`, `create`, `delete`, `show` u. a.): 404 „In KI-Basis über das Dashboard verwalten“.
+
 ## Weitere Dokumentation
 
 | Dokument | Inhalt |

@@ -2,6 +2,10 @@
 
 Verhaltensänderungen seit Commit `84cc728` (Stand 01.12.2026). Das Umstellen einer bestehenden Installation beschreibt [UPGRADE.md](UPGRADE.md). Fehlerbedeutungen: [FEHLERCODES.md](FEHLERCODES.md). Begriffe: [GLOSSAR.md](GLOSSAR.md).
 
+## Minimale Ollama-API
+
+- **`/api/chat`, `/api/generate`, `/api/embed`, `/api/tags`, `/api/version`**: Übersetzung auf den Chat- und Embedding-Pfad (Schlüssel, Warteschlange, Audit unverändert), Streaming als NDJSON. `tools` und `images` ergeben 400; andere `/api/*`-Pfade 404 „In KI-Basis über das Dashboard verwalten“.
+
 ## Loop 4: Tests mit echten Clients (Stand 05.12.2026)
 
 - **Tolerantes `/v1/messages` für Claude Code** (CLI 2.1.337): unbekannte Felder der obersten Ebene werden verworfen und nur dem Namen nach als `ignored_fields` im Audit vermerkt; `/v1/messages/count_tokens` liefert eine Schätzung nach Zeichenzahl statt 404 `not_supported`.
