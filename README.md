@@ -77,6 +77,7 @@ Werkzeuge, die nur Ollama sprechen, laufen gegen KI-Basis: `OLLAMA_HOST=https://
 | [GLOSSAR.md](GLOSSAR.md) | Einheitliche Begriffe |
 | `CHANGELOG.md` | Verhaltensänderungen (im Repository) |
 | `docs/open-webui.md` | Chat für Endanwender mit Open WebUI (im Repository) |
+| `docs/updates.md` | Update-Prüfung und Release-Signatur (im Repository) |
 | `docs/ollama-umstieg.md` | Umstieg von Ollama: Begriffe, Ports, Umgebungsvariablen (im Repository) |
 | `validation/` | Browser-E2E-Suite (Ein-Klick, Skalierung, Fairness, Widerruf, Neustart), Tests mit echtem `claude -p` und OpenAI-Python-SDK (`clients.cjs`, wöchentlich gegen die neuesten Versionen), GPU-Checkliste und aufgezeichnete Open-WebUI-Anfragen (im Repository) |
 | `docs/dev/` | Verlaufs- und Entwicklerdokumente (im Repository), außerdem `ARCHITECTURE.md` und `CONTRIBUTING.md` |

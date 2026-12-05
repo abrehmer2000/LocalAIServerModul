@@ -163,6 +163,13 @@ KB.register("nodes", (ctx) => {
           warn.textContent = "läuft auf CPU – 0/" + report.total_layers + " Schichten auf GPU";
           row.append(warn);
         }
+        const skew = versionSkew(report.agent_version, S.latestOverview?.central_version);
+        if (skew) {
+          const warn = document.createElement("div");
+          warn.className = "node-detail error";
+          warn.textContent = skew;
+          row.append(warn);
+        }
         byId("nodes").append(row);
       }
   }

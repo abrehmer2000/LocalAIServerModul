@@ -10,7 +10,7 @@ stage)
   mkdir -p work/docs dist
   python3 scripts/collect_licenses.py --output work/docs/THIRD-PARTY-NOTICES.txt
   for d in $DOCS; do [ "$d" = THIRD-PARTY-NOTICES.txt ] || cp "$d" work/docs/; done
-  GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -ldflags="-H=windowsgui" -o work/ki-basis.exe ./cmd/ki-basis
+  GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -ldflags="-H=windowsgui ${KB_LDFLAGS:-}" -o work/ki-basis.exe ./cmd/ki-basis
   ;;
 msi)
   wix build -arch x64 -d "Version=$2" -d Binary=work/ki-basis.exe -d DocsDir=work/docs \

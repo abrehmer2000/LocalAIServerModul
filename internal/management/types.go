@@ -53,6 +53,7 @@ type Report struct {
 	Slots         int    `json:"slots,omitempty"`          // parallel request slots of the running engine
 	CtxPerSlot    int    `json:"ctx_per_slot,omitempty"`   // context tokens available to one slot
 	Backend       string `json:"backend,omitempty"`        // one of engine.Backend* values
+	AgentVersion  string `json:"agent_version,omitempty"`  // release version of the agent binary, e.g. "1.2.0"
 	EngineVersion string `json:"engine_version,omitempty"` // short version token, e.g. "b7000" or "1.0.0"
 	GPULayers     int    `json:"gpu_layers,omitempty"`     // model layers the engine put on the GPU (from its startup log)
 	TotalLayers   int    `json:"total_layers,omitempty"`   // model layers in total; 0 = unknown

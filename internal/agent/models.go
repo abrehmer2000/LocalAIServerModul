@@ -2,6 +2,7 @@ package agent
 
 import (
 	"context"
+	"localaiserver/internal/buildinfo"
 	"net"
 	"net/http"
 	"net/url"
@@ -94,7 +95,7 @@ func NewModelManager(dir, binary, engineURL, alias string, capacity int, opts ..
 	hw := m.detect()
 	m.hw = hw
 	m.report = management.Report{
-		OS: runtime.GOOS, Arch: runtime.GOARCH, CPUs: runtime.NumCPU(), GPU: hw.GPU,
+		AgentVersion: buildinfo.Version, OS: runtime.GOOS, Arch: runtime.GOARCH, CPUs: runtime.NumCPU(), GPU: hw.GPU,
 		VRAMBytes: hw.VRAMBytes, RAMBytes: hw.RAMBytes, Backend: hw.Backend, State: management.StateIdle,
 	}
 	m.startWatch()

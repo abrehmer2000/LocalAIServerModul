@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"localaiserver/internal/buildinfo"
 
 	"localaiserver/internal/catalog"
 	"localaiserver/internal/config"
@@ -89,7 +90,8 @@ func (s *Service) overview(w http.ResponseWriter, r *http.Request) {
 		deny(w, 503)
 		return
 	}
-	respond(w, 200, map[string]any{"devices": out, "nodes": s.pool.Snapshot(), "catalog": catalog.List()})
+	respond(w, 200, map[string]any{"devices": out, "nodes": s.pool.Snapshot(), "catalog": catalog.List(),
+		"central_version": buildinfo.Version})
 }
 
 // overviewAuditInterval bounds audit noise: dashboards poll the overview every few seconds.
@@ -333,10 +335,11 @@ func validBounds(r management.Report) bool {
 func validProfile(r management.Report) bool {
 	if r.Slots < 0 || r.Slots > management.MaxSlots ||
 		!(r.CtxPerSlot == 0 || (r.CtxPerSlot >= management.MinReportedCtxPerSlot && r.CtxPerSlot <= management.MaxCtxPerSlot)) ||
-		len(r.EngineVersion) > 32 || r.GPULayers < 0 || r.GPULayers > r.TotalLayers || r.TotalLayers > maxReportedLayers {
+		len(r.EngineVersion) > 32 || len(r.AgentVersion) > 32 ||
+		r.GPULayers < 0 || r.GPULayers > r.TotalLayers || r.TotalLayers > maxReportedLayers {
 		return false
 	}
-	for _, c := range r.EngineVersion {
+	for _, c := range r.EngineVersion + r.AgentVersion {
 		if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '.' || c == '_' || c == '-') {
 			return false
 		}

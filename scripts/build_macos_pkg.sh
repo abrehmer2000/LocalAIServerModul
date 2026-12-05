@@ -13,7 +13,7 @@ stage)
   python3 scripts/collect_licenses.py --output work/docs/THIRD-PARTY-NOTICES.txt
   for d in $DOCS; do [ "$d" = THIRD-PARTY-NOTICES.txt ] || cp "$d" work/docs/; done
   for arch in amd64 arm64; do
-    GOOS=darwin GOARCH="$arch" CGO_ENABLED=0 go build -trimpath -o "work/ki-basis-$arch" ./cmd/ki-basis
+    GOOS=darwin GOARCH="$arch" CGO_ENABLED=0 go build -trimpath -ldflags="${KB_LDFLAGS:-}" -o "work/ki-basis-$arch" ./cmd/ki-basis
   done
   lipo -create -output "$root/usr/local/bin/ki-basis" work/ki-basis-amd64 work/ki-basis-arm64
   cp packaging/macos/de.ki-basis.*.plist "$root/Library/LaunchDaemons/"

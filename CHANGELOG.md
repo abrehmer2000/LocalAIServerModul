@@ -2,6 +2,11 @@
 
 Verhaltensänderungen seit Commit `84cc728` (Stand 01.12.2026). Das Umstellen einer bestehenden Installation beschreibt [UPGRADE.md](UPGRADE.md). Fehlerbedeutungen: [FEHLERCODES.md](FEHLERCODES.md). Begriffe: [GLOSSAR.md](GLOSSAR.md).
 
+## Updates ohne Terminal: Prüfung und Versionsabweichung
+
+- **Versionsabweichung**: Agenten melden `agent_version`; die Serverliste markiert Agenten, deren Version von der Zentrale abweicht.
+- **Update-Hinweis**: Die Zentrale prüft höchstens täglich ein signiertes Release-Manifest (Ed25519) und zeigt „Version X verfügbar“ mit Download-Links. Nur aktiv, wenn Schlüssel und URL einkompiliert sind; im Dashboard abschaltbar. Es wird nichts installiert. Einrichtung: [docs/updates.md](docs/updates.md).
+
 ## Dashboard zeigt die tatsächlich genutzte Engine
 
 - **Backend und GPU-Schichten je Server**: Der Agent liest aus dem Startlog von `llama-server`, wie viele Modellschichten wirklich auf der GPU liegen, und meldet `gpu_layers`/`total_layers`. Die Übersicht zeigt z. B. „Backend: Vulkan (33/33 Schichten auf GPU)“. Unter Linux wird bei NVIDIA nun der laufende Vulkan-Build als Backend gemeldet statt CUDA. Dafür startet der Agent `llama-server` mit `--log-verbosity 4`.

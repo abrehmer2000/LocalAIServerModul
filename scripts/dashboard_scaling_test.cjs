@@ -59,7 +59,7 @@ console.log("scaling ok");
 {
   const s2 = fs.readFileSync(path.join(__dirname, "../internal/webui/assets/ui/scaling.js"), "utf8");
   const a2 = s2.indexOf("// SCALING-BEGIN"), b2 = s2.indexOf("// SCALING-END");
-  const f = new Function(s2.slice(a2, b2) + "\nreturn {claudeCodeReadiness, plannedCtx};")();
+  const f = new Function(s2.slice(a2, b2) + "\nreturn {claudeCodeReadiness, plannedCtx, versionSkew};")();
   const n = (model, state, ctx) => ({ model, state, ctx_per_slot: ctx });
   const m = f.claudeCodeReadiness([
     n("a", "ready", 32768), n("b", "ready", 16384), n("b", "down", 65536), n("c", "ready", 0),
@@ -70,4 +70,8 @@ console.log("scaling ok");
   assert.equal(f.plannedCtx(undefined), 0);
   assert.equal(f.plannedCtx({ ctx_per_slot: 0 }), 0);
   assert.equal(f.plannedCtx({ ctx_per_slot: 8192 }), 8192);
+  assert.equal(f.versionSkew("1.2.0", "1.2.0"), "");
+  assert.equal(f.versionSkew("", "1.3.0"), "");
+  assert.equal(f.versionSkew("1.2.0", "dev"), "Agent-Version 1.2.0 ≠ Zentrale dev – bitte aktualisieren");
+  assert.equal(f.versionSkew("1.2.0", "1.3.0"), "Agent-Version 1.2.0 ≠ Zentrale 1.3.0 – bitte aktualisieren");
 }

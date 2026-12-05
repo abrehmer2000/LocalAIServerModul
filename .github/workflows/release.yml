@@ -25,6 +25,10 @@ jobs:
         with:
           go-version: '1.27.x'
           cache: true
+      - name: Compile in version and update settings
+        shell: bash
+        run: |
+          echo "KB_LDFLAGS=-X localaiserver/internal/buildinfo.Version=${VERSION#v} -X localaiserver/internal/buildinfo.UpdateKey=${{ vars.UPDATE_PUBLIC_KEY }} -X localaiserver/internal/buildinfo.UpdateURL=https://github.com/${{ github.repository }}/releases/latest/download/manifest.json" >> "$GITHUB_ENV"
       - name: Stage documents
         shell: bash
         run: |
@@ -38,7 +42,7 @@ jobs:
         run: |
           version="${VERSION#v}"
           for arch in amd64 arm64; do
-            GOOS=linux GOARCH="$arch" CGO_ENABLED=0 go build -trimpath -o "work/ki-basis-$arch" ./cmd/ki-basis
+            GOOS=linux GOARCH="$arch" CGO_ENABLED=0 go build -trimpath -ldflags="$KB_LDFLAGS" -o "work/ki-basis-$arch" ./cmd/ki-basis
             for packager in deb rpm; do
               VERSION="$version" ARCH="$arch" BINARY="work/ki-basis-$arch" \
                 nfpm pkg --config packaging/linux/nfpm.yaml --packager "$packager" --target dist/
@@ -73,6 +77,10 @@ jobs:
         with:
           go-version: '1.27.x'
           cache: true
+      - name: Compile in version and update settings
+        shell: bash
+        run: |
+          echo "KB_LDFLAGS=-X localaiserver/internal/buildinfo.Version=${VERSION#v} -X localaiserver/internal/buildinfo.UpdateKey=${{ vars.UPDATE_PUBLIC_KEY }} -X localaiserver/internal/buildinfo.UpdateURL=https://github.com/${{ github.repository }}/releases/latest/download/manifest.json" >> "$GITHUB_ENV"
       - name: Stage documents and build the GUI-subsystem executable
         shell: bash
         run: |
@@ -124,6 +132,10 @@ jobs:
         with:
           go-version: '1.27.x'
           cache: true
+      - name: Compile in version and update settings
+        shell: bash
+        run: |
+          echo "KB_LDFLAGS=-X localaiserver/internal/buildinfo.Version=${VERSION#v} -X localaiserver/internal/buildinfo.UpdateKey=${{ vars.UPDATE_PUBLIC_KEY }} -X localaiserver/internal/buildinfo.UpdateURL=https://github.com/${{ github.repository }}/releases/latest/download/manifest.json" >> "$GITHUB_ENV"
       - name: Build universal binary and package root
         run: |
           bash scripts/build_macos_pkg.sh stage
@@ -195,10 +207,38 @@ jobs:
       GPG_KEY: ${{ secrets.GPG_KEY }}
       GH_TOKEN: ${{ github.token }}
     steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.27.x'
+          cache: true
       - uses: actions/download-artifact@v4
         with:
           path: dist
           merge-multiple: true
+      - name: Update manifest
+        if: github.ref_type == 'tag'
+        env:
+          UPDATE_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
+        run: |
+          version="${VERSION#v}"
+          base="https://github.com/$GITHUB_REPOSITORY/releases/download/$VERSION"
+          asset() { # key, file name pattern
+            f=$(cd dist && ls $2 2>/dev/null | head -n1 || true)
+            if [ -n "$f" ]; then
+              jq -n --arg k "$1" --arg u "$base/$f" --arg s "$(sha256sum "dist/$f" | cut -d' ' -f1)" '{($k): {url: $u, sha256: $s}}'
+            fi
+          }
+          { asset windows-msi 'KI-Basis-*.msi'; asset macos-pkg 'KI-Basis-*.pkg'
+            asset linux-amd64-deb '*_amd64.deb'; asset linux-arm64-deb '*_arm64.deb'; } | jq -s \
+            --arg v "$version" --arg p "$(date -u +%F)" --arg n "https://github.com/$GITHUB_REPOSITORY/releases/tag/$VERSION" \
+            '{version: $v, published: $p, notes_url: $n, assets: add}' > dist/manifest.json
+          if [ -n "$UPDATE_SIGNING_KEY" ]; then
+            go run ./cmd/ki-basis-sign sign dist/manifest.json
+          else
+            echo "Update manifest is unsigned (UPDATE_SIGNING_KEY not set); it is not published."
+            rm dist/manifest.json
+          fi
       - name: Checksums
         run: |
           cd dist

@@ -60,4 +60,9 @@ function claudeCodeReadiness(nodes) {
 function plannedCtx(plan) {
   return plan ? plan.ctx_per_slot || 0 : 0;
 }
+// Hint for an agent whose release version differs from the Zentrale; unknown versions are not flagged.
+function versionSkew(agent, central) {
+  if (!agent || !central || agent === central) return "";
+  return "Agent-Version " + agent + " ≠ Zentrale " + central + " – bitte aktualisieren";
+}
 // SCALING-END

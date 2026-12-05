@@ -4,11 +4,13 @@ import (
 	"context"
 	"crypto/tls"
 	"fmt"
+	"localaiserver/internal/buildinfo"
 	"localaiserver/internal/config"
 	"localaiserver/internal/control"
 	"localaiserver/internal/gateway"
 	"localaiserver/internal/pki"
 	"localaiserver/internal/store"
+	"localaiserver/internal/update"
 	"net"
 	"net/http"
 	"path/filepath"
@@ -30,6 +32,7 @@ type central struct {
 	uiHandler atomic.Pointer[http.Handler]
 	netMu     sync.Mutex // serializes network setting changes
 	agentLink *localAgentLink
+	updater   *update.Checker
 
 	// Optional HTTP listener for Ollama tools without header and CA support; off by default.
 	ollamaApply  sync.Mutex // makes applyOllama (read previous, start, persist) atomic; taken before ollamaMu
@@ -51,7 +54,8 @@ func assemble(cfg config.Config, st *store.Store) (*central, error) {
 		g.Close()
 		return nil, fmt.Errorf("load key ring: %w", err)
 	}
-	c := &central{cfg: cfg, store: st, gw: g, handler: g.Handler(), agentLink: newLocalAgentLink()}
+	c := &central{cfg: cfg, store: st, gw: g, handler: g.Handler(), agentLink: newLocalAgentLink(),
+		updater: update.NewChecker(buildinfo.Version, buildinfo.UpdateKey)}
 	if cfg.ControlCACert != "" && cfg.TLSCert != "" && filepath.Dir(cfg.ControlCACert) == filepath.Dir(cfg.TLSCert) {
 		if err = pki.Recover(filepath.Dir(cfg.ControlCACert)); err != nil {
 			g.Close()
@@ -86,6 +90,7 @@ func (c *central) apiMux() http.Handler {
 	admin := http.NewServeMux()
 	admin.Handle("/", c.ctl.AdminHandler())
 	c.registerSettingsRoutes(admin)
+	c.registerUpdateRoutes(admin)
 	c.registerLocalAgentRoutes(admin)
 	mux := http.NewServeMux()
 	mux.Handle("/internal/", c.ctl.Handler())
