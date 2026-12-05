@@ -145,7 +145,7 @@ p {
 }
 .metrics {
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 16px;
   margin-bottom: 25px;
 }
@@ -154,6 +154,8 @@ p {
   background: #fff;
   border: 1px solid #e0e7dc;
   border-radius: 12px;
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 .label {
   font-size: 12px;
@@ -323,7 +325,7 @@ h3 span {
 }
 .node-row {
   display: grid;
-  grid-template-columns: 1fr 1fr auto;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto;
   gap: 16px;
   padding: 18px 0;
   border-bottom: 1px solid #edf0e9;
@@ -420,7 +422,7 @@ footer {
   }
   .columns,
   .api-section {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
   }
   .panel {
     padding: 21px;
@@ -429,7 +431,7 @@ footer {
     gap: 18px;
   }
   .node-row {
-    grid-template-columns: 1fr auto;
+    grid-template-columns: minmax(0, 1fr) auto;
   }
   .node-row > span:nth-child(2) {
     display: none;

@@ -15,6 +15,7 @@ func TestJoinGrantValidDoesNotConsume(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	defer s.Close() // Windows cannot remove TempDir while the DB handles are open
 	ctx := context.Background()
 	if s.JoinGrantValid(ctx, "grant") {
 		t.Fatal("unknown grant reported valid")

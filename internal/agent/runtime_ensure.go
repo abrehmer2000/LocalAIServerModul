@@ -146,10 +146,17 @@ func (m *ModelManager) activateRuntime(ctx context.Context, gen string, entry ru
 	if err = os.WriteFile(filepath.Join(stage, markerFile), []byte(entry.SHA256+"\n"+filepath.ToSlash(rel)+"\n"), 0600); err != nil {
 		return "", err
 	}
-	if err = os.RemoveAll(target); err != nil {
+	// The chat and embedding managers share the directory: never delete a target another one has completed meanwhile.
+	if binary, ok := verifiedRuntime(target, entry); ok {
+		return binary, nil
+	}
+	if err = os.RemoveAll(target); err != nil { // only an incomplete or foreign directory is left here
 		return "", err
 	}
 	if err = os.Rename(stage, target); err != nil {
+		if binary, ok := verifiedRuntime(target, entry); ok { // the other manager won the race
+			return binary, nil
+		}
 		return "", err
 	}
 	m.pruneRuntimes(entry.ID)
