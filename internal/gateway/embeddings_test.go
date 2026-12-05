@@ -2,6 +2,7 @@ package gateway
 
 import (
 	"io"
+	"localaiserver/internal/catalog"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -46,7 +47,9 @@ func TestEmbeddingsAndCompletionsEndToEnd(t *testing.T) {
 	}))
 	defer up.Close()
 	audit := &memoryAudit{}
-	g, err := New(cfg(node("a", up.URL)), audit)
+	en := node("e", up.URL)
+	en.Model = catalog.LocalEmbeddingAlias
+	g, err := New(cfg(node("a", up.URL), en), audit)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -54,8 +57,8 @@ func TestEmbeddingsAndCompletionsEndToEnd(t *testing.T) {
 	s := httptest.NewServer(g.Handler())
 	defer s.Close()
 
-	status, body, err := postJSON(s.URL, "/v1/embeddings", testKey, `{"model":"chat","input":["SECRET_INPUT"]}`)
-	if err != nil || status != 200 || !strings.Contains(body, `"model":"chat"`) || !strings.Contains(body, "0.3") {
+	status, body, err := postJSON(s.URL, "/v1/embeddings", testKey, `{"model":"local-embedding-gguf","input":["SECRET_INPUT"]}`)
+	if err != nil || status != 200 || !strings.Contains(body, `"model":"local-embedding-gguf"`) || !strings.Contains(body, "0.3") {
 		t.Fatalf("embeddings %d %s %v", status, body, err)
 	}
 	status, body, err = postJSON(s.URL, "/v1/completions", testKey, `{"model":"chat","prompt":"SECRET_PROMPT","max_tokens":5}`)
@@ -76,7 +79,7 @@ func TestEmbeddingsAndCompletionsEndToEnd(t *testing.T) {
 		}
 		if e.Type == "inference.completed" {
 			completed++
-			if e.PromptTokens == nil || e.NodeID != "a" || e.Revision != "test-revision" {
+			if e.PromptTokens == nil || (e.NodeID != "a" && e.NodeID != "e") || e.Revision != "test-revision" {
 				t.Fatalf("incomplete audit %+v", e)
 			}
 		}
@@ -101,11 +104,11 @@ func TestEmbeddingsAndCompletionsValidation(t *testing.T) {
 		status                int
 		want                  string
 	}{
-		{"no key", "/v1/embeddings", "", `{"model":"chat","input":"x"}`, 401, "invalid_api_key"},
+		{"no key", "/v1/embeddings", "", `{"model":"local-embedding-gguf","input":"x"}`, 401, "invalid_api_key"},
 		{"empty input", "/v1/embeddings", testKey, `{"model":"chat","input":""}`, 400, `"param":"input"`},
 		{"missing model", "/v1/embeddings", testKey, `{"input":"x"}`, 400, `"param":"model"`},
 		{"unknown model", "/v1/embeddings", testKey, `{"model":"nope","input":"x"}`, 404, "model_not_found"},
-		{"base64", "/v1/embeddings", testKey, `{"model":"chat","input":"x","encoding_format":"base64"}`, 400, `"param":"encoding_format"`},
+		{"bad format", "/v1/embeddings", testKey, `{"model":"chat","input":"x","encoding_format":"hex"}`, 400, `"param":"encoding_format"`},
 		{"unknown field", "/v1/embeddings", testKey, `{"model":"chat","input":"x","dimensions":2}`, 400, `"param":"dimensions"`},
 		{"too large", "/v1/embeddings", testKey, `{"model":"chat","input":"` + strings.Repeat("x", 5000) + `"}`, 413, "invalid_request"},
 		{"prompt missing", "/v1/completions", testKey, `{"model":"chat"}`, 400, `"param":"prompt"`},
