@@ -52,7 +52,7 @@ func TestOpenWebUIFixtures(t *testing.T) {
 				t.Fatalf("%d %s", code, out)
 			}
 			up := last()
-			for _, k := range append(ignoredChatFields(), "user", "metadata") {
+			for _, k := range []string{"reasoning_effort", "metadata", "store", "service_tier", "prompt_cache_key", "safety_identifier", "verbosity", "logprobs", "top_logprobs", "functions", "prediction", "modalities"} {
 				if _, ok := up[k]; ok {
 					t.Errorf("%s forwarded upstream", k)
 				}
@@ -120,7 +120,6 @@ func TestChatRejectsNamingField(t *testing.T) {
 	url, a := setup(t, h)
 	pre := `{"model":"chat","messages":[{"role":"user","content":"x"}],`
 	for _, tt := range []struct{ name, body, param string }{
-		{"unknown", pre + `"bogus_field":1}`, "bogus_field"},
 		{"min_p range", pre + `"min_p":2}`, "min_p"},
 		{"top_k range", pre + `"top_k":-1}`, "top_k"},
 		{"top_k type", pre + `"top_k":"x"}`, "top_k"},
@@ -143,11 +142,6 @@ func TestChatRejectsNamingField(t *testing.T) {
 				t.Errorf("%d %s", code, b)
 			}
 		})
-	}
-	// A hostile field name is rejected but never echoed.
-	code, b := post(t, url, "/v1/chat/completions", pre+`"<script>x</script>":1}`)
-	if code != 400 || strings.Contains(b, "script") {
-		t.Errorf("%d %s", code, b)
 	}
 	a.mu.Lock()
 	defer a.mu.Unlock()

@@ -56,8 +56,7 @@ func jsonFields[T any]() []string {
 	return out
 }
 
-// readJSONObject reads the size-limited body and rejects non-objects, trailing data and fields outside known.
-// Names listed in drop are accepted and returned, never forwarded.
+// readJSONObject reads the size-limited body and rejects non-objects and trailing data; fields outside known are dropped and returned by name.
 func readJSONObject(w http.ResponseWriter, r *http.Request, c config.Config, known []string) (body []byte, ignored []string, err error) {
 	body, err = io.ReadAll(http.MaxBytesReader(w, r.Body, c.MaxBodyBytes))
 	if err != nil {
@@ -71,13 +70,9 @@ func readJSONObject(w http.ResponseWriter, r *http.Request, c config.Config, kno
 	if d.Decode(new(any)) != io.EOF {
 		return nil, nil, errors.New("trailing JSON")
 	}
-	drop := ignoredChatFields()
 	for k := range top {
-		switch {
-		case slices.Contains(drop, k):
-			ignored = append(ignored, k)
-		case !slices.Contains(known, k):
-			return nil, nil, &fieldError{param: k, msg: "Unbekanntes Feld"}
+		if !slices.Contains(known, k) {
+			ignored = append(ignored, auditFieldName(k))
 		}
 	}
 	slices.Sort(ignored)

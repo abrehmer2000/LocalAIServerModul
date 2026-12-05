@@ -383,11 +383,7 @@ func decodeAnthropicBody(w http.ResponseWriter, r *http.Request, c config.Config
 func (q *anthropicReq) checkFields() error {
 	for k := range q.fields {
 		if !anthropicFields[k] || slices.Contains(anthropicDropped, k) { // metadata may carry user identifiers: never forward
-			name := k
-			if !config.ValidID(k) { // audit names come from the client: keep them log-safe
-				name = "invalid_name"
-			}
-			q.ignored = append(q.ignored, name)
+			q.ignored = append(q.ignored, auditFieldName(k))
 			delete(q.fields, k)
 		}
 	}

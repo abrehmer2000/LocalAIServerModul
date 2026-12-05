@@ -4,6 +4,12 @@ Verhaltensänderungen seit Commit `84cc728` (Stand 01.12.2026). Das Umstellen ei
 
 ## Loop 4: Tests mit echten Clients (Stand 05.12.2026)
 
+- **Tolerantes `/v1/messages` für Claude Code** (CLI 2.1.337): unbekannte Felder der obersten Ebene werden verworfen und nur dem Namen nach als `ignored_fields` im Audit vermerkt; `/v1/messages/count_tokens` liefert eine Schätzung nach Zeichenzahl statt 404 `not_supported`.
+- **Tolerantes `/v1/chat/completions` und `/v1/completions`**: unbekannte Felder der obersten Ebene (z. B. `logprobs`, `top_logprobs`, `functions`, `prediction`, `modalities`) ergeben kein 400 mehr, sondern werden nicht an die Engine weitergegeben und als `ignored_fields` im Audit genannt. Streng bleiben `messages`, `tools`, `response_format` und die Werte bekannter Felder; `/v1/embeddings` lehnt unbekannte Felder weiterhin ab.
+- **Embeddings mit `encoding_format` `base64`** (Standard der OpenAI-SDKs) zusätzlich zu `float`.
+- **Ein-Klick-Agent übersteht den Neustart (Linux)**: Der lokale Agent läuft als eigener Dienst (`ki-basis-agent.service`, per polkit gestartet und für den Autostart aktiviert) statt als Kindprozess der Zentrale; die Serverkarte bietet „Agent auf diesem Rechner starten“.
+- **Widerruf wirkt auf Wartende**: ein widerrufener Schlüssel wird auch am Slot-Vergabepunkt geprüft; wartende Anfragen enden mit 401 `key_revoked`.
+
 - **Echte Clients im E2E** (`validation/e2e/clients.cjs`, `clients_openai.py`, CI-Job `e2e`): die installierte `claude -p` (CLI 2.1.337, leere Umgebung) und das OpenAI-Python-SDK (`chat.completions`, `completions`, `embeddings` ohne `encoding_format`) laufen gegen die echte Zentrale. Erwartet wird eine Antwort oder 400 `context_too_large`, nie `invalid_request`; jeder Fehlschlag nennt Client, Fall und Grund. Ein wöchentlicher geplanter Lauf (montags) nimmt die neueste CLI und das neueste SDK, damit neue Client-Felder früh auffallen.
 - **E2E-Aufräumen**: `one_click.cjs` beendet den Agenten mit `pkill -f -- …` (vorher wurde `--dir` als Option gelesen und Agent-Prozesse blieben bestehen); der CI-Job prüft zum Schluss, dass kein `agent-ui`-Prozess übrig ist.
 

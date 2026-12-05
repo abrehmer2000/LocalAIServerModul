@@ -29,6 +29,9 @@ func decodeEmbedding(w http.ResponseWriter, r *http.Request, c config.Config) (v
 	if err != nil {
 		return v, nil, err
 	}
+	if len(ignored) > 0 { // embeddings stay strict: a dropped field such as dimensions would change the result
+		return v, nil, &fieldError{param: ignored[0], msg: "Unbekanntes Feld"}
+	}
 	if err = decodeInto(body, &v); err != nil {
 		return v, nil, err
 	}

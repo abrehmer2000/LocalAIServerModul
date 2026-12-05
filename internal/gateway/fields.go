@@ -24,10 +24,12 @@ const (
 
 var paramNameRE = regexp.MustCompile(`^[A-Za-z0-9_.\[\]-]{1,64}$`)
 
-// ignoredChatFields are accepted from OpenAI clients (Open WebUI, SDKs), never forwarded and
-// only named in the audit note: they are harmless for a local engine or could carry identifiers.
-func ignoredChatFields() []string {
-	return []string{"reasoning_effort", "metadata", "store", "service_tier", "prompt_cache_key", "safety_identifier", "verbosity"}
+// auditFieldName makes a client-supplied field name safe for the audit log (names only, never values).
+func auditFieldName(k string) string {
+	if config.ValidID(k) {
+		return k
+	}
+	return "invalid_name"
 }
 
 // fieldError names the offending request field; the name goes to the client as `param`.
@@ -97,7 +99,7 @@ func chatJSONFields() []string {
 	return out
 }
 
-// parseChatBody reads the bounded body, rejects unknown fields by name and decodes the rest.
+// parseChatBody reads the bounded body, drops unknown top-level fields (OpenAI SDKs send many) and decodes the rest.
 // ignored lists the dropped fields (names only, never values).
 func parseChatBody(w http.ResponseWriter, r *http.Request, c config.Config) (v chatRequest, ignored []string, err error) {
 	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, c.MaxBodyBytes))
@@ -115,13 +117,10 @@ func parseChatBody(w http.ResponseWriter, r *http.Request, c config.Config) (v c
 	if d.Decode(new(any)) != io.EOF {
 		return v, nil, &fieldError{msg: "Nach dem JSON-Objekt folgen weitere Daten"}
 	}
-	known, drop := chatJSONFields(), ignoredChatFields()
+	known := chatJSONFields()
 	for k := range top {
-		switch {
-		case slices.Contains(drop, k):
-			ignored = append(ignored, k)
-		case !slices.Contains(known, k):
-			return v, nil, &fieldError{param: k, msg: "Unbekanntes Feld"}
+		if !slices.Contains(known, k) {
+			ignored = append(ignored, auditFieldName(k))
 		}
 	}
 	slices.Sort(ignored)
