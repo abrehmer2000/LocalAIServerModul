@@ -9,6 +9,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"localaiserver/internal/apikey"
 	"localaiserver/internal/config"
 	"localaiserver/internal/event"
@@ -92,7 +93,9 @@ func (g *Gateway) Handler() http.Handler {
 	mux.HandleFunc("POST /v1/chat/completions", g.track(g.chat))
 	mux.HandleFunc("POST /v1/messages", g.track(g.messages))
 	mux.HandleFunc("POST /v1/messages/count_tokens", g.countTokens)
-	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) { apiError(w, 404, "not_found", "Endpoint not supported") })
+	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+		apiError(w, 404, "not_found", "Endpunkt wird nicht unterstützt")
+	})
 	return mux
 }
 func writeJSON(w http.ResponseWriter, status int, v any) {
@@ -151,7 +154,7 @@ func (g *Gateway) rejectWith(write errorWriter, w http.ResponseWriter, e event.E
 	e.Outcome = code
 	if err := g.append(e); err != nil {
 		slog.Error("audit write failed", "request_id", e.RequestID, "err", err)
-		write(w, 503, "audit_unavailable", "Audit storage unavailable")
+		write(w, 503, "audit_unavailable", "Audit-Speicher nicht verfügbar")
 		return
 	}
 	write(w, status, code, msg)
@@ -171,7 +174,7 @@ func (g *Gateway) identifyKey(w http.ResponseWriter, r *http.Request) (event.Eve
 	e := event.Event{RequestID: newID()}
 	var key apikey.Record
 	if g.auditFailed.Load() {
-		apiError(w, 503, "audit_unavailable", "Audit storage unavailable; operator recovery required")
+		apiError(w, 503, "audit_unavailable", "Audit-Speicher nicht verfügbar; der Betreiber muss ihn wiederherstellen")
 		return e, key, false
 	}
 	w.Header().Set("X-Request-ID", e.RequestID)
@@ -183,7 +186,7 @@ func (g *Gateway) identifyKey(w http.ResponseWriter, r *http.Request) (event.Eve
 	candidate := bearerOrAPIKey(r)
 	key, found := g.keys.Lookup(sha256.Sum256([]byte(candidate)))
 	if !found || candidate == "" {
-		g.reject(w, e, 401, "invalid_api_key", "Valid Bearer API key required")
+		g.reject(w, e, 401, "invalid_api_key", "Gültiger API-Schlüssel als Bearer-Token erforderlich (Header Authorization: Bearer <Schlüssel>)")
 		return e, key, false
 	}
 	e.KeyID = key.ID
@@ -191,7 +194,7 @@ func (g *Gateway) identifyKey(w http.ResponseWriter, r *http.Request) (event.Eve
 	// An empty header means "no sub-user": some clients always send configured headers.
 	users := slices.DeleteFunc(r.Header.Values("X-User-ID"), func(v string) bool { return strings.TrimSpace(v) == "" })
 	if len(users) > 1 || len(users) == 1 && !config.ValidID(users[0]) {
-		g.reject(w, e, 400, "invalid_user_id", "Exactly one X-User-ID required (1-128 ASCII letters, digits, dot, underscore, colon or hyphen)")
+		g.reject(w, e, 400, "invalid_user_id", "Genau ein X-User-ID erforderlich (1-128 Zeichen: ASCII-Buchstaben, Ziffern, . _ : -)")
 		return e, key, false
 	}
 	if len(users) == 1 {
@@ -207,7 +210,7 @@ func (g *Gateway) models(w http.ResponseWriter, r *http.Request) {
 	e.Type = "models.listed"
 	e.Status = 200
 	if err := g.append(e); err != nil {
-		apiError(w, 503, "audit_unavailable", "Audit storage unavailable")
+		apiError(w, 503, "audit_unavailable", "Audit-Speicher nicht verfügbar")
 		return
 	}
 	data := []map[string]any{}
@@ -284,10 +287,11 @@ func validSamplingRanges(v *chatRequest) error {
 	if v.TopP != nil && (*v.TopP < 0 || *v.TopP > 1) {
 		return badField("top_p")
 	}
-	for _, p := range []*float64{v.FrequencyPenalty, v.PresencePenalty} {
-		if p != nil && (*p < -2 || *p > 2) {
-			return badField("frequency_penalty")
-		}
+	if p := v.FrequencyPenalty; p != nil && (*p < -2 || *p > 2) {
+		return badField("frequency_penalty")
+	}
+	if p := v.PresencePenalty; p != nil && (*p < -2 || *p > 2) {
+		return badField("presence_penalty")
 	}
 	if len(v.Stop) > 0 {
 		var one string
@@ -305,12 +309,15 @@ func decodeRequest(w http.ResponseWriter, r *http.Request, c config.Config) (v c
 	if v, ignored, err = parseChatBody(w, r, c); err != nil {
 		return v, nil, err
 	}
-	if !config.ValidID(v.Model) || len(v.Messages) == 0 || len(v.Messages) > 1024 {
-		return v, nil, &fieldError{param: "messages", msg: "Ungültiges Feld"}
+	if !config.ValidID(v.Model) {
+		return v, nil, &fieldError{param: "model", msg: "Feld fehlt oder ist ungültig"}
 	}
-	for _, raw := range v.Messages {
+	if len(v.Messages) == 0 || len(v.Messages) > 1024 {
+		return v, nil, &fieldError{param: "messages", msg: "Erwartet 1 bis 1024 Nachrichten"}
+	}
+	for i, raw := range v.Messages {
 		if err := validateChatMessage(raw); err != nil {
-			return v, nil, err
+			return v, nil, scopeField(err, fmt.Sprintf("messages[%d]", i))
 		}
 	}
 	if len(v.Tools) > 0 {
@@ -329,6 +336,23 @@ func decodeRequest(w http.ResponseWriter, r *http.Request, c config.Config) (v c
 	return v, ignored, nil
 }
 
+// maxListedModels bounds the model hint of a model_not_found answer.
+const maxListedModels = 10
+
+// unknownModelMsg names the ready models; callers are authenticated before they get here.
+func (g *Gateway) unknownModelMsg() string {
+	names := g.pool.Models()
+	slices.Sort(names)
+	if len(names) == 0 {
+		return "Unbekanntes Modell; derzeit ist kein Modell bereit"
+	}
+	more := ""
+	if len(names) > maxListedModels {
+		more, names = fmt.Sprintf(" (+%d weitere)", len(names)-maxListedModels), names[:maxListedModels]
+	}
+	return "Unbekanntes Modell; bereit: " + strings.Join(names, ", ") + more
+}
+
 func (g *Gateway) chat(w http.ResponseWriter, r *http.Request) {
 	start := time.Now()
 	e, ok := g.identify(w, r)
@@ -336,7 +360,7 @@ func (g *Gateway) chat(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if ct := strings.Split(r.Header.Get("Content-Type"), ";")[0]; ct != "application/json" {
-		g.reject(w, e, 415, "invalid_content_type", "Content-Type application/json required")
+		g.reject(w, e, 415, "invalid_content_type", "Content-Type application/json erforderlich (curl: -H 'Content-Type: application/json')")
 		return
 	}
 	v, ignored, err := decodeRequest(w, r, g.cfg)
@@ -353,13 +377,13 @@ func (g *Gateway) chat(w http.ResponseWriter, r *http.Request) {
 	e.Model = v.Model
 	e.IgnoredFields = strings.Join(ignored, ",")
 	if v.User != "" && e.SubUser != "" && v.User != e.SubUser {
-		g.reject(w, e, 400, "user_mismatch", "Body user must match X-User-ID")
+		g.reject(w, e, 400, "user_mismatch", "Das Feld user im Body muss mit X-User-ID übereinstimmen")
 		return
 	}
 	// Do not disclose the customer identity to the inference engine.
 	v.User = ""
 	if !g.pool.Has(v.Model) {
-		g.reject(w, e, 404, "model_not_found", "Unknown model")
+		g.reject(w, e, 404, "model_not_found", g.unknownModelMsg())
 		return
 	}
 	model := v.Model
@@ -420,7 +444,7 @@ func (g *Gateway) status(w http.ResponseWriter, r *http.Request) {
 		e.Type = "status.viewed"
 		e.Status = 200
 		if err := g.append(e); err != nil {
-			apiError(w, 503, "audit_unavailable", "Audit storage unavailable")
+			apiError(w, 503, "audit_unavailable", "Audit-Speicher nicht verfügbar")
 			return
 		}
 	}
@@ -446,12 +470,12 @@ func (g *Gateway) Admin(next http.Handler) http.Handler {
 			return
 		}
 		if !key.Admin {
-			g.reject(w, e, 403, "admin_required", "Administrator key required")
+			g.reject(w, e, 403, "admin_required", "Administrator-Schlüssel erforderlich")
 			return
 		}
 		// Bearer headers are never attached automatically by browsers. Reject cross-site mutations too.
 		if r.Method != "GET" && r.Header.Get("Sec-Fetch-Site") == "cross-site" {
-			g.reject(w, e, 403, "cross_site_request", "Same-origin request required")
+			g.reject(w, e, 403, "cross_site_request", "Anfrage muss vom selben Ursprung stammen")
 			return
 		}
 		e.Actor = "admin:" + e.UserID

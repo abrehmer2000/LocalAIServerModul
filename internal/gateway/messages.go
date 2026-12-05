@@ -98,7 +98,7 @@ func (g *Gateway) countTokens(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if ct := strings.Split(r.Header.Get("Content-Type"), ";")[0]; ct != "application/json" {
-		g.rejectA(w, e, 415, "invalid_content_type", "Content-Type application/json required")
+		g.rejectA(w, e, 415, "invalid_content_type", "Content-Type application/json erforderlich (curl: -H 'Content-Type: application/json')")
 		return
 	}
 	q, err := decodeAnthropicBody(w, r, g.cfg, true)
@@ -120,7 +120,7 @@ func (g *Gateway) countTokens(w http.ResponseWriter, r *http.Request) {
 	n := int64(max(1, chars/4))
 	e.Model, e.Type, e.Status, e.PromptTokens = q.model, "tokens.counted", 200, &n
 	if err = g.append(e); err != nil {
-		anthropicError(w, 503, "Audit storage unavailable")
+		anthropicError(w, 503, "Audit-Speicher nicht verfügbar")
 		return
 	}
 	writeJSON(w, 200, map[string]int64{"input_tokens": n})
@@ -511,7 +511,7 @@ func (g *Gateway) messages(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if ct := strings.Split(r.Header.Get("Content-Type"), ";")[0]; ct != "application/json" {
-		g.rejectA(w, e, 415, "invalid_content_type", "Content-Type application/json required")
+		g.rejectA(w, e, 415, "invalid_content_type", "Content-Type application/json erforderlich (curl: -H 'Content-Type: application/json')")
 		return
 	}
 	q, err := decodeAnthropic(w, r, g.cfg)
@@ -528,7 +528,7 @@ func (g *Gateway) messages(w http.ResponseWriter, r *http.Request) {
 	}
 	e.Model = q.model
 	if !g.pool.Has(q.model) {
-		g.rejectA(w, e, 404, "model_not_found", "Unknown model")
+		g.rejectA(w, e, 404, "model_not_found", g.unknownModelMsg())
 		return
 	}
 	g.forward(w, r, e, start, q.model, q.stream, func(upstream string) []byte {
@@ -550,7 +550,7 @@ func (g *Gateway) anthropicDialect() dialect {
 			}
 			return name, out, typ == "message_stop", err
 		},
-		streamErr: "event: error\ndata: {\"type\":\"error\",\"error\":{\"type\":\"api_error\",\"message\":\"Inference stream interrupted\"}}\n\n",
+		streamErr: "event: error\ndata: {\"type\":\"error\",\"error\":{\"type\":\"api_error\",\"message\":\"Inferenz-Stream unterbrochen\"}}\n\n",
 	}
 }
 
