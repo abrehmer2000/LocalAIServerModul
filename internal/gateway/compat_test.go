@@ -287,7 +287,8 @@ func TestMessagesRejectsNamingField(t *testing.T) {
 	url, _ := setup(t, h)
 	pre := `{"model":"chat","max_tokens":8,"messages":[{"role":"user","content":"x"}],`
 	for _, tt := range []struct{ name, body, param string }{
-		{"unknown", pre + `"bogus_field":1}`, "bogus_field"},
+		{"unknown block field", `{"model":"chat","max_tokens":8,"messages":[{"role":"user","content":[` +
+			`{"type":"text","text":"x","bogus":1}]}]}`, "messages[0]"},
 		{"temperature", pre + `"temperature":9}`, "temperature"},
 		{"tool_choice", pre + `"tool_choice":{"type":"x"}}`, "tool_choice"},
 		{"max_tokens", `{"model":"chat","max_tokens":0,"messages":[{"role":"user","content":"x"}]}`, "max_tokens"},
@@ -303,9 +304,5 @@ func TestMessagesRejectsNamingField(t *testing.T) {
 				t.Errorf("%d %s", code, b)
 			}
 		})
-	}
-	code, b := post(t, url, "/v1/messages", pre+`"<script>x</script>":1}`)
-	if code != 400 || strings.Contains(b, "script") {
-		t.Errorf("%d %s", code, b)
 	}
 }

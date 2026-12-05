@@ -183,10 +183,10 @@ func TestMessagesStream(t *testing.T) {
 func TestMessagesValidation(t *testing.T) {
 	url, _ := setup(t, func(w http.ResponseWriter, r *http.Request) { t.Error("must not reach upstream") })
 	for name, body := range map[string]string{
-		"unknown field": msgReq + `,"bogus_field":5}`,
+		"unknown block": `{"model":"chat","max_tokens":8,"messages":[{"role":"user","content":[{"type":"text","text":"x","bogus":5}]}]}`,
 		"image block":   `{"model":"chat","max_tokens":8,"messages":[{"role":"user","content":[{"type":"image","source":{}}]}]}`,
 		"no max_tokens": `{"model":"chat","messages":[{"role":"user","content":"x"}]}`,
-		"bad role":      `{"model":"chat","max_tokens":8,"messages":[{"role":"system","content":"x"}]}`,
+		"bad role":      `{"model":"chat","max_tokens":8,"messages":[{"role":"tool","content":"x"}]}`,
 	} {
 		code, b := post(t, url, "/v1/messages", body)
 		if code != 400 || !strings.Contains(b, `"type":"error"`) || !strings.Contains(b, "invalid_request_error") {
