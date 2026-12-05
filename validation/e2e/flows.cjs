@@ -55,9 +55,9 @@ async function enrollLocal(page, stack, name) {
 }
 
 // setupAgent imports the bundle on the agent page, selects the engine and the local model file.
-async function setupAgent(browser, stack, bundle, { engine, model, name }) {
+async function setupAgent(browser, stack, bundle, { engine, model, name, agentUrl }) {
   const agent = await browser.newPage();
-  await agent.goto(stack.agentUrl);
+  await agent.goto(agentUrl || stack.agentUrl);
   await agent.locator('#bundle').setInputFiles(bundle);
   await agent.waitForFunction((n) => document.getElementById('bundle-info').textContent.includes(n), name);
   await agent.locator('#agent-next').click();
@@ -77,11 +77,20 @@ async function setupAgent(browser, stack, bundle, { engine, model, name }) {
 async function firstAnswer(browser, page, stack, opts) {
   const bundle = await enrollLocal(page, stack, opts.name);
   await setupAgent(browser, stack, bundle, opts);
+  return finishLocalSetup(page);
+}
+
+// finishLocalSetup approves the local file, starts the model and returns the test-answer text.
+async function finishLocalSetup(page) {
   if (await page.locator('#server-next').isVisible()) await page.locator('#server-next').click();
   await page.locator('#setup-local-text').waitFor({ state: 'visible', timeout: 60000 });
   await waitFor(async () => /SHA-256: [0-9a-f]{64}/.test(await page.locator('#setup-local-text').innerText()), 'local file hash', 60000);
-  await page.locator('label.check-label', { has: page.locator('#setup-local-ack') }).click();
-  assert.ok(await page.locator('#setup-local-ack').isChecked());
+  await waitFor(async () => {
+    if (!(await page.locator('#setup-local-ack').isChecked())) {
+      await page.locator('label.check-label', { has: page.locator('#setup-local-ack') }).click();
+    }
+    return page.locator('#setup-local-ack').isChecked();
+  }, 'local file approval');
   await waitFor(() => page.locator('#setup-start').isEnabled(), 'start button');
   await page.locator('#setup-start').click();
   await waitFor(async () => {
@@ -98,12 +107,21 @@ async function firstAnswer(browser, page, stack, opts) {
   return text;
 }
 
-async function createApiKey(page, stack, owner) {
+// newKey creates a key in the panel and returns its secret; it waits for a secret that differs from the previous one.
+async function newKey(page, owner) {
+  const secret = page.locator('#key-secret code, #key-secret pre, #key-secret input').first();
+  const read = async () => ((await secret.count()) ? (await secret.evaluate((e) => e.value || e.textContent)).trim() : '');
+  const previous = await read();
   await page.locator('#key-owner').fill(owner);
   await page.locator('#keys-panel button[type=submit]').click();
-  const secret = await page.locator('#key-secret code, #key-secret pre, #key-secret input').first();
-  await secret.waitFor({ state: 'visible' });
-  const key = (await secret.evaluate((e) => e.value || e.textContent)).trim();
+  return waitFor(async () => {
+    const v = await read();
+    return v && v !== previous ? v : '';
+  }, 'new key secret');
+}
+
+async function createApiKey(page, stack, owner) {
+  const key = await newKey(page, owner);
   assert.match(key, /^kb_/);
   const model = (await (await fetchModels(stack, key)).models)[0];
   const r = await gatewayJSON(stack, '/v1/chat/completions', key, {
@@ -195,6 +213,7 @@ async function replayOpenWebUI(stack, key, model) {
 }
 
 module.exports = {
+  newKey, finishLocalSetup, enrollLocal, setupAgent,
   replayOpenWebUI,
   login, firstAnswer, createApiKey, checkCapacity, checkClientsSnippet, checkNetworkRelease, gatewayJSON, bearer, xApiKey, fetchModels,
 };

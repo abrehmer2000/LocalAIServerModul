@@ -56,6 +56,10 @@ Standardmäßig bindet die Zentrale an `127.0.0.1`. Im Dashboard den Bereich **I
 
 ## Server hinzufügen und Modelle
 
+**Gleicher Rechner:** „Diesen Rechner verwenden“ meldet den lokalen Agenten ohne Verbindungsdatei an; ist er nicht gestartet, bietet das Dashboard „Agent auf diesem Rechner starten“ an. Eine eigene GGUF-Datei muss der Betreiber mit ihrem SHA-256 freigeben.
+
+**Embeddings:** Der Katalogeintrag „Eigene Embedding-GGUF-Datei“ (Alias `local-embedding-gguf`) startet die Engine mit `--embeddings`; trägt die Datei keinen Pooling-Typ, ergänzt der Agent `--pooling mean`. Ein Server bedient entweder Chat oder Embeddings; für beides sind zwei Server nötig. Aufruf: `POST /v1/embeddings` mit `model` und `input`.
+
 1. **Dashboard → Server hinzufügen.** Name vergeben und die HTTPS-Adresse der Zentrale eintragen, die der neue Rechner erreichen kann (nicht `127.0.0.1`, es sei denn, es ist derselbe Rechner). Das Feld „Gleichzeitige Anfragen auf diesem Server“ ist die **Freigabe**, die Obergrenze der Slots (siehe [Kapazität ändern](#kapazität-ändern)). Replikate eines vorhandenen Modells übernehmen Alias und Revision.
 2. **Verbindungsdatei** herunterladen (einmal verwendbar, zehn Minuten gültig; erneuerbar).
 3. Auf dem Modellserver das **Agentenfenster** öffnen (Startmenü „KI-Basis Server hinzufügen“, der Agent-Dienst unter `http://127.0.0.1:3100`, oder `ki-basis agent-ui`) und die Datei importieren. Das Fenster prüft vorab Plattform, freien Port, Speicherpfad und die HTTPS-Erreichbarkeit der Zentrale mit der CA, bevor der Code verbraucht wird.
@@ -109,6 +113,7 @@ Jeder weitere Rechner bekommt über **Server hinzufügen** eine eigene Verbindun
 
 Neuer Agent mit GPU: Der GPU-Treiber muss installiert sein; die Anwendung installiert keine Treiber. Die passende `llama-server`-Laufzeit lädt der Agent selbst (unter Linux ist das der Vulkan-Build; ROCm nur per Import, siehe [Laufzeiten](#laufzeiten-llamacpp)). Erkannt werden NVIDIA über `nvidia-smi`, AMD über `rocm-smi` und Apple Silicon (Metal, 70 % des RAM als nutzbarer Speicher).
 
+- **Linux mit NVIDIA:** Der Prüfschritt der Einrichtung meldet, was für Vulkan fehlt: den Loader (`libvulkan1` auf Debian/Ubuntu, `vulkan-loader` auf Fedora) oder den NVIDIA-ICD `nvidia_icd.json` (proprietärer Treiber mit Vulkan-Teil). Ohne diese Teile läuft das Modell auf der CPU. Ob die GPU wirklich beschleunigt, prüfen Sie mit `validation/gpu/run.sh` und der Checkliste in `validation/gpu/README.md` (Tokens pro Sekunde CPU gegen GPU); das lässt sich nur auf echter Hardware messen.
 - **Freigabe beim Anmelden ausreichend hoch setzen**, z. B. 8 oder 16. Der Agent meldet seine Slots aus VRAM und Modell; die Zentrale kappt sie auf die Freigabe. Eine Freigabe von 1 nutzt auch eine große GPU nur mit einem Slot. Nachträglich lässt sie sich im Dashboard ändern ([Kapazität ändern](#kapazität-ändern)).
 - Nach dem Start im Dashboard „Slots × Kontext“, Backend und VRAM prüfen. Weicht das Profil ab, Slots und Kontext in den Start-Einstellungen überschreiben (Kontext 8k bis 128k).
 - Für Claude Code sind mindestens 32768 Token pro Slot nötig.
@@ -184,7 +189,7 @@ Dieselben Daten liefert `GET /v1/status` (mit Key; je Knoten `id`, `model`, `cap
 
 ### Audit
 
-Wichtige Ereignisse: `gateway.started`, `inference.accepted`, `inference.completed`, `inference.failed`, `request.rejected` (Ergebnis zeigt den Code, z. B. `model_busy`), `node.joined`, `node.readiness_changed`, `node.lease_expired`, `node.capacity_changed`, `node.revoked`, `node.certificate_renewed`, `model.state_changed`, `admin.key_created`, `admin.key_revoked`, `admin.key_imported`, `admin.settings_changed`. Der Eintrag einer Anfrage enthält `user_id` (Besitzer des Schlüssels) und, falls der Client `X-User-ID` gesendet hat, `sub_user`. Prüfen und exportieren (bei verwalteter Installation liegt die Konfiguration als `config.json` im Datenverzeichnis):
+Wichtige Ereignisse: `gateway.started`, `inference.accepted`, `inference.completed`, `inference.failed`, `request.rejected` (Ergebnis zeigt den Code, z. B. `model_busy`), `node.joined`, `node.readiness_changed`, `node.lease_expired`, `node.capacity_changed`, `node.revoked`, `node.certificate_renewed`, `model.state_changed`, `admin.key_created`, `admin.key_revoked`, `admin.key_imported`, `admin.settings_changed`. Der Eintrag einer Anfrage enthält `user_id` (Besitzer des Schlüssels) und, falls der Client `X-User-ID` gesendet hat, `sub_user`. Der Eintrag `inference.accepted` nennt zusätzlich `model_commit` und `model_sha256` der geladenen Datei; bei eigenen GGUF-Dateien ist `model_commit` `local-<sha12>` (die ersten 12 Hex-Zeichen des SHA-256). Prüfen und exportieren (bei verwalteter Installation liegt die Konfiguration als `config.json` im Datenverzeichnis):
 
 ```sh
 ./ki-basis audit-verify --config config.local.json

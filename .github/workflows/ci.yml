@@ -76,3 +76,5 @@ jobs:
           npx playwright install --with-deps chromium
           cd "$GITHUB_WORKSPACE"
           NODE_PATH="$RUNNER_TEMP/pw/node_modules" node validation/e2e/first_answer.cjs
+          NODE_PATH="$RUNNER_TEMP/pw/node_modules" node validation/e2e/scale.cjs
+          NODE_PATH="$RUNNER_TEMP/pw/node_modules" node validation/e2e/one_click.cjs

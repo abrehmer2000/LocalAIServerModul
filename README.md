@@ -12,7 +12,7 @@ Die Bausteine: Die **Zentrale** nimmt Anfragen an, prüft API-Schlüssel, führt
    - Linux: `.deb` oder `.rpm` mit dem Software-Center oder Paketmanager (Details in [BETRIEB.md](BETRIEB.md#dienste-und-installer)). Die Dienste werden installiert, aber nicht gestartet.
    Dateinamen mit `-unsigned` sind nicht signiert; Windows und macOS warnen dann vor dem Installieren. Das ist erwartetes Verhalten, bis der Hersteller die Pakete signiert.
 2. **Dashboard öffnen.** „KI-Basis öffnen“ im Startmenü beziehungsweise Anwendungsmenü wählen. Der Browser zeigt das Dashboard unter `http://127.0.0.1:3000`. Meldet es sich mit einer Anmeldeseite, den Administrator-Schlüssel aus der Datei `access.json` im Datenverzeichnis der Zentrale einfügen (Pfade in [BETRIEB.md](BETRIEB.md#dienste-und-installer)); das Feld „Benutzer-ID“ ist optional.
-3. **Ersten Server hinzufügen.** Im Dashboard „Server hinzufügen“ wählen, einen Namen vergeben und die Verbindungsdatei herunterladen. Dann auf dem Modellserver das Agentenfenster öffnen („KI-Basis Server hinzufügen“, oder `http://127.0.0.1:3100` bei laufendem Agent-Dienst) und die Datei importieren. Auf demselben Rechner funktioniert das genauso wie auf einem zweiten.
+3. **Ersten Server hinzufügen.** Im Dashboard „Server hinzufügen“ wählen, einen Namen vergeben und die Verbindungsdatei herunterladen. Dann auf dem Modellserver das Agentenfenster öffnen („KI-Basis Server hinzufügen“, oder `http://127.0.0.1:3100` bei laufendem Agent-Dienst) und die Datei importieren. **Läuft das Modell auf demselben Rechner wie die Zentrale**, wählen Sie stattdessen „Diesen Rechner verwenden“: kein Download, keine Datei, kein zweites Fenster; die Zentrale meldet den lokalen Agenten an und startet ihn bei Bedarf.
 4. **Modell wählen.** Im Dashboard den Server und ein Modell aus dem Katalog wählen („Herunterladen und starten“). Der Agent lädt bei Bedarf automatisch die passende llama.cpp-Laufzeit herunter (siehe [BETRIEB.md](BETRIEB.md#laufzeiten-llamacpp)) und das Modell von Hugging Face; Fortschritt und Fehler zeigt das Dashboard. Für Claude Code braucht jeder Slot mindestens 32k Kontext.
 5. **Schlüssel für die Anwender anlegen.** Unter „API-Schlüssel“ einen Schlüssel pro Anwendung oder Team erstellen. Der Besitzer des Schlüssels ist die Identität im Audit; ein Header `X-User-ID` ist nicht nötig.
 6. **Clients verbinden.** Das Panel „Claude Code verbinden“ erzeugt die Einstellungen zum Kopieren (siehe unten). Für Chat im Browser: `docs/open-webui.md` (im Repository, nicht im Paket).
@@ -39,12 +39,13 @@ Wichtig:
 ## API in Kürze
 
 - `POST /v1/chat/completions`: Text, Tool-Calling, JSON-Antworten, SSE-Streaming. Unterstützt sind `model`, `messages`, `stream`, `max_tokens`/`max_completion_tokens`, `temperature`, `top_p`, `stop`, `seed`, `frequency_penalty`, `presence_penalty`, `stream_options.include_usage`, `n` (nur 1), `user`, `tools`, `tool_choice`, `parallel_tool_calls`, `chat_template_kwargs.enable_thinking`, `top_k`, `min_p`, `repeat_penalty`, `logit_bias`, `response_format` (`text`, `json_object`, `json_schema`), `continue_final_message`, `add_generation_prompt`. Üblicherweise mitgesendete OpenAI-Felder (`reasoning_effort`, `metadata`, `store`, `service_tier`, `prompt_cache_key`, `safety_identifier`, `verbosity`) werden angenommen und verworfen. **Alle anderen unbekannten Felder werden mit 400 abgewiesen; Meldung und `param` nennen das Feld.**
+- `POST /v1/completions` (Text-Completion, OpenAI-Format) und `POST /v1/embeddings` (Vektoren aus einer Embedding-Datei; `input` als Text oder Liste, `encoding_format` nur `float`). Embeddings brauchen ein eigenes Modell („Eigene Embedding-GGUF-Datei“, Alias `local-embedding-gguf`), das der Betreiber freigibt.
 - `POST /v1/messages`: Anthropic Messages API (Text und Tools, streamend und nicht streamend; Schlüssel als Bearer oder `x-api-key`).
 - `GET /v1/models`, `GET /v1/status` (Knotenstatus ohne Adressen), `GET /healthz`.
 - Authentifizierung: `Authorization: Bearer <Schlüssel>`. Die Identität (Besitzer) ergibt sich aus dem Schlüssel.
 - `X-User-ID` ist **optional**: Wer mehrere Endnutzer hinter einem Schlüssel bedient, kann damit einen Unter-Benutzer benennen (1–128 Zeichen: Buchstaben, Ziffern, `._:-`). Im Audit steht dann `user_id` = Besitzer des Schlüssels und `sub_user` = der Header; die Warteschlange verteilt fair nach Unter-Benutzer. Ein gesetztes Feld `user` im Body muss dem Header entsprechen.
 - Jede Antwort enthält `X-Request-ID` zur Zuordnung im Audit. Fehlercodes: [FEHLERCODES.md](FEHLERCODES.md). Faire Warteschlange: 429 `model_busy` mit `Retry-After`, 503 `model_unavailable` ohne bereiten Server.
-- Weder Prompts noch Antworten werden gespeichert. Es gibt keine Kontingente je Schlüssel und keine Embeddings- oder Bild-Endpunkte.
+- Weder Prompts noch Antworten werden gespeichert. Es gibt keine Kontingente je Schlüssel und keine Bild-Endpunkte. Fehler sind deutsch, nennen das fehlerhafte Feld in `param` und tragen einen stabilen `code` ([FEHLERCODES.md](FEHLERCODES.md)).
 
 ## Weitere Dokumentation
 
@@ -57,5 +58,5 @@ Wichtig:
 | `CHANGELOG.md` | Verhaltensänderungen (im Repository) |
 | `docs/open-webui.md` | Chat für Endanwender mit Open WebUI (im Repository) |
 | `docs/ollama-umstieg.md` | Umstieg von Ollama: Begriffe, Ports, Umgebungsvariablen (im Repository) |
-| `validation/` | Browser-E2E-Suite und aufgezeichnete Open-WebUI-Anfragen (im Repository) |
+| `validation/` | Browser-E2E-Suite (Ein-Klick, Skalierung, Fairness, Widerruf, Neustart), GPU-Checkliste und aufgezeichnete Open-WebUI-Anfragen (im Repository) |
 | `docs/dev/` | Verlaufs- und Entwicklerdokumente (im Repository), außerdem `ARCHITECTURE.md` und `CONTRIBUTING.md` |

@@ -2,6 +2,18 @@
 
 Verhaltensänderungen seit Commit `84cc728` (Stand 01.12.2026). Das Umstellen einer bestehenden Installation beschreibt [UPGRADE.md](UPGRADE.md). Fehlerbedeutungen: [FEHLERCODES.md](FEHLERCODES.md). Begriffe: [GLOSSAR.md](GLOSSAR.md).
 
+## Loop 3: Ein Klick, Embeddings, präzise Fehler (Stand 05.12.2026)
+
+- **„Diesen Rechner verwenden“**: Auf demselben Rechner genügt ein Dashboard-Tab ohne Verbindungsdatei und ohne Agentenfenster; die Zentrale meldet den lokalen Agenten an und startet ihn bei Bedarf. Der erste Server braucht 8 Klicks einschließlich Datei-Freigabe (E2E `validation/e2e/one_click.cjs`).
+- **`POST /v1/embeddings` und `POST /v1/completions`**: Embeddings aus einer lokalen Embedding-GGUF-Datei (Alias `local-embedding-gguf`, Engine mit `--embeddings`; trägt die Datei keinen Pooling-Typ, startet der Agent mit `--pooling mean`); `encoding_format` nur `float`. Beide Endpunkte nutzen Schlüssel, faire Warteschlange und Audit wie der Chat.
+- **Präzise deutsche Fehler** mit stabilen Codes: richtiges `param` (fehlendes `model`, `presence_penalty`, kaputtes JSON mit Zeile und Spalte, Bildinhalte `messages[i].content[j]`), deutsche Meldungen, `model_not_found` nennt bis zu 10 bereite Modelle. Der Hinweis bei 405 nennt den echten Gateway-Port.
+- **Schlüsselwiderruf wirkt auf die Warteschlange**: Wartende Anfragen des Schlüssels enden sofort mit 401 `key_revoked` (Audit `request.rejected`, Ergebnis `key_revoked`); bereits laufende Antworten laufen zu Ende. Vorher wurden wartende Anfragen noch beantwortet.
+- **Audit-Felder `model_commit` und `model_sha256`** in `inference.accepted` (additiv, `omitempty`): die tatsächlich geladene Modelldatei. Für eigene GGUF-Dateien lautet die Revision `local-<sha12>` statt der Katalogrevision.
+- **Linux mit NVIDIA über Vulkan**: Der Prüfschritt meldet fehlenden Loader (`libvulkan1`, `vulkan-loader`) und fehlenden NVIDIA-ICD (`nvidia_icd.json`) mit Installationshinweis, statt still auf die CPU zu fallen. Messung auf echter Hardware: `validation/gpu/run.sh` und Checkliste in `validation/gpu/README.md` (nicht in CI prüfbar).
+- **Dashboard**: Das Clients-Panel übernimmt die Adresse nach „Im Netzwerk freigeben“ sofort; der Modellschritt des Assistenten zeigt die Auswahl; die GPU-Wahl bleibt beim Fortsetzen erhalten; das Agentenfenster meldet verbrauchte Verbindungsdateien und Nicht-GGUF-Dateien genau.
+- **E2E erweitert** (`validation/e2e/scale.cjs`, CI-Job `e2e`): zweiter Agent für dasselbe Modell, Fairness mit zwei Schlüsseln (p50 des kleinen Schlüssels unter 50 % des Maximums des großen), Widerruf mit wartenden Anfragen (401 `key_revoked`, laufende enden mit 200), Neustart der Zentrale bei laufenden Agenten (erste 200 unter 15 s), 375-px-Layout ohne horizontales Scrollen. Die Hilfsfunktion `createApiKey` liest nicht mehr den alten Schlüssel.
+- **Dokumentation**: [docs/ollama-umstieg.md](docs/ollama-umstieg.md) um Embeddings, Completions und eine Vergleichstabelle ergänzt; README, BETRIEB und FEHLERCODES nachgezogen.
+
 ## Loop 2: Validierung (Stand 02.12.2026)
 
 - **Browser-E2E-Suite** (`validation/e2e/`, CI-Job `e2e`): echte Zentrale, Agent und `llama-server` (b12900-CPU-Laufzeit, TinyStories-Testmodell) in Chromium: Anmeldung nur mit Schlüssel, erste Antwort auf einem Rechner mit eigener GGUF-Datei, API-Schlüssel, Kapazität, Clients-Snippet (Gateway-Adresse, `x-api-key` auf `/v1/messages`), Netzwerkfreigabe. Aufgezeichnete Open-WebUI-Anfragen (`validation/openwebui/payloads/`) laufen gegen die echte Engine.

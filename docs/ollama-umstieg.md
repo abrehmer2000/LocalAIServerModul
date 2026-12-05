@@ -1,6 +1,6 @@
 # Umstieg von Ollama auf KI-Basis
 
-Für Teams, die bisher Ollama auf Einzelrechnern nutzen und eine gemeinsame, steuerbare Zentrale wollen. KI-Basis ersetzt Ollama nicht eins zu eins: Es spricht die **OpenAI-** und die **Anthropic-Schnittstelle**, nicht die Ollama-Schnittstelle (`/api/chat`, `/api/generate`).
+Für Teams, die bisher Ollama auf Einzelrechnern nutzen und eine gemeinsame, steuerbare Zentrale wollen. KI-Basis ersetzt Ollama nicht eins zu eins: Es spricht die **OpenAI-** und die **Anthropic-Schnittstelle**, nicht die Ollama-Schnittstelle (`/api/chat`, `/api/generate`, `/api/embed`).
 
 ## Begriffe
 
@@ -31,6 +31,8 @@ Ollama-Clients setzen `OLLAMA_HOST=http://host:11434`. Bei KI-Basis gibt es den 
 |---|---|
 | OpenAI-kompatible Werkzeuge (Open WebUI, SDKs, IDE-Plugins mit „OpenAI-kompatibel“) | `OPENAI_BASE_URL=https://<zentrale>:8443/v1`, `OPENAI_API_KEY=<Schlüssel>` |
 | Claude Code | `ANTHROPIC_BASE_URL=https://<zentrale>:8443`, `ANTHROPIC_AUTH_TOKEN=<Schlüssel>` (Panel „Claude Code verbinden“) |
+| Embeddings (`/api/embed`) | `POST https://<zentrale>:8443/v1/embeddings` mit `model` und `input`; Embedding-GGUF-Datei als „Eigene Embedding-GGUF-Datei“ einrichten |
+| Textfortsetzung (`/api/generate`) | `POST /v1/completions` mit `model` und `prompt` |
 | Werkzeuge, die nur die Ollama-Schnittstelle sprechen | nicht unterstützt; den OpenAI-Modus des Werkzeugs wählen |
 
 Der Schlüssel ist Pflicht. Das TLS-Zertifikat stammt aus der Installations-CA: CA-Datei im Dashboard unter „Im Netzwerk freigeben“ herunterladen und im Client hinterlegen (`NODE_EXTRA_CA_CERTS`, `SSL_CERT_FILE`).
@@ -39,9 +41,24 @@ Der Schlüssel ist Pflicht. Das TLS-Zertifikat stammt aus der Installations-CA: 
 
 - **Ein Modell pro Server, mehrere Server pro Alias.** Gleichzeitige Anfragen teilen sich Slots; ist alles belegt, wartet die Anfrage in der Warteschlange oder erhält 429 `model_busy`.
 - **Kein automatisches Nachladen.** Modelle laufen, solange der Server läuft; es gibt kein „Modell bei Bedarf laden und entladen“.
+- **Embeddings und Completions** gibt es unter `/v1/embeddings` und `/v1/completions`; ein Server bedient ein Modell, also braucht ein Embedding-Modell einen eigenen Server.
 - **Kein `ollama run` im Terminal**, kein Modell-Hub zum Teilen eigener Modelle. Der Downloadkatalog ist eine feste Allowlist.
 - **Strenge Eingabeprüfung.** Unbekannte Felder führen zu 400; die Fehlermeldung und `param` nennen das Feld ([FEHLERCODES.md](../FEHLERCODES.md)).
 - **Audit.** Metadaten je Anfrage (Zeit, Schlüsselbesitzer, Modell, Tokenzahlen, Ergebnis), keine Inhalte.
+
+## Wann KI-Basis, wann Ollama
+
+| Situation | Besser geeignet |
+|---|---|
+| Ein Rechner, eine Person, schnell ausprobieren | Ollama |
+| Mehrere Anwender oder Anwendungen, eigene Schlüssel je Team | KI-Basis (Schlüssel mit Besitzer, Widerruf wirkt auch auf wartende Anfragen) |
+| Faire Verteilung bei Last (ein Vielnutzer blockiert die anderen nicht) | KI-Basis (faire Warteschlange je Schlüssel und Unter-Benutzer) |
+| Mehrere Rechner oder GPUs für dasselbe Modell | KI-Basis (weitere Server per „Weiteren Server für dieses Modell hinzufügen“) |
+| Nachvollziehbarkeit ohne Inhalte, geprüfte Modelldatei | KI-Basis (Audit mit `model_sha256`, Revision `local-<sha12>` bei eigenen Dateien) |
+| Claude Code gegen lokale Modelle | KI-Basis (`/v1/messages`) |
+| Modelle bei Bedarf laden und entladen, viele Modelle auf einem Rechner | Ollama |
+| Werkzeuge, die nur die Ollama-Schnittstelle sprechen | Ollama |
+| Eigenen Modell-Hub, `ollama run` im Terminal | Ollama |
 
 ## Vorgehen
 
