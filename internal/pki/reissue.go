@@ -12,6 +12,12 @@ import (
 // ReissueGateway replaces the gateway certificate in dir, keeping the CA. The new SANs are the
 // old ones plus 127.0.0.1, localhost and hosts, so enrolled agents keep validating.
 func ReissueGateway(dir string, hosts []string) error {
+	Files.Lock()
+	defer Files.Unlock()
+	// A swap that failed at runtime leaves mixed files and a journal; finish it before reading them.
+	if err := Recover(dir); err != nil {
+		return err
+	}
 	a, err := Load(filepath.Join(dir, "ca.crt"), filepath.Join(dir, "ca.key"))
 	if err != nil {
 		return err

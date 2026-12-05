@@ -41,6 +41,7 @@ const (
 type Service struct {
 	config      config.Config
 	gatewayCert atomic.Pointer[x509.Certificate] // swapped when the gateway certificate is reissued
+	gatewayPair atomic.Pointer[tls.Certificate]  // client certificate for dialing agents, swapped with it
 	reports     map[string]management.Report
 	broker      *tunnel.Broker
 	store       *store.Store
@@ -103,9 +104,11 @@ func New(c config.Config, store *store.Store, p *pool.Pool) (*Service, error) {
 		seen:      map[string]time.Time{},
 		warned:    map[string]bool{},
 		resolve:   catalog.Resolve,
-		clientTLS: &tls.Config{MinVersion: tls.VersionTLS12, RootCAs: roots, ClientCAs: roots, Certificates: []tls.Certificate{pair}},
+		clientTLS: &tls.Config{MinVersion: tls.VersionTLS12, RootCAs: roots, ClientCAs: roots},
 	}
+	s.clientTLS.GetClientCertificate = s.clientCertificate
 	s.gatewayCert.Store(cert)
+	s.gatewayPair.Store(&pair)
 	devices, err := store.Devices(context.Background())
 	if err != nil {
 		return nil, err
@@ -120,8 +123,16 @@ func New(c config.Config, store *store.Store, p *pool.Pool) (*Service, error) {
 	return s, nil
 }
 
-// SetGatewayCertificate makes cert the one enrollment host checks run against.
-func (s *Service) SetGatewayCertificate(cert *x509.Certificate) { s.gatewayCert.Store(cert) }
+// SetGatewayCertificate makes pair the certificate presented to agents and leaf the one enrollment host checks run against.
+func (s *Service) SetGatewayCertificate(pair *tls.Certificate, leaf *x509.Certificate) {
+	s.gatewayPair.Store(pair)
+	s.gatewayCert.Store(leaf)
+}
+
+// clientCertificate reads the live pair so a renewed certificate is used by already configured node transports.
+func (s *Service) clientCertificate(*tls.CertificateRequestInfo) (*tls.Certificate, error) {
+	return s.gatewayPair.Load(), nil
+}
 
 // TLSConfig permits API clients without certificates but verifies any presented device certificate.
 func (s *Service) TLSConfig() *tls.Config {

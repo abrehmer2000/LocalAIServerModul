@@ -7,12 +7,17 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"sync"
+	"time"
 )
 
 const (
 	journalName = ".pki-replace.journal"
 	newSuffix   = ".new"
 )
+
+// Files serializes swaps of the PKI files with readers that need a matching pair (backup).
+var Files sync.RWMutex
 
 // afterRename is a test hook: a non-nil error simulates a crash after the i-th rename.
 var afterRename func(i int) error
@@ -71,7 +76,7 @@ func Recover(dir string) error {
 func finish(dir string, names []string) error {
 	for i, name := range names {
 		target := filepath.Join(dir, name)
-		if err := os.Rename(target+newSuffix, target); err != nil && !errors.Is(err, os.ErrNotExist) {
+		if err := renameRetry(target+newSuffix, target); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return err
 		}
 		if afterRename != nil {
@@ -82,6 +87,16 @@ func finish(dir string, names []string) error {
 	}
 	syncDir(dir)
 	return os.Remove(filepath.Join(dir, journalName))
+}
+
+// renameRetry tolerates short sharing violations on Windows (virus scanner, indexer) before giving up.
+func renameRetry(from, to string) error {
+	err := os.Rename(from, to)
+	for i := 1; err != nil && !errors.Is(err, os.ErrNotExist) && i <= 5; i++ {
+		time.Sleep(time.Duration(i) * 50 * time.Millisecond)
+		err = os.Rename(from, to)
+	}
+	return err
 }
 
 func removeNew(dir string) {

@@ -67,6 +67,9 @@ KB.register("network", (ctx) => {
     const list = el("ul");
     for (const url of view.urls) list.append(el("li", url));
     parts.push(list);
+    const caEnd = view.ca_expires_at ? new Date(view.ca_expires_at) : null;
+    if (caEnd && caEnd - Date.now() < 365 * 864e5)
+      parts.push(el("p", "CA läuft am " + caEnd.toLocaleDateString("de-DE") + " ab.", { className: "muted" }));
     if (caPem) {
       const download = el("button", "CA-Zertifikat herunterladen", { type: "button", className: "secondary" });
       download.addEventListener("click", saveCA);

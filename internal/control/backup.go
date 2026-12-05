@@ -77,6 +77,8 @@ func (s *Service) backupZip(snapshot string) ([]byte, error) {
 	cfg.ControlCAKey = "pki/ca.key"
 	configData, _ := json.MarshalIndent(cfg, "", "  ")
 	err := add("config.json", configData)
+	pki.Files.RLock() // a reissue must not swap gateway.crt and gateway.key between the two reads
+	defer pki.Files.RUnlock()
 	for name, path := range map[string]string{
 		"gateway.db":      snapshot,
 		"pki/gateway.crt": s.config.TLSCert,

@@ -93,3 +93,20 @@ func TestRecoverDiscardsUncommittedFiles(t *testing.T) {
 		t.Fatal("CA changed without a journal")
 	}
 }
+
+func TestReissueGatewayRecoversFromFailedSwap(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "pki")
+	if err := Init(dir, "127.0.0.1"); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { afterRename = nil })
+	afterRename = func(int) error { return errors.New("access denied") }
+	if err := ReissueGateway(dir, nil); err == nil {
+		t.Fatal("failure not injected")
+	}
+	afterRename = nil
+	if err := ReissueGateway(dir, nil); err != nil {
+		t.Fatalf("reissue after failed swap: %v", err)
+	}
+	assertConsistent(t, dir)
+}

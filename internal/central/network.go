@@ -5,6 +5,7 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/json"
+	"encoding/pem"
 	"errors"
 	"fmt"
 	"localaiserver/internal/config"
@@ -16,6 +17,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 )
 
 const (
@@ -42,6 +44,7 @@ type networkView struct {
 	Suggestions []string `json:"suggestions"`
 	URLs        []string `json:"urls"`
 	CAPEM       string   `json:"ca_pem"`
+	CAExpiresAt string   `json:"ca_expires_at,omitempty"`
 }
 
 // listenFromSetting applies the stored exposure to the configured listen address.
@@ -142,6 +145,11 @@ func (c *central) applyNetwork(ctx context.Context, in networkSetting, actor str
 }
 
 func (c *central) reissueCertificate(hosts []string) error {
+	// pki.ReissueGateway writes gateway.crt/gateway.key next to the CA; the live pair must come from the same files.
+	if filepath.Base(c.cfg.TLSCert) != "gateway.crt" || filepath.Base(c.cfg.TLSKey) != "gateway.key" ||
+		filepath.Dir(c.cfg.TLSCert) != filepath.Dir(c.cfg.TLSKey) {
+		return errors.New("TLS-Zertifikat und -Schlüssel müssen gateway.crt und gateway.key im PKI-Verzeichnis sein")
+	}
 	if err := pki.ReissueGateway(filepath.Dir(c.cfg.TLSCert), hosts); err != nil {
 		return err
 	}
@@ -154,7 +162,7 @@ func (c *central) reissueCertificate(hosts []string) error {
 		return err
 	}
 	c.certs.Store(&pair)
-	c.ctl.SetGatewayCertificate(leaf)
+	c.ctl.SetGatewayCertificate(&pair, leaf)
 	return nil
 }
 
@@ -182,6 +190,11 @@ func (c *central) networkState(ctx context.Context) networkView {
 	}
 	if data, err := os.ReadFile(c.cfg.ControlCACert); err == nil {
 		v.CAPEM = string(data)
+		if block, _ := pem.Decode(data); block != nil {
+			if ca, err := x509.ParseCertificate(block.Bytes); err == nil {
+				v.CAExpiresAt = ca.NotAfter.UTC().Format(time.RFC3339)
+			}
+		}
 	}
 	return v
 }

@@ -28,6 +28,11 @@ func LegacyPEM(caPath string) []byte {
 // new CA stop at the leaf. Old agent certificates stay valid because ca-legacy.crt is trusted
 // for client verification; a renewal then delivers the new ca.crt and the agent pins that.
 func MigrateEd25519(dir string) (bool, error) {
+	Files.Lock()
+	defer Files.Unlock()
+	if err := Recover(dir); err != nil {
+		return false, err
+	}
 	caPath, keyPath := filepath.Join(dir, "ca.crt"), filepath.Join(dir, "ca.key")
 	old, err := Load(caPath, keyPath)
 	if err != nil || !old.IsEd25519() {
