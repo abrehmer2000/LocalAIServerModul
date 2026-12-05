@@ -19,6 +19,7 @@ const embeddingRAMReserve = 2 << 30
 type companion struct {
 	cancel context.CancelFunc
 	done   chan struct{}
+	runner *agent.Runner
 }
 
 func (c *companion) stop() {
@@ -52,7 +53,7 @@ func (a *localAgent) startEmbedding() error {
 		agent.WithRuntimeDir(filepath.Join(a.dir, "runtimes")))
 	r.Manager.ExistingModel = a.settings.EmbeddingModel
 	ctx, cancel := context.WithCancel(a.ctx)
-	a.embed = companion{cancel: cancel, done: make(chan struct{})}
+	a.embed = companion{cancel: cancel, done: make(chan struct{}), runner: r}
 	go runOutbound(ctx, cancel, r, a.embed.done)
 	return nil
 }

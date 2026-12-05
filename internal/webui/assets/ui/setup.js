@@ -541,7 +541,7 @@ KB.register("setup", (ctx) => {
   });
   ctx.catalogProfile = catalogProfile;
   ctx.modelFitWarning = modelFitWarning;
-  ctx.setup = { showStep: showServerStep, update: updateSetup, isThisHost, startAgent: startThisHostAgent };
+  ctx.setup = { showStep: showServerStep, update: updateSetup, isThisHost, localAgentRequest, startAgent: startThisHostAgent };
   ctx.on("admin", (data) => {
     preselectModel();
     renderCatalog();

@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"time"
 
+	"localaiserver/internal/catalog"
 	"localaiserver/internal/event"
 	"localaiserver/internal/store"
 )
@@ -114,13 +115,19 @@ func (l *localAgentLink) call(ctx context.Context, s agentSession, method, path 
 	return l.client.Do(req)
 }
 
-// connect posts the enrollment bundle to the agent's token-protected setup API.
-func (l *localAgentLink) connect(ctx context.Context, s agentSession, bundle json.RawMessage) error {
-	body, err := json.Marshal(map[string]any{"bundle": bundle, "settings": map[string]string{}})
+// connect posts the enrollment bundle to the agent's token-protected setup API; a model path selects the
+// embedding companion (/setup/embedding) instead of the chat node.
+func (l *localAgentLink) connect(ctx context.Context, s agentSession, bundle json.RawMessage, embeddingModel string) error {
+	payload := map[string]any{"bundle": bundle, "settings": map[string]string{}}
+	path := "/setup/connect"
+	if embeddingModel != "" {
+		payload, path = map[string]any{"bundle": bundle, "model": embeddingModel}, "/setup/embedding"
+	}
+	body, err := json.Marshal(payload)
 	if err != nil {
 		return err
 	}
-	res, err := l.call(ctx, s, http.MethodPost, "/setup/connect", body)
+	res, err := l.call(ctx, s, http.MethodPost, path, body)
 	if err != nil {
 		return err
 	}
@@ -155,6 +162,7 @@ func requireLoopbackPeer(w http.ResponseWriter, r *http.Request) bool {
 func (c *central) registerLocalAgentRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /admin/local-agent", c.enrollLocalAgent)
 	mux.HandleFunc("POST /admin/local-agent/start", c.startLocalAgent)
+	mux.HandleFunc("POST /admin/local-agent/embedding", c.enrollLocalEmbedding)
 }
 
 // enrollLocalAgent issues a normal enrollment and hands it to the agent of this host.
@@ -181,10 +189,44 @@ func (c *central) enrollLocalAgent(w http.ResponseWriter, r *http.Request) {
 		relayCaptured(w, rec)
 		return
 	}
-	c.handOver(w, r, session, rec)
+	c.handOver(w, r, session, rec, "")
 }
 
-func (c *central) handOver(w http.ResponseWriter, r *http.Request, s agentSession, rec *captured) {
+// enrollLocalEmbedding adds the embedding companion node (RAG) to the already connected agent of this host.
+func (c *central) enrollLocalEmbedding(w http.ResponseWriter, r *http.Request) {
+	if c.ctl == nil || !requireLoopbackPeer(w, r) {
+		return
+	}
+	var in map[string]any
+	if json.NewDecoder(http.MaxBytesReader(w, r.Body, maxLocalAgentBody)).Decode(&in) != nil {
+		writeError(w, http.StatusBadRequest, "invalid_request")
+		return
+	}
+	path, _ := in["model"].(string)
+	if path == "" {
+		writeError(w, http.StatusBadRequest, "embedding_model_required")
+		return
+	}
+	in["model"] = catalog.LocalEmbeddingAlias
+	body, _ := json.Marshal(in)
+	session, err := c.agentLink.find(r.Context())
+	if err != nil {
+		writeError(w, http.StatusConflict, "local_agent_unavailable")
+		return
+	}
+	if st, e := c.agentLink.status(r.Context(), session); e != nil || !st.Connected {
+		writeError(w, http.StatusConflict, "local_agent_not_connected")
+		return
+	}
+	rec := c.issueEnrollment(r, body)
+	if rec.status != http.StatusCreated {
+		relayCaptured(w, rec)
+		return
+	}
+	c.handOver(w, r, session, rec, path)
+}
+
+func (c *central) handOver(w http.ResponseWriter, r *http.Request, s agentSession, rec *captured, embeddingModel string) {
 	var bundle struct {
 		NodeID string `json:"node_id"`
 	}
@@ -195,9 +237,13 @@ func (c *central) handOver(w http.ResponseWriter, r *http.Request, s agentSessio
 		writeError(w, http.StatusServiceUnavailable, "audit_unavailable")
 		return
 	}
-	if err := c.agentLink.connect(r.Context(), s, rec.body.Bytes()); err != nil {
+	if err := c.agentLink.connect(r.Context(), s, rec.body.Bytes(), embeddingModel); err != nil {
 		slog.Warn("local agent enrollment failed", "node_id", bundle.NodeID)
 		writeError(w, http.StatusBadGateway, "local_agent_enrollment_failed")
+		return
+	}
+	if embeddingModel != "" { // the companion runs inside the already autostarting agent
+		writeJSON(w, http.StatusCreated, map[string]any{"node_id": bundle.NodeID})
 		return
 	}
 	// the agent audits the autostart request itself; a failure leaves the connection intact

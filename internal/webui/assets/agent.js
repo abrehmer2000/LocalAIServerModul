@@ -28,6 +28,7 @@
     existing_model_not_found:
       "Die vorhandene Modelldatei wurde nicht gefunden.",
     already_connected: "Dieser Rechner ist bereits angemeldet.",
+    chat_node_required: "Zuerst den Chat-Knoten dieses Rechners verbinden.",
     autostart_unavailable_use_service_installation:
       "Automatischer Start ist hier nicht verfügbar. Für diesen Server ist ein Systemdienst erforderlich.",
   };
@@ -116,6 +117,26 @@
     return "Eigene GGUF-Datei „" + r.local_name + "“ geprüft. SHA-256: " + r.local_sha256 +
       "\nIm Dashboard freigeben, dann kann das Modell starten.";
   }
+  const embeddingStates = {
+    running: "bereit",
+    error: "Fehler – Zentrale prüfen",
+    idle: "startet (Freigabe in der Zentrale ausstehend)",
+  };
+  $("embedding-add").addEventListener("click", async () => {
+    $("embedding-add").disabled = true;
+    try {
+      const file = $("embedding-bundle").files[0];
+      if (!file || file.size > 65536) throw Error("Bitte die Verbindungsdatei auswählen.");
+      const value = JSON.parse(await file.text());
+      await api("/setup/embedding", { bundle: value, model: $("embedding-model").value.trim() });
+      $("embedding-bundle").value = "";
+      await status();
+    } catch (error) {
+      $("embedding-status").textContent = error.message;
+    } finally {
+      $("embedding-add").disabled = false;
+    }
+  });
   async function status() {
     try {
       const s = await api("/setup/status");
@@ -166,6 +187,11 @@
         ? "Servername: " + s.node_id
         : "";
       $("operation-panel").hidden = !connected;
+      $("embedding-panel").hidden = !connected;
+      $("embedding-form").hidden = Boolean(s.embedding);
+      $("embedding-status").textContent = s.embedding
+        ? "Embedding-Knoten " + s.embedding.node_id + ": " + (embeddingStates[s.embedding.report?.state] || "startet")
+        : "";
     } catch (error) {
       $("status").textContent = error.message;
       $("result").textContent = error.message;

@@ -22,6 +22,7 @@ type fakeAgent struct {
 	dir       string
 	connected bool
 	bundle    map[string]any
+	embedding map[string]any
 }
 
 func (f *fakeAgent) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -40,6 +41,11 @@ func (f *fakeAgent) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		_ = json.NewDecoder(r.Body).Decode(&in)
 		f.bundle, f.connected = in.Bundle, true
+		w.WriteHeader(http.StatusCreated)
+	case "/setup/embedding":
+		var in map[string]any
+		_ = json.NewDecoder(r.Body).Decode(&in)
+		f.embedding = in
 		w.WriteHeader(http.StatusCreated)
 	default:
 		http.NotFound(w, r)
@@ -96,8 +102,10 @@ func TestLocalAgentEnrollmentIsSingleUseAndAudited(t *testing.T) {
 	case <-time.After(15 * time.Second):
 		t.Fatal("not ready")
 	}
+	var postBody func(path, body string) (int, string)
 	body := `{"id":"this-pc","gateway":"https://127.0.0.1:` + strconv.Itoa(api) + `"}`
-	post := func(path string) (int, string) {
+	post := func(path string) (int, string) { return postBody(path, body) }
+	postBody = func(path, body string) (int, string) {
 		req, _ := http.NewRequest(http.MethodPost, uiURL+path, strings.NewReader(body))
 		req.Header.Set("Authorization", "Bearer "+key)
 		res, err := http.DefaultClient.Do(req)
@@ -126,11 +134,25 @@ func TestLocalAgentEnrollmentIsSingleUseAndAudited(t *testing.T) {
 	if code, text := post("/admin/local-agent"); code != http.StatusConflict || !strings.Contains(text, "already_connected") {
 		t.Fatalf("reuse: %d %s", code, text)
 	}
+	embed := `{"id":"this-pc-embedding","gateway":"https://127.0.0.1:` + strconv.Itoa(api) + `","model":"/models/embed.gguf"}`
+	if code, text := postBody("/admin/local-agent/embedding", `{"id":"x"}`); code != http.StatusBadRequest {
+		t.Fatalf("embedding without file: %d %s", code, text)
+	}
+	code, text := postBody("/admin/local-agent/embedding", embed)
+	if code != http.StatusCreated || !strings.Contains(text, "this-pc-embedding") {
+		t.Fatalf("embedding: %d %s", code, text)
+	}
+	agent.mu.Lock()
+	gotModel, _ := agent.embedding["model"].(string)
+	agent.mu.Unlock()
+	if gotModel != "/models/embed.gguf" {
+		t.Fatalf("agent got embedding model %q", gotModel)
+	}
 	stop()
 	if err := <-done; err != nil {
 		t.Fatal(err)
 	}
-	if n := countEvents(t, filepath.Join(dir, "gateway.db"), "admin.local_agent_enrollment"); n != 1 {
+	if n := countEvents(t, filepath.Join(dir, "gateway.db"), "admin.local_agent_enrollment"); n != 2 { // chat node and embedding companion
 		t.Fatalf("enrollment audit events: %d", n)
 	}
 }

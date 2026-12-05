@@ -34,6 +34,10 @@ Den Schlüssel nicht in Skripten oder Compose-Dateien im Repository ablegen, son
 
 `X-User-ID` muss nicht gesetzt werden: Die Identität im Audit ist der Besitzer des Schlüssels.
 
+## Dokumentensuche (RAG) mit Embedding-Modell auf demselben Rechner
+
+Dashboard der Zentrale, Karte des Chat-Servers dieses Rechners: Pfad der Embedding-GGUF-Datei eintragen und „Embedding-Modell hinzufügen (für Dokumentensuche/RAG)“ wählen. Die Zentrale legt den Begleitknoten `<Name>-embedding` (Modell `local-embedding-gguf`) an und übergibt ihn dem laufenden Agenten; im folgenden Schritt die Datei freigeben und starten. Der Chat-Server lässt dafür etwa 2 GiB RAM frei. Bei einem entfernten Agenten im Agentenfenster unter „Embedding-Modell“ eine zweite Verbindungsdatei und die GGUF-Datei wählen; dort steht auch der Status (bereit/startet/Fehler). In Open WebUI unter Einstellungen, Dokumente, als Embedding-Modell `local-embedding-gguf` über dieselbe Verbindung eintragen.
+
 ## Zertifikat der Zentrale vertrauen
 
 Die Zentrale verwendet standardmäßig ein Zertifikat der eigenen Installations-CA. Open WebUI muss dieser CA vertrauen, sonst scheitert die Verbindung mit einem TLS-Fehler. Üblicher Weg bei einem Python-Dienst: die CA-Datei in den Container einbinden und per `SSL_CERT_FILE` (und `REQUESTS_CA_BUNDLE`) darauf zeigen (mit `SSL_CERT_FILE` geprüft). Die Prüfung abzuschalten (`AIOHTTP_CLIENT_SESSION_SSL=false`) ist technisch möglich, aber nicht empfohlen. Wenn Open WebUI auf demselben Rechner wie die Zentrale läuft, gilt weiterhin: den Zertifikats-Host (Name oder IP) angeben, der im Zertifikat steht (Dashboard → Im Netzwerk freigeben → Hosts).

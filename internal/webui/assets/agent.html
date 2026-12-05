@@ -374,6 +374,21 @@
           </div>
         </form>
       </section>
+      <section class="panel" id="embedding-panel" hidden>
+        <h2>Embedding-Modell (für Dokumentensuche/RAG)</h2>
+        <p id="embedding-status" role="status"></p>
+        <div id="embedding-form">
+          <p>
+            In der Zentrale unter „Embedding-Modell hinzufügen“ eine zweite
+            Verbindungsdatei für diesen Rechner erstellen und hier auswählen.
+          </p>
+          <label for="embedding-bundle">Verbindungsdatei</label>
+          <input id="embedding-bundle" type="file" accept=".json,application/json" />
+          <label for="embedding-model">Embedding-GGUF-Datei (Pfad)</label>
+          <input id="embedding-model" autocomplete="off" />
+          <button id="embedding-add" type="button">Embedding-Modell hinzufügen</button>
+        </div>
+      </section>
       <section class="panel" id="operation-panel" hidden>
         <h2>Betrieb und Sicherung</h2>
         <p id="restart-mode" role="status"></p>

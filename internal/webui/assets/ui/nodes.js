@@ -198,6 +198,53 @@ KB.register("nodes", (ctx) => {
     );
     return wrap;
   }
+  // Adds the embedding companion (RAG) next to the chat node of this computer; approval and start reuse the setup step.
+  function embeddingControl(device) {
+    const wrap = document.createElement("div");
+    wrap.className = "launch-field";
+    const path = document.createElement("input");
+    path.setAttribute("aria-label", "Pfad der Embedding-GGUF-Datei");
+    path.placeholder = "Pfad der Embedding-GGUF-Datei";
+    const add = document.createElement("button");
+    add.type = "button";
+    add.className = "secondary";
+    add.textContent = "Embedding-Modell hinzufügen (für Dokumentensuche/RAG)";
+    const note = document.createElement("small");
+    note.setAttribute("role", "status");
+    add.addEventListener("click", async () => {
+      add.disabled = true;
+      try {
+        const id = device.id + "-embedding";
+        const result = await ctx.setup.localAgentRequest("/admin/local-agent/embedding", {
+          id,
+          gateway: byId("gateway-address").value.replace(/\/$/, ""),
+          model: path.value.trim(),
+        });
+        if (!result.ok) throw Error(embeddingErrors[result.code] || "Embedding-Modell konnte nicht hinzugefügt werden.");
+        S.setupNode = result.data.node_id;
+        byId("server-name").value = result.data.node_id;
+        byId("setup-finish").hidden = true;
+        byId("setup-test-result").textContent = "";
+        byId("add-server").open = true;
+        ctx.setup.showStep(3);
+        void load();
+        byId("add-server").scrollIntoView({ behavior: "smooth" });
+      } catch (e) {
+        note.textContent = e.message;
+      } finally {
+        add.disabled = false;
+      }
+    });
+    wrap.append(path, add, note);
+    return wrap;
+  }
+  const embeddingErrors = {
+    embedding_model_required: "Bitte den Pfad der Embedding-GGUF-Datei eintragen.",
+    local_agent_unavailable: "Auf diesem Rechner läuft kein Agent.",
+    local_agent_not_connected: "Der Agent dieses Rechners ist noch nicht verbunden.",
+    local_agent_requires_loopback: "Diese Funktion geht nur direkt am Rechner der Zentrale.",
+    local_agent_enrollment_failed: "Der Agent hat das Embedding-Modell abgelehnt (Pfad oder bereits vorhanden).",
+  };
   function renderDevices(data) {
     const container = byId("managed-devices");
     container.replaceChildren();
@@ -261,6 +308,12 @@ KB.register("nodes", (ctx) => {
         });
         card.append(start, note);
       }
+      if (
+        !device.revoked && device.connection === "outbound" && liveNode?.state === "ready" &&
+        device.model !== "local-embedding-gguf" && ctx.setup.isThisHost(device.id) &&
+        !data.devices.some((d) => d.model === "local-embedding-gguf" && !d.revoked)
+      )
+        card.append(embeddingControl(device));
       if (waiting && !(ctx.setup.isThisHost(device.id) && !report.os)) {
         const resume = document.createElement("button");
         resume.type = "button";
