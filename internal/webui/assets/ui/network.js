@@ -148,8 +148,11 @@ KB.register("network", (ctx) => {
     ollamaNote.classList.toggle("error", view.enabled && !view.running);
     if (view.enabled && !view.running) {
       ollamaNote.textContent =
-        "Port " + view.port + " ist belegt (läuft evtl. ein echtes Ollama?) – Zugang ist NICHT aktiv. " +
-        "Nach dem Beenden des anderen Programms „Übernehmen“ erneut drücken.";
+        view.error === "listener_failed"
+          ? "Der Zugang auf Port " + view.port + " ist unerwartet beendet worden – Zugang ist NICHT aktiv. " +
+            "„Übernehmen“ startet ihn neu."
+          : "Port " + view.port + " ist belegt (läuft evtl. ein echtes Ollama?) – Zugang ist NICHT aktiv. " +
+            "Nach dem Beenden des anderen Programms „Übernehmen“ erneut drücken.";
     } else {
       ollamaNote.textContent = view.enabled
         ? view.key_active
