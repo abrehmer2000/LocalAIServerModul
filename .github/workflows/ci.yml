@@ -131,7 +131,7 @@ jobs:
       - name: No leftover agent processes
         run: "! pgrep -f '[a]gent-ui --dir'"
   macos-pkg:
-    # Real install of the unsigned pkg on macOS: LaunchDaemons, one-click agent, autostart, uninstall.
+    # Real install of the unsigned pkg on macOS: LaunchDaemons, one-click agent, autostart, inference, uninstall.
     if: github.event_name != 'schedule'
     runs-on: macos-latest
     timeout-minutes: 25
@@ -147,5 +147,12 @@ jobs:
         run: |
           bash scripts/build_macos_pkg.sh stage
           bash scripts/build_macos_pkg.sh pkg 0.0.0 dist/KI-Basis-0.0.0-macos-unsigned.pkg
-      - name: Install, one-click agent, restart, uninstall
-        run: bash scripts/macos_pkg_smoke.sh dist/KI-Basis-0.0.0-macos-unsigned.pkg
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Test model
+        run: |
+          pip install numpy==2.5.4 gguf==0.19.0
+          python scripts/prepare_test_model.py --context-length 2048 --output "$RUNNER_TEMP/tinystories15M.gguf"
+      - name: Install, one-click agent, restart, inference, uninstall
+        run: bash scripts/macos_pkg_smoke.sh dist/KI-Basis-0.0.0-macos-unsigned.pkg "$RUNNER_TEMP/tinystories15M.gguf"

@@ -1,10 +1,12 @@
 #!/usr/bin/env bash
 # Installs the pkg on a real macOS machine and walks the one-click path without a browser, like windows_msi_smoke.ps1:
 # install -> "Diesen Rechner verwenden" (the dashboard's own routes) -> restart -> autostart off -> uninstall.
-# Needs sudo and jq. Usage: macos_pkg_smoke.sh dist/KI-Basis-0.0.0-macos-unsigned.pkg
+# Needs sudo and jq. Usage: macos_pkg_smoke.sh dist/KI-Basis-0.0.0-macos-unsigned.pkg [tiny.gguf]
+# Without the model the inference part is skipped (it downloads the llama.cpp runtime from the allowlist).
 set -euo pipefail
 
-pkg="${1:?usage: macos_pkg_smoke.sh PKG}"
+pkg="${1:?usage: macos_pkg_smoke.sh PKG [MODEL.gguf]}"
+model_src="${2:-}"
 zentrale=de.ki-basis.zentrale
 agent=de.ki-basis.agent
 data_root="/Library/Application Support/KI-Basis"
@@ -14,6 +16,9 @@ logs=/Library/Logs/KI-Basis
 dashboard=http://127.0.0.1:3000 # loopback dashboard port; it forwards /admin/ to the API like the browser does
 gateway=https://127.0.0.1:8443  # must match the gateway certificate (issued for 127.0.0.1)
 node_id=ci-node
+model_dir="/Library/Application Support/KI-Basis-CI" # outside the install folders, readable by the service account
+model_file="$model_dir/test-model.gguf"
+ca_file="${RUNNER_TEMP:-/tmp}/ki-basis-ca.crt"
 install_log="${RUNNER_TEMP:-/tmp}/ki-basis-install.log"
 body_file="${RUNNER_TEMP:-/tmp}/ki-basis-response.json"
 
@@ -29,7 +34,14 @@ diagnostics() {
     echo "--- launchctl print $name"; sudo launchctl print "system/de.ki-basis.$name" 2>&1 | head -n 30 || true
   done
 }
-trap '[ $? -eq 0 ] || diagnostics' EXIT
+cleanup() {
+  local code=$?
+  [ "$code" -eq 0 ] || diagnostics
+  rm -f "$ca_file"
+  [ -z "$model_src" ] || sudo rm -rf "$model_dir"
+  return "$code"
+}
+trap cleanup EXIT
 
 # Polls until the command succeeds. Usage: wait_until SECONDS "what" command [args...]
 wait_until() {
@@ -62,6 +74,7 @@ read_admin_key() {
   return 1
 }
 
+api_key=
 admin() { # METHOD PATH [JSON]
   api "$1" "$dashboard$2" "${3:-}" -H "Authorization: Bearer $admin_key" -H 'X-User-ID: ci-smoke'
 }
@@ -92,9 +105,84 @@ node_reported() {
     jq -e --arg id "$node_id" '.devices[] | select(.id == $id and (.revoked | not) and (.report.os // "") != "")' "$body_file" >/dev/null
 }
 
+node_ready() {
+  admin GET /admin/overview && [ "$status" = 200 ] &&
+    jq -e --arg id "$node_id" '.nodes[] | select(.id == $id and .state == "ready")' "$body_file" >/dev/null
+}
+
+# One field of this node's last report, e.g. .backend (empty if there is none yet).
+node_report_field() {
+  admin GET /admin/overview && [ "$status" = 200 ] || return 1
+  jq -r --arg id "$node_id" ".devices[] | select(.id == \$id and (.revoked | not)) | .report$1 // empty" "$body_file"
+}
+node_has_sha() { [ -n "$(node_report_field .local_sha256)" ]; }
+
+# Must exist before the agent starts: it reads settings.json only at startup. No binary is set, so the agent fetches
+# the llama.cpp runtime from its allowlist. The file belongs to the service account like the agent's own copy.
+install_test_model() {
+  sudo mkdir -p "$model_dir"
+  sudo cp "$model_src" "$model_file"
+  sudo chmod -R a+rX "$model_dir"
+  jq -nc --arg model "$model_file" --arg models "$agent_dir/models" \
+    '{engine: "http://127.0.0.1:8082", models: $models, existing_model: $model}' |
+    sudo tee "$agent_dir/settings.json" >/dev/null
+  sudo chown _kibasis "$agent_dir/settings.json"
+  sudo chmod 600 "$agent_dir/settings.json"
+  old_pid=$(daemon_field "$agent" pid)
+  sudo launchctl kickstart -k "system/$agent"
+  wait_until 60 'Agent läuft mit den Modell-Einstellungen in einem neuen Prozess' agent_restarted
+  wait_until 60 'Agent wartet nach dem Neustart unverbunden' agent_waiting
+}
+
+# One authenticated gateway call that must answer 200 with a non-empty text at the given jq path.
+gateway_chat() { # NAME PATH JSON TEXT_JQ_PATH
+  api POST "$gateway$2" "$3" -H "Authorization: Bearer $api_key" --cacert "$ca_file"
+  [ "$status" = 200 ] || die "$1: HTTP $status $(body)"
+  jq -e "$4 | select(type == \"string\" and length > 0)" "$body_file" >/dev/null || die "$1: Antwort ohne Text: $(body)"
+  echo "$1: OK"
+}
+
+# Real inference like the dashboard's setup: approve the agent's own file by SHA-256, start it, ask through the gateway.
+test_inference() {
+  local hw_backend sha runtime_backend running_backend
+  wait_until 120 'Agent meldet die SHA-256 der Modelldatei' node_has_sha
+  # Read before the engine starts: what the agent detected on this machine.
+  hw_backend=$(node_report_field .backend)
+  sha=$(node_report_field .local_sha256)
+  # The plan uses the CPU like the Windows smoke: GitHub's macOS VMs may have no usable Metal device.
+  admin POST "/admin/nodes/$node_id/action" "{\"action\":\"start\",\"gpu\":\"cpu\",\"approve_sha256\":\"$sha\"}"
+  [ "$status" = 202 ] || die "Modell starten: HTTP $status $(body)"
+  # Runtime download (GitHub), checksum, engine start: generous limit.
+  wait_until 900 'Knoten ist bereit' node_ready
+
+  # The runtime build the agent chose for this machine, and what the running engine reports.
+  agent_setup GET /setup/status
+  [ "$status" = 200 ] || die "setup/status: HTTP $status $(body)"
+  runtime_backend=$(body | jq -r '.runtime.backend // ""')
+  running_backend=$(node_report_field .backend)
+  echo "Backend: Hardware=${hw_backend:-?} Laufzeit=${runtime_backend:-?} laufende Engine=${running_backend:-?}"
+  if [ "$(uname -m)" = arm64 ]; then
+    [ "$hw_backend" = metal ] || die "Apple Silicon: Hardware-Backend ist nicht metal: ${hw_backend:-leer}"
+    [ "$runtime_backend" = metal ] || die "Apple Silicon: Laufzeit ist nicht metal: ${runtime_backend:-leer}"
+  fi
+
+  admin POST /admin/keys '{"owner":"ci-smoke"}'
+  api_key=$(body | jq -r '.key // empty')
+  case "$api_key" in kb_*) ;; *) die "API-Schlüssel wurde nicht erzeugt: HTTP $status" ;; esac
+  # The gateway certificate is signed by the installation CA; it is trusted for these calls only.
+  sudo cat "$zentrale_dir/pki/ca.crt" >"$ca_file" || die 'CA-Zertifikat fehlt'
+  gateway_chat 'chat/completions' /v1/chat/completions \
+    '{"model":"local-gguf","max_tokens":8,"messages":[{"role":"user","content":"Once upon a time"}]}' '.choices[0].message.content'
+  gateway_chat 'api/chat' /api/chat \
+    '{"model":"local-gguf","stream":false,"options":{"num_predict":8},"messages":[{"role":"user","content":"Once upon a time"}]}' \
+    '.message.content'
+}
+
 # The dashboard retries the enrollment until the freshly started agent answers; so does this.
 enroll() {
-  admin POST /admin/local-agent "{\"id\":\"$node_id\",\"gateway\":\"$gateway\",\"capacity\":1}"
+  local json="{\"id\":\"$node_id\",\"gateway\":\"$gateway\",\"capacity\":1}"
+  [ -z "$model_src" ] || json="{\"id\":\"$node_id\",\"gateway\":\"$gateway\",\"capacity\":1,\"model\":\"local-gguf\"}"
+  admin POST /admin/local-agent "$json"
   ! { [ "$status" = 409 ] && grep -q local_agent_unavailable "$body_file"; } && [ "$status" != 0 ]
 }
 
@@ -116,6 +204,11 @@ wait_until 30 'Admin-Schlüssel vorhanden' read_admin_key
 admin GET /admin/overview
 [ "$status" = 200 ] || die "Admin-Schlüssel wird von der Zentrale abgelehnt (HTTP $status)"
 
+if [ -n "$model_src" ]; then
+  step 'Testmodell einrichten (eigene GGUF-Datei, Agent neu starten)'
+  install_test_model
+fi
+
 step '"Diesen Rechner verwenden": Agent finden und anmelden'
 admin POST /admin/local-agent/start
 case "$status" in 200 | 202) ;; *) die "local-agent/start: HTTP $status $(body)" ;; esac
@@ -133,6 +226,11 @@ sudo launchctl kickstart -k "system/$agent"
 wait_until 60 'Agent läuft nach dem Neustart in einem neuen Prozess' agent_restarted
 wait_until 60 'Agent ist nach dem Neustart verbunden' agent_connected
 wait_until 90 'Zentrale kennt den Knoten nach dem Neustart' node_reported
+
+if [ -n "$model_src" ]; then
+  step 'Echte Inferenz: eigene GGUF-Datei, Laufzeit-Download, Antwort über das Gateway'
+  test_inference
+fi
 
 step 'Autostart aus, Neustart: Daemon beendet sich sauber'
 agent_setup POST /setup/autostart '{"enabled":false}'
