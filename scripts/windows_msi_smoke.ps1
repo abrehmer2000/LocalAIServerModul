@@ -115,10 +115,10 @@ try {
     Assert ((Service-Text 'qc' $Agent) -match 'START_TYPE\s*:\s*2\b') "$Agent hat keine automatische Startart"
     # LocalService (the Zentrale's account) may query and start the agent service but never reconfigure or stop it.
     $sddl = (& sc.exe sdshow $Agent) -join ''
-    $aces = [regex]::Matches($sddl, '\(([^()]*)\)') | ForEach-Object { , ($_.Groups[1].Value -split ';') }
-    $local = $aces | Where-Object { $_[5] -eq 'LS' }
+    # Match the LocalService ACE directly: piping nested arrays through Where-Object would flatten them.
+    $local = [regex]::Matches($sddl, '\(A;;([A-Z]+);;;LS\)') | ForEach-Object { $_.Groups[1].Value }
     Assert ($local) "Dienst-SDDL enthält keinen Eintrag für LocalService: $sddl"
-    $rights = foreach ($ace in $local) { [regex]::Matches($ace[2], '..') | ForEach-Object Value }
+    $rights = foreach ($ace in $local) { [regex]::Matches($ace, '..') | ForEach-Object Value }
     Assert ($rights -contains 'RP') "LocalService darf den Agent-Dienst nicht starten: $sddl"
     foreach ($forbidden in 'DC', 'WP', 'DT', 'WD', 'WO', 'SD') {
         Assert ($rights -notcontains $forbidden) "LocalService hat das Recht $forbidden am Agent-Dienst: $sddl"
