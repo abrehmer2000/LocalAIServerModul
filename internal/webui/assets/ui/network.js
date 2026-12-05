@@ -7,6 +7,8 @@ KB.register("network", (ctx) => {
     managed_by_config_file: "Die Freigabe wird in der Konfigurationsdatei gesteuert und kann hier nicht geändert werden.",
     port_in_use: "Der Port ist belegt. Bitte einen anderen Port wählen.",
     invalid_network_settings: "Ungültige Eingabe: mindestens ein Host (IP oder Name) und ein Port von 1 bis 65535.",
+    invalid_ollama_settings:
+      "Ungültige Eingabe: mindestens ein Client-Netz (z. B. 192.168.1.0/24, nicht 0.0.0.0/0) und ein Schlüssel ohne Administratorrechte.",
   };
   const el = (tag, text, attrs = {}) => {
     const node = document.createElement(tag);
@@ -23,8 +25,8 @@ KB.register("network", (ctx) => {
   const result = el("div", "", { id: "net-result" });
   const form = el("form");
   let caPem = "";
-  async function call(payload) {
-    const response = await fetch("/admin/settings/network", {
+  async function call(payload, path = "network") {
+    const response = await fetch("/admin/settings/" + path, {
       method: payload ? "POST" : "GET",
       headers: { Authorization: "Bearer " + S.apiKey, "X-User-ID": S.userId, "Content-Type": "application/json" },
       body: payload ? JSON.stringify(payload) : undefined,
@@ -125,14 +127,82 @@ KB.register("network", (ctx) => {
     note,
     result,
   );
+  // Ollama-compatible access: plain HTTP for tools that can neither send a header nor trust a CA.
+  const ollamaOn = el("input", "", { id: "ollama-enabled", type: "checkbox" });
+  const ollamaNets = el("input", "", { id: "ollama-cidrs", placeholder: "z. B. 192.168.1.0/24, durch Komma getrennt" });
+  const ollamaKey = el("select", "", { id: "ollama-key" });
+  const ollamaApply = el("button", "Übernehmen", { type: "submit" });
+  const ollamaNote = el("p", "", { id: "ollama-note", role: "status" });
+  const ollamaForm = el("form");
+  function renderOllama(view) {
+    ollamaOn.checked = view.enabled;
+    ollamaNets.value = view.cidrs.join(", ");
+    const options = view.keys.map((k) => el("option", k.id + " (" + k.owner + ")", { value: k.id }));
+    ollamaKey.replaceChildren(el("option", "Schlüssel wählen", { value: "" }), ...options);
+    ollamaKey.value = view.key_id;
+    ollamaNote.textContent = view.enabled
+      ? view.key_active
+        ? "Aktiv auf Port " + view.port + "."
+        : "Der zugeordnete Schlüssel ist widerrufen: Anfragen werden mit 401 abgelehnt."
+      : "";
+  }
+  async function refreshOllama() {
+    const current = S.session;
+    try {
+      const view = await call(undefined, "ollama");
+      if (current === S.session) renderOllama(view);
+    } catch (error) {
+      if (current === S.session) ollamaNote.textContent = error.message;
+    }
+  }
+  ollamaForm.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    ollamaApply.disabled = true;
+    ollamaNote.textContent = "";
+    const cidrs = ollamaNets.value.split(",").map((n) => n.trim()).filter(Boolean);
+    try {
+      renderOllama(await call({ enabled: ollamaOn.checked, cidrs, key_id: ollamaKey.value }, "ollama"));
+    } catch (error) {
+      ollamaNote.textContent = error.message;
+    }
+    ollamaApply.disabled = false;
+  });
+  const ollamaHeading = el("div", "", { className: "panel-heading" });
+  ollamaHeading.append(el("h2", "Ollama-kompatibler Zugang (HTTP, Port 11434)"));
+  ollamaForm.append(
+    (() => {
+      const row = el("label", " Zugang ohne Schlüssel-Header und ohne CA erlauben", { className: "check-label" });
+      row.prepend(ollamaOn);
+      return row;
+    })(),
+    el("label", "Erlaubte Client-Netze", { htmlFor: "ollama-cidrs" }),
+    ollamaNets,
+    el("label", "Alle Anfragen zählen auf diesen API-Schlüssel", { htmlFor: "ollama-key" }),
+    ollamaKey,
+    ollamaApply,
+  );
+  panel.append(
+    ollamaHeading,
+    el(
+      "p",
+      "Warnung: unverschlüsselt. Jeder Rechner in den erlaubten Netzen nutzt diesen Schlüssel ohne weitere Anmeldung; " +
+        "Kontingent, Audit und Widerruf gelten für diesen einen Schlüssel. Nur Ollama-Pfade (/api/*) sind erreichbar. " +
+        "Standardmäßig aus. Firewall des Rechners für den Port nur für diese Netze öffnen.",
+      { className: "muted" },
+    ),
+    ollamaForm,
+    ollamaNote,
+  );
   ctx.on("admin", () => {
     panel.hidden = false;
     void refresh();
+    void refreshOllama();
   });
   const hide = () => {
     panel.hidden = true;
     result.replaceChildren();
     note.textContent = "";
+    ollamaNote.textContent = "";
     caPem = "";
   };
   ctx.on("admin-denied", hide);

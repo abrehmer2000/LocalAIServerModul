@@ -2,6 +2,10 @@
 
 Verhaltensänderungen seit Commit `84cc728` (Stand 01.12.2026). Das Umstellen einer bestehenden Installation beschreibt [UPGRADE.md](UPGRADE.md). Fehlerbedeutungen: [FEHLERCODES.md](FEHLERCODES.md). Begriffe: [GLOSSAR.md](GLOSSAR.md).
 
+## Ollama-Werkzeuge ohne Header und CA (optional)
+
+- **Ollama-kompatibler Zugang**: Neue Einstellung im Netzwerk-Bereich des Dashboards, standardmäßig aus. Eingeschaltet öffnet die Zentrale zusätzlich einen unverschlüsselten HTTP-Port (11434), der nur `/api/*` und `GET`/`HEAD /` bedient. Pflicht sind erlaubte Client-Netze (CIDR, nicht `/0`) und ein bestehender Schlüssel ohne Administratorrechte, dem alle Anfragen ohne eigenen Bearer-Header zugerechnet werden (Warteschlange, Audit, Widerruf). Andere Netze erhalten 403, ein widerrufener Schlüssel 401.
+
 ## Windows: „Diesen Rechner verwenden“ funktioniert wieder
 
 - **Gezielter Dienststart**: Dashboard-Aktionen starten den Agent-Dienst mit dem Argument `on-demand`; nur der Rechnerstart beendet den Dienst bei fehlender `agent.json` oder gesetztem `autostart.off` sofort. Zuvor entstand beim ersten Verbinden keine Agent-UI-Sitzung.

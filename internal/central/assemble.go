@@ -8,6 +8,7 @@ import (
 	"localaiserver/internal/control"
 	"localaiserver/internal/gateway"
 	"localaiserver/internal/store"
+	"net"
 	"net/http"
 	"sync"
 	"sync/atomic"
@@ -27,6 +28,13 @@ type central struct {
 	uiHandler atomic.Pointer[http.Handler]
 	netMu     sync.Mutex // serializes network setting changes
 	agentLink *localAgentLink
+
+	// Optional HTTP listener for Ollama tools without header and CA support; off by default.
+	ollamaMu     sync.Mutex
+	ollamaSrv    *http.Server
+	ollamaLn     net.Listener
+	ollamaPolicy atomic.Pointer[ollamaPolicy]
+	ollamaPort   int
 }
 
 // assemble builds the gateway, the control plane (only with a control CA) and the API mux.

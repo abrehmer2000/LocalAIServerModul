@@ -17,6 +17,10 @@ func (c *central) registerSettingsRoutes(mux *http.ServeMux) {
 	})
 	// POST, not PUT: the loopback dashboard proxy forwards only GET and POST.
 	mux.HandleFunc("POST /admin/settings/network", c.postNetwork)
+	mux.HandleFunc("GET /admin/settings/ollama", func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, http.StatusOK, c.ollamaState(r.Context()))
+	})
+	mux.HandleFunc("POST /admin/settings/ollama", c.postOllama)
 }
 
 func (c *central) postNetwork(w http.ResponseWriter, r *http.Request) {

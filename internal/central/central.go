@@ -30,6 +30,7 @@ type Options struct {
 	APIPort     int
 	UIPort      int
 	UI          bool
+	OllamaPort  int // port of the optional Ollama access listener; 0 means 11434
 	// OnReady runs once all listeners are up; adminKey is empty if no key can be shown.
 	OnReady func(uiURL, adminKey string)
 }
@@ -57,6 +58,7 @@ func Run(ctx context.Context, o Options) error {
 	}
 	defer c.close()
 	c.managed = o.Dir != ""
+	c.ollamaPort = o.OllamaPort
 	outcome := "configuration_loaded"
 	if o.Dir != "" {
 		outcome = "local_preview"
