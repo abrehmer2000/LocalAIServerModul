@@ -145,11 +145,18 @@ KB.register("network", (ctx) => {
     const options = view.keys.map((k) => el("option", k.id + " (" + k.owner + ")", { value: k.id }));
     ollamaKey.replaceChildren(el("option", "Schlüssel wählen", { value: "" }), ...options);
     ollamaKey.value = view.key_id;
-    ollamaNote.textContent = view.enabled
-      ? view.key_active
-        ? "Aktiv auf Port " + view.port + "."
-        : "Der zugeordnete Schlüssel ist widerrufen: Anfragen werden mit 401 abgelehnt."
-      : "";
+    ollamaNote.classList.toggle("error", view.enabled && !view.running);
+    if (view.enabled && !view.running) {
+      ollamaNote.textContent =
+        "Port " + view.port + " ist belegt (läuft evtl. ein echtes Ollama?) – Zugang ist NICHT aktiv. " +
+        "Nach dem Beenden des anderen Programms „Übernehmen“ erneut drücken.";
+    } else {
+      ollamaNote.textContent = view.enabled
+        ? view.key_active
+          ? "Aktiv auf Port " + view.port + "."
+          : "Der zugeordnete Schlüssel ist widerrufen: Anfragen werden mit 401 abgelehnt."
+        : "";
+    }
   }
   let latestOllama = 0;
   async function refreshOllama() {
@@ -196,6 +203,8 @@ KB.register("network", (ctx) => {
       "p",
       "Warnung: unverschlüsselt. Jeder Rechner in den erlaubten Netzen nutzt diesen Schlüssel ohne weitere Anmeldung; " +
         "Kontingent, Audit und Widerruf gelten für diesen einen Schlüssel. Nur Ollama-Pfade (/api/*) sind erreichbar. " +
+        "Von Clients gesendete Schlüssel werden hier ignoriert (sie würden unverschlüsselt übertragen); " +
+        "im Audit erscheint die Client-IP als Unterbenutzer. " +
         "Standardmäßig aus. Firewall des Rechners für den Port nur für diese Netze öffnen.",
       { className: "muted" },
     ),

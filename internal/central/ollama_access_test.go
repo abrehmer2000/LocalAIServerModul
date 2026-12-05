@@ -113,16 +113,56 @@ func TestOllamaAccessActsAsChosenKeyOnOllamaPathsOnly(t *testing.T) {
 	if !auditHasKey(t, filepath.Join(f.dir, "gateway.db"), "models.listed", id) {
 		t.Fatal("request not attributed to the chosen key in the audit log")
 	}
-	// A client's own Bearer key still wins and is checked normally.
+	// A key sent by the client must not be used: it would travel unencrypted.
+	other := f.newKey(t, false)
+	_, out := f.admin(t, "POST", "/admin/keys", `{"owner":"team-b"}`)
+	secret, _ := out["key"].(string)
 	req, _ := http.NewRequest("GET", "http://127.0.0.1:"+strconv.Itoa(f.ollama)+"/api/tags", nil)
-	req.Header.Set("Authorization", "Bearer wrong")
+	req.Header.Set("Authorization", "Bearer "+secret)
+	req.Header.Set("X-User-ID", "spoofed")
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
 		t.Fatal(err)
 	}
 	resp.Body.Close()
-	if resp.StatusCode != 401 {
-		t.Fatalf("wrong own key: %d, want 401", resp.StatusCode)
+	if resp.StatusCode != 200 || secret == "" {
+		t.Fatalf("client key request: %d (secret %q)", resp.StatusCode, secret)
+	}
+	db := filepath.Join(f.dir, "gateway.db")
+	if auditHasKey(t, db, "models.listed", other) || !auditHasSubUser(t, db, "ip:127.0.0.1") || auditHasSubUser(t, db, "spoofed") {
+		t.Fatal("audit must show the fixed key and the client IP, not the client's key or X-User-ID")
+	}
+}
+
+func TestOllamaAccessReportsBusyPortAndRejectsMappedCIDR(t *testing.T) {
+	f := startManaged(t)
+	f.waitAPI(t)
+	id := f.newKey(t, false)
+	if status := f.setOllama(t, `"::ffff:10.0.0.0/104"`, id); status != 400 {
+		t.Fatalf("mapped CIDR: %d, want 400", status)
+	}
+	if status := f.setOllama(t, `"127.0.0.0/8"`, id); status != 200 {
+		t.Fatalf("enable: %d", status)
+	}
+	if _, v := f.admin(t, "GET", "/admin/settings/ollama", ""); v["running"] != true {
+		t.Fatalf("running state: %v", v)
+	}
+	f.stop()
+	<-f.done
+	busy, err := net.Listen("tcp", net.JoinHostPort("0.0.0.0", strconv.Itoa(f.ollama)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer busy.Close()
+	ready := make(chan string, 1)
+	startRun(t, Options{
+		Dir: f.dir, APIPort: f.api, UIPort: freePort(t), UI: true, OllamaPort: f.ollama,
+		OnReady: func(u, _ string) { ready <- u },
+	})
+	<-ready
+	_, v := f.admin(t, "GET", "/admin/settings/ollama", "")
+	if v["enabled"] != true || v["running"] != false || v["error"] != "port_in_use" {
+		t.Fatalf("busy port state: %v", v)
 	}
 }
 
@@ -164,6 +204,24 @@ func auditHasKey(t *testing.T, db, typ, keyID string) bool {
 	found := false
 	_, err = st.Verify(context.Background(), func(r store.Record) error {
 		found = found || r.Event.Type == typ && r.Event.KeyID == keyID
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return found
+}
+
+func auditHasSubUser(t *testing.T, db, sub string) bool {
+	t.Helper()
+	st, err := store.Open(db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	found := false
+	_, err = st.Verify(context.Background(), func(r store.Record) error {
+		found = found || r.Event.SubUser == sub
 		return nil
 	})
 	if err != nil {

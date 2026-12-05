@@ -67,8 +67,9 @@ func (c *central) validateOllama(in ollamaSetting) (ollamaSetting, error) {
 	nets := make([]string, 0, len(in.CIDRs))
 	for _, raw := range in.CIDRs {
 		p, err := netip.ParsePrefix(strings.TrimSpace(raw))
-		// /0 would open the port to everyone, which is not the purpose of this setting.
-		if err != nil || p.Bits() == 0 {
+		// /0 would open the port to everyone, which is not the purpose of this setting. IPv4-mapped
+		// prefixes could never match: allows() unmaps client addresses.
+		if err != nil || p.Bits() == 0 || p.Addr().Is4In6() {
 			return in, errInvalidOllama
 		}
 		nets = append(nets, p.Masked().String())
@@ -114,13 +115,16 @@ func (c *central) startOllama(s ollamaSetting) error {
 	defer c.ollamaMu.Unlock()
 	if !s.Enabled {
 		c.stopOllamaLocked()
+		c.ollamaErr = ""
 		return nil
 	}
 	if c.ollamaSrv == nil {
 		ln, err := net.Listen("tcp", c.ollamaAddress())
 		if err != nil {
+			c.ollamaErr = "port_in_use"
 			return errPortInUse
 		}
+		c.ollamaErr = ""
 		srv := &http.Server{
 			Handler:           http.HandlerFunc(c.serveOllama),
 			ReadHeaderTimeout: 10 * time.Second,
@@ -156,7 +160,7 @@ func (c *central) stopOllamaLocked() {
 }
 
 // serveOllama answers only the Ollama paths and only for the allowed networks; every request
-// acts as the chosen key unless it brings its own Bearer key.
+// acts as the chosen key and is attributed to the client address as sub-user.
 func (c *central) serveOllama(w http.ResponseWriter, r *http.Request) {
 	p := c.ollamaPolicy.Load()
 	if p == nil || !p.allows(r.RemoteAddr) {
@@ -168,11 +172,22 @@ func (c *central) serveOllama(w http.ResponseWriter, r *http.Request) {
 		writeOllamaError(w, http.StatusNotFound, "Endpunkt wird nicht unterstützt")
 		return
 	}
+	// The port is unencrypted: a client key would travel in clear text, so it is never used.
+	r.Header.Del("Authorization")
+	r.Header.Del("x-api-key")
+	r.Header.Set("X-User-ID", clientSubUser(r.RemoteAddr))
 	if root {
 		// A browser must not get the dashboard on this unencrypted port, only the Ollama probe answer.
 		r.Header.Del("Accept")
 	}
 	c.handler.ServeHTTP(w, r.WithContext(gateway.WithFixedKey(r.Context(), p.keyID)))
+}
+
+// clientSubUser names the caller in the audit log; allows() already accepted RemoteAddr.
+func clientSubUser(remote string) string {
+	host, _, _ := net.SplitHostPort(remote)
+	ip, _ := netip.ParseAddr(host)
+	return "ip:" + ip.Unmap().WithZone("").String()
 }
 
 func writeOllamaError(w http.ResponseWriter, status int, msg string) {
@@ -186,6 +201,8 @@ type ollamaView struct {
 	CIDRs     []string   `json:"cidrs"`
 	KeyID     string     `json:"key_id"`
 	KeyActive bool       `json:"key_active"`
+	Running   bool       `json:"running"`
+	Error     string     `json:"error,omitempty"`
 	Keys      []ollamaKV `json:"keys"`
 }
 
@@ -197,6 +214,9 @@ type ollamaKV struct {
 func (c *central) ollamaState(ctx context.Context) ollamaView {
 	s := c.loadOllama(ctx)
 	v := ollamaView{Enabled: s.Enabled, Port: c.ollamaPortNumber(), CIDRs: s.CIDRs, KeyID: s.KeyID, Keys: []ollamaKV{}}
+	c.ollamaMu.Lock()
+	v.Running, v.Error = c.ollamaSrv != nil, c.ollamaErr
+	c.ollamaMu.Unlock()
 	for _, k := range c.gw.Keys().Records() {
 		if !k.Admin {
 			v.Keys = append(v.Keys, ollamaKV{ID: k.ID, Owner: k.Owner})
@@ -214,7 +234,9 @@ func (c *central) ollamaPortNumber() int {
 
 // applyOllama starts or stops the listener first and persists last, so a busy port changes nothing.
 func (c *central) applyOllama(ctx context.Context, in ollamaSetting, actor string) error {
+	c.ollamaMu.Lock()
 	prev := c.loadOllama(ctx)
+	c.ollamaMu.Unlock()
 	if err := c.startOllama(in); err != nil {
 		return err
 	}

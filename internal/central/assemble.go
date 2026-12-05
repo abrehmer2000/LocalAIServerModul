@@ -33,6 +33,7 @@ type central struct {
 	ollamaMu     sync.Mutex
 	ollamaSrv    *http.Server
 	ollamaLn     net.Listener
+	ollamaErr    string // code of the last failed start; empty while the listener runs or is off
 	ollamaPolicy atomic.Pointer[ollamaPolicy]
 	ollamaPort   int
 }

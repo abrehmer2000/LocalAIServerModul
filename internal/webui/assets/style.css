@@ -270,7 +270,8 @@ button:disabled {
   min-height: 18px;
   margin: 14px 0 0;
 }
-#connection-message.error {
+#connection-message.error,
+#ollama-note.error {
   color: #a24232;
 }
 .model-panel {

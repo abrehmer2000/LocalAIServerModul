@@ -21,6 +21,8 @@ type netFixture struct {
 	api      int
 	ollama   int
 	client   *http.Client
+	stop     func()
+	done     chan error
 }
 
 func startManaged(t *testing.T) *netFixture {
@@ -29,10 +31,11 @@ func startManaged(t *testing.T) *netFixture {
 	f := &netFixture{dir: dir, api: freePort(t), ollama: freePort(t)}
 	ready := make(chan string, 1)
 	keys := make(chan string, 1)
-	_, done := startRun(t, Options{
+	stop, done := startRun(t, Options{
 		Dir: dir, APIPort: f.api, UIPort: freePort(t), UI: true, OllamaPort: f.ollama,
 		OnReady: func(u, k string) { ready <- u; keys <- k },
 	})
+	f.stop, f.done = stop, done
 	select {
 	case <-ready:
 	case err := <-done:
