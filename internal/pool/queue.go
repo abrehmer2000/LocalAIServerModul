@@ -131,11 +131,11 @@ func (p *Pool) armLocked(model string, q *modelQueue) {
 // eligibleLocked reports whether any replica of model could ever serve: static nodes
 // always, dynamic nodes only when ready, leased and not revoked (an unknown answer counts
 // as eligible: the lookup is retried, queued waiters are kept). Busy or briefly failed
-// nodes still count as eligible.
-func (p *Pool) eligibleLocked(model string, allowed map[*Node]Auth) bool {
+// nodes still count as eligible. With needVision only nodes that take image input count.
+func (p *Pool) eligibleLocked(model string, allowed map[*Node]Auth, needVision bool) bool {
 	now := time.Now()
 	for _, n := range p.nodes {
-		if n.Config.Model != model {
+		if n.Config.Model != model || (needVision && !n.vision) {
 			continue
 		}
 		if !n.dynamic || (n.ready && now.Before(n.leaseUntil) && allowed[n] != AuthRevoked) {
@@ -146,11 +146,12 @@ func (p *Pool) eligibleLocked(model string, allowed map[*Node]Auth) bool {
 }
 
 // anyFitsLocked reports whether some replica of model could ever hold promptTokens
-// (unknown context counts as fitting).
-func (p *Pool) anyFitsLocked(model string, promptTokens int) bool {
+// (unknown context counts as fitting). With needVision only vision replicas are
+// considered; without any, nothing is ruled out here (ErrNoVision covers that).
+func (p *Pool) anyFitsLocked(model string, promptTokens int, needVision bool) bool {
 	seen := false
 	for _, n := range p.nodes {
-		if n.Config.Model == model {
+		if n.Config.Model == model && (!needVision || n.vision) {
 			seen = true
 			if n.fits(promptTokens) {
 				return true
@@ -158,16 +159,6 @@ func (p *Pool) anyFitsLocked(model string, promptTokens int) bool {
 		}
 	}
 	return !seen
-}
-
-// anyVisionLocked reports whether a node of model reported image support; p.mu must be held.
-func (p *Pool) anyVisionLocked(model string) bool {
-	for _, n := range p.nodes {
-		if n.Config.Model == model && n.vision {
-			return true
-		}
-	}
-	return false
 }
 
 func (c *classQueue) push(w *waiter) {
@@ -326,7 +317,7 @@ func (p *Pool) failUnfitLocked(model string) {
 		return
 	}
 	for _, w := range q.scanLocked() {
-		if p.anyFitsLocked(model, w.req.PromptTokens) {
+		if p.anyFitsLocked(model, w.req.PromptTokens, w.req.NeedVision) {
 			continue
 		}
 		q.remove(w)
@@ -334,6 +325,21 @@ func (p *Pool) failUnfitLocked(model string) {
 		close(w.ready)
 	}
 	p.armLocked(model, q)
+}
+
+// failNoVisionLocked fails queued image waiters once no vision replica of model is eligible any more
+// (it disappeared or lost its lease); p.mu must be held.
+func (p *Pool) failNoVisionLocked(model string, q *modelQueue, allowed map[*Node]Auth) {
+	if p.eligibleLocked(model, allowed, true) {
+		return
+	}
+	for _, w := range q.scanLocked() {
+		if w.req.NeedVision {
+			q.remove(w)
+			w.err = ErrNoVision
+			close(w.ready)
+		}
+	}
 }
 
 // failAllLocked fails every queued waiter of model with err; p.mu must be held.
@@ -406,12 +412,13 @@ func (p *Pool) dispatchLocked(model string, allowed map[*Node]Auth) {
 		}
 	}
 	defer p.armLocked(model, q)
-	if q.n > 0 && !p.eligibleLocked(model, allowed) {
+	if q.n > 0 && !p.eligibleLocked(model, allowed, false) {
 		// The last eligible replica disappeared (lease expiry, not ready, revoked):
 		// waiting cannot help, fail the queue now instead of at MaxWait.
 		p.failAllLocked(model, q, ErrUnavailable)
 		return
 	}
+	p.failNoVisionLocked(model, q, allowed)
 	var reserved [2]map[*Node]bool
 	var isRes map[*waiter]bool
 	build := true
@@ -463,7 +470,7 @@ func (p *Pool) reservedNodesLocked(model string, ws []*waiter) (reserved [2]map[
 				reserved[cl] = map[*Node]bool{}
 			}
 			for _, n := range p.nodes {
-				if n.Config.Model == model && n.fits(w.req.PromptTokens) {
+				if n.Config.Model == model && n.fits(w.req.PromptTokens) && (!w.req.NeedVision || n.vision) {
 					reserved[cl][n] = true
 				}
 			}
@@ -475,12 +482,14 @@ func (p *Pool) reservedNodesLocked(model string, ws []*waiter) (reserved [2]map[
 // queueRejectLocked returns why req must not wait: no node could ever serve it, or the queue is full.
 func (p *Pool) queueRejectLocked(model string, allowed map[*Node]Auth, req Request, q *modelQueue) error {
 	switch {
-	case !p.anyFitsLocked(model, req.PromptTokens):
+	case !p.anyFitsLocked(model, req.PromptTokens, false):
 		return ErrContextTooLarge
-	case !p.eligibleLocked(model, allowed):
+	case !p.eligibleLocked(model, allowed, false):
 		return ErrUnavailable
-	case req.NeedVision && !p.anyVisionLocked(model):
+	case req.NeedVision && !p.eligibleLocked(model, allowed, true):
 		return ErrNoVision
+	case req.NeedVision && !p.anyFitsLocked(model, req.PromptTokens, true):
+		return ErrContextTooLarge // some replica fits the prompt and another sees images, but none does both
 	case q.n >= p.maxQueue || q.perKey[req.Key] >= p.keyLimitLocked():
 		return ErrQueueFull
 	}
