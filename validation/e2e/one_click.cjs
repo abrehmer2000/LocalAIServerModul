@@ -11,6 +11,33 @@ const { chromium } = require('playwright');
 const { env, freePort, startStack, waitFor } = require('./harness.cjs');
 const flows = require('./flows.cjs');
 
+// killAgents ends the agents the central started; `--` keeps the pattern from being read as a pkill option.
+function killAgents(stack) {
+  spawnSync('pkill', ['-f', '--', `--dir ${path.join(stack.root, 'agent')}`]);
+}
+
+// restartScene: everything stops, only the central comes back; one click on the server card brings the model back.
+async function restartScene(browser, stack) {
+  killAgents(stack);
+  await waitFor(() => spawnSync('pgrep', ['-f', '--', `--dir ${path.join(stack.root, 'agent')}`]).status !== 0, 'agent gone', 15000);
+  await stack.restartCentral();
+  const page = await browser.newPage({ viewport: { width: 1400, height: 1200 } });
+  await flows.login(page, stack);
+  const card = page.locator('.device-card', { hasText: 'dieser-rechner' });
+  assert.match(await card.innerText(), /Version: local-[0-9a-f]{12}/);
+  assert.doesNotMatch(await card.innerText(), /Verbindungsdatei/);
+  const t0 = Date.now();
+  await card.locator('button:has-text("Agent auf diesem Rechner starten")').click();
+  await card.locator('text=/Bereit/').waitFor({ timeout: 60000 });
+  const r = await flows.gatewayJSON(stack, '/v1/chat/completions', stack.key, {
+    model: 'local-gguf', max_tokens: 8, messages: [{ role: 'user', content: 'Once upon a time' }],
+  }, flows.bearer);
+  assert.equal(r.status, 200, r.text);
+  assert.ok(r.json().choices[0].message.content.length > 0);
+  await page.screenshot({ path: path.join(stack.root, 'restart-card.png') });
+  console.log(`ok - after restart one click, ready in ${Math.round((Date.now() - t0) / 1000)} s, model answers`);
+}
+
 async function main() {
   const engine = path.resolve(env('KI_ENGINE_BIN'));
   const model = path.resolve(env('KI_TEST_MODEL'));
@@ -64,6 +91,7 @@ async function main() {
     assert.equal(downloads.length, 0, 'no file download');
     assert.equal(browser.contexts()[0].pages().length, 1, 'no second tab');
     console.log(`ok - one tab, no file, ${clicks} clicks incl. start-agent and file approval`);
+    await restartScene(browser, stack);
   } catch (e) {
     console.error(await page.locator('#enroll-result').innerText().catch(() => ''));
     console.error(await page.locator('#setup-progress').innerText().catch(() => ''));
@@ -73,7 +101,7 @@ async function main() {
     await browser.close();
     await stack.stop();
     // the agent was started by the central, not by the harness
-    spawnSync('pkill', ['-f', '--', `--dir ${path.join(stack.root, 'agent')}`]);
+    killAgents(stack);
   }
 }
 

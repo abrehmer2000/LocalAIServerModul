@@ -11,9 +11,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
-	"os/exec"
 	"path/filepath"
-	"runtime"
 	"time"
 
 	"localaiserver/internal/event"
@@ -54,24 +52,6 @@ func newLocalAgentLink() *localAgentLink {
 		client: &http.Client{Transport: &http.Transport{Proxy: nil}, Timeout: localAgentTimeout},
 		spawn:  spawnAgent,
 	}
-}
-
-// agentDirCandidates lists where an agent keeps its state; KI_AGENT_DIR overrides the defaults.
-func agentDirCandidates() []string {
-	if dir := os.Getenv(agentDirEnv); dir != "" {
-		return []string{dir}
-	}
-	var dirs []string
-	if user, err := os.UserConfigDir(); err == nil {
-		dirs = append(dirs, filepath.Join(user, "KI-Basis", "agent"))
-	}
-	switch runtime.GOOS {
-	case "linux":
-		dirs = append(dirs, "/var/lib/ki-basis/agent")
-	case "darwin":
-		dirs = append(dirs, "/Library/Application Support/KI-Basis/Agent")
-	}
-	return dirs
 }
 
 // find returns the session of the first running agent whose status confirms its own directory.
@@ -151,22 +131,14 @@ func (l *localAgentLink) connect(ctx context.Context, s agentSession, bundle jso
 	return nil
 }
 
-// spawnAgent starts this executable as an agent whose setup page is not opened; it outlives the Zentrale.
-func spawnAgent(dir string) error {
-	exe, err := os.Executable()
+// enableAutostart asks the agent to start with the machine; the result is shown to the admin, never fatal.
+func (l *localAgentLink) enableAutostart(ctx context.Context, s agentSession) bool {
+	res, err := l.call(ctx, s, http.MethodPost, "/setup/autostart", []byte(`{"enabled":true}`))
 	if err != nil {
-		return err
+		return false
 	}
-	args := []string{"agent-ui", "--open-browser=false", "--quiet-setup"}
-	if os.Getenv(agentDirEnv) != "" {
-		args = append(args, "--dir", dir)
-	}
-	cmd := exec.Command(exe, args...)
-	if err = cmd.Start(); err != nil {
-		return err
-	}
-	go func() { _ = cmd.Wait() }()
-	return nil
+	defer res.Body.Close()
+	return res.StatusCode == http.StatusOK
 }
 
 // requireLoopbackPeer rejects every caller that is not on this host; a remote admin must not drive local files.
@@ -228,7 +200,9 @@ func (c *central) handOver(w http.ResponseWriter, r *http.Request, s agentSessio
 		writeError(w, http.StatusBadGateway, "local_agent_enrollment_failed")
 		return
 	}
-	writeJSON(w, http.StatusCreated, map[string]string{"node_id": bundle.NodeID})
+	// the agent audits the autostart request itself; a failure leaves the connection intact
+	autostart := c.agentLink.enableAutostart(r.Context(), s)
+	writeJSON(w, http.StatusCreated, map[string]any{"node_id": bundle.NodeID, "autostart": autostart})
 }
 
 // issueEnrollment runs the control plane's own enrollment so validation and the join token stay in one place.
