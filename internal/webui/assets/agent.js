@@ -250,7 +250,7 @@
       $("agent-next").disabled = !checked;
       $("run-checks").classList.toggle("secondary", checked);
       $("result").textContent = checked
-        ? "Prüfung abgeschlossen. Du kannst fortfahren."
+        ? "Prüfung abgeschlossen. Sie können fortfahren."
         : "Bitte die markierten Punkte beheben. Mit Zurück können Sie die Laufzeit ändern; danach erneut prüfen.";
     } catch (error) {
       $("result").textContent = error.message;

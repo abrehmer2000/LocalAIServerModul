@@ -68,6 +68,8 @@ func inspectSetup(ctx context.Context, settings agentSettings, bundle *control.B
 	out.checkStorage(settings)
 	if validateExistingModel(settings.ExistingModel) != nil {
 		out.add("model", "error", "Die vorhandene Modelldatei wurde nicht gefunden.")
+	} else if settings.ExistingModel != "" && !hasGGUFMagic(settings.ExistingModel) {
+		out.add("model", "error", "Die ausgewählte Datei ist keine GGUF-Modelldatei.")
 	}
 	if _, e := os.Stat("/.dockerenv"); e == nil {
 		out.add("persistence", "warning", "Container erkannt: Vor dem Abschalten dauerhaften Speicher oder eine Sicherung vorsehen.")
@@ -215,6 +217,9 @@ func (o *setupInspection) checkConnection(ctx context.Context, bundle *control.B
 		return
 	}
 	o.probeGateway(ctx, bundle.Gateway, roots)
+	if o.Ready {
+		o.checkJoinToken(ctx, bundle, roots)
+	}
 	host := u.Hostname()
 	if strings.EqualFold(host, "localhost") || net.ParseIP(host) != nil && net.ParseIP(host).IsLoopback() {
 		o.add("network", "warning",

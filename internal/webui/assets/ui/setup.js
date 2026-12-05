@@ -24,17 +24,32 @@ KB.register("setup", (ctx) => {
   function catalogProfile(alias) {
     return (S.latestOverview?.catalog || []).find((p) => p.alias === alias);
   }
-  // The reported server the catalog is judged against: the one being set up, else any with a report.
-  function referenceReport() {
-    const devices = S.latestOverview?.devices || [];
-    const d = devices.find((x) => x.id === S.setupNode && x.report?.os) || devices.find((x) => x.report?.os && !x.revoked);
+  // The catalog is judged only against the server being set up, once it has reported.
+  function targetReport() {
+    const d = (S.latestOverview?.devices || []).find((x) => x.id === S.setupNode && x.report?.os);
     return d?.report || null;
+  }
+  function describeProfile(p) {
+    const req = [];
+    if (p.min_ram_bytes) req.push("RAM ≥ " + gib(p.min_ram_bytes));
+    if (p.min_vram_bytes) req.push("VRAM ≥ " + gib(p.min_vram_bytes));
+    return p.name + " (" + p.alias + ")" + (req.length ? " · " + req.join(", ") : "") + " · Lizenz: " + p.license;
+  }
+  function renderModelChoice() {
+    const choice = byId("model-choice");
+    const p = catalogProfile(byId("server-model").value);
+    const ref = targetReport();
+    choice.setAttribute("aria-live", "polite");
+    choice.textContent = p
+      ? "Ausgewählt: " + describeProfile(p) + " · " + (ref ? (modelFitWarning(p, ref) ? "zu groß" : "passt") : "Eignung wird nach Anmeldung geprüft")
+      : "Eigener Modellname: keine Katalogangaben.";
   }
   function renderCatalog() {
     const box = byId("model-catalog");
     if (!box) return;
     box.replaceChildren();
     const list = S.latestOverview?.catalog || [];
+    const chosen = byId("server-model").value;
     for (const cls of ["standard", "gross"]) {
       const items = list.filter((p) => p.class === cls);
       if (!items.length) continue;
@@ -45,22 +60,15 @@ KB.register("setup", (ctx) => {
         const b = document.createElement("button");
         b.type = "button";
         b.className = "secondary";
-        const req = [];
-        if (p.min_ram_bytes) req.push("RAM ≥ " + gib(p.min_ram_bytes));
-        if (p.min_vram_bytes) req.push("VRAM ≥ " + gib(p.min_vram_bytes));
-        const ref = referenceReport();
+        const ref = targetReport();
         const fit = ref ? (modelFitWarning(p, ref) ? " · zu groß" : " · passt") : "";
-        b.textContent =
-          p.name +
-          " (" +
-          p.alias +
-          ")" +
-          (req.length ? " · " + req.join(", ") : "") +
-          " · Lizenz: " +
-          p.license +
-          fit;
+        const on = p.alias === chosen;
+        b.setAttribute("aria-pressed", String(on));
+        if (on) Object.assign(b.style, { borderColor: "#3f6b3a", background: "#dcebd7", color: "#1f3d1b", fontWeight: "700" });
+        b.textContent = describeProfile(p) + fit;
         b.addEventListener("click", () => {
           byId("server-model").value = p.alias;
+          S.modelTouched = true;
           updateModelWarning();
         });
         box.append(b);
@@ -69,12 +77,14 @@ KB.register("setup", (ctx) => {
   }
   // CPU-only servers start with a small model unless the model field was edited.
   function preselectModel() {
-    const ref = referenceReport();
+    const ref = (S.latestOverview?.devices || []).find((x) => x.report?.os && !x.revoked)?.report;
     const field = byId("server-model");
     if (!ref || ref.gpu || S.modelTouched || S.setupStep > 1) return;
     if (field.value === "gemma-4-26b-a4b") field.value = "gemma-4-e4b";
   }
   function updateModelWarning() {
+    renderCatalog();
+    renderModelChoice();
     const el = byId("model-warning");
     if (!el) return;
     const device = S.latestOverview?.devices?.find((d) => d.id === S.setupNode);
@@ -156,7 +166,7 @@ KB.register("setup", (ctx) => {
     box.hidden = true;
     const text = document.createElement("p");
     text.id = "setup-local-text";
-    text.style.whiteSpace = "pre-line";
+    text.className = "pre-line";
     const label = document.createElement("label");
     label.className = "check-label";
     const check = document.createElement("input");
@@ -186,9 +196,26 @@ KB.register("setup", (ctx) => {
           (r.local_size ? Math.floor((100 * (r.local_checked || 0)) / r.local_size) : 0) + " %) …";
     return required && !(r.local_sha256 && byId("setup-local-ack").checked);
   }
+  const gpuKey = (id) => "ki-basis-gpu:" + id;
+  function rememberGPU() {
+    try {
+      if (S.setupNode) localStorage.setItem(gpuKey(S.setupNode), byId("setup-gpu").value);
+    } catch {}
+  }
+  // Restores the GPU choice made in step 2 once per node: stored plan first, then the browser's note.
+  function restoreGPU(device) {
+    if (S.gpuRestored === S.setupNode) return;
+    S.gpuRestored = S.setupNode;
+    let saved = device?.plan?.gpu || "";
+    try {
+      saved ||= localStorage.getItem(gpuKey(S.setupNode)) || "";
+    } catch {}
+    if (saved === "auto" || saved === "cpu") byId("setup-gpu").value = saved;
+  }
   function updateSetup(data) {
     if (!S.setupNode) return;
     const device = data.devices.find((d) => d.id === S.setupNode);
+    restoreGPU(device);
     const node = data.nodes.find((n) => n.id === S.setupNode);
     const report = device?.report || {};
     byId("setup-node-name").textContent = S.setupNode;
@@ -254,8 +281,8 @@ KB.register("setup", (ctx) => {
     if (e.isTrusted) S.addressTouched = true;
     updateConnectionHelp();
   });
-  document.addEventListener("network-changed", (e) => {
-    S.networkView = e.detail;
+  ctx.on("network-changed", (view) => {
+    S.networkView = view;
     suggestAddress();
   });
   byId("setup-renew").addEventListener("click", () => showServerStep(2));
@@ -264,6 +291,7 @@ KB.register("setup", (ctx) => {
     const hash = device?.report?.local_sha256;
     return hash && byId("setup-local-ack")?.checked ? { approve_sha256: hash } : {};
   }
+  byId("setup-gpu").addEventListener("change", rememberGPU);
   byId("setup-start").addEventListener("click", async () => {
     byId("setup-start").disabled = true;
     try {
@@ -358,6 +386,8 @@ KB.register("setup", (ctx) => {
       });
       if (s !== S.session) return;
       S.setupNode = bundle.node_id;
+      S.gpuRestored = bundle.node_id;
+      rememberGPU();
       byId("setup-finish").hidden = true;
       byId("setup-test-result").textContent = "";
       byId("server-next").hidden = false;

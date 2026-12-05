@@ -60,17 +60,6 @@ function gatewayBase(net) {
   const url = (net?.urls || []).find((u) => typeof u === "string" && u);
   return trimBase(url || "https://127.0.0.1:" + (net?.port || 8443));
 }
-// Sends a one-token request with the given key to /v1/messages; returns {ok, status}.
-async function probeMessages(fetchFn, baseURL, key, model) {
-  const response = await fetchFn(trimBase(baseURL) + "/v1/messages", {
-    method: "POST",
-    headers: { "x-api-key": key, "anthropic-version": "2023-06-01", "Content-Type": "application/json" },
-    body: JSON.stringify({ model, max_tokens: 1, messages: [{ role: "user", content: "Hallo" }] }),
-    cache: "no-store",
-    signal: AbortSignal.timeout(30000),
-  });
-  return { ok: response.ok, status: response.status };
-}
 // CLIENTS-END
 KB.register("clients", (ctx) => {
   const { byId, state: S } = ctx;
@@ -187,6 +176,7 @@ KB.register("clients", (ctx) => {
       : "";
     render();
   }
+  // The browser may only call its own origin (CSP), so the dashboard backend relays the probe to the gateway.
   async function testConnection() {
     const apiKey = key || keyInput.value;
     if (!apiKey || !model.value) {
@@ -196,28 +186,18 @@ KB.register("clients", (ctx) => {
     testBtn.disabled = true;
     testNote.textContent = "Teste …";
     try {
-      const r = await probeMessages(fetch, base.value, apiKey, model.value);
-      testNote.textContent = r.ok ? "Verbindung ok (HTTP " + r.status + ")." : "Zentrale antwortet mit HTTP " + r.status + ".";
-    } catch {
-      testNote.textContent = await dashboardFallback(apiKey);
-    } finally {
-      testBtn.disabled = false;
-    }
-  }
-  // Browsers cannot call the gateway port cross-origin; the dashboard route still proves key and model.
-  async function dashboardFallback(apiKey) {
-    const direct = "Der Browser erreicht den API-Port nicht direkt (Zertifikat/CORS). ";
-    try {
       const r = await fetch("/v1/chat/completions", {
         method: "POST",
-        headers: { Authorization: "Bearer " + apiKey, "Content-Type": "application/json" },
+        headers: { Authorization: "Bearer " + apiKey, "X-User-ID": S.userId, "Content-Type": "application/json" },
         body: JSON.stringify({ model: model.value, max_tokens: 1, messages: [{ role: "user", content: "Hallo" }] }),
         cache: "no-store",
         signal: AbortSignal.timeout(30000),
       });
-      return direct + (r.ok ? "Schlüssel und Modell sind gültig; Client-Test: curl-Befehl verwenden." : "Prüfung über das Dashboard: HTTP " + r.status + ".");
+      testNote.textContent = r.ok ? "Verbindung ok (HTTP " + r.status + ")." : "Die Zentrale antwortet mit HTTP " + r.status + ".";
     } catch {
-      return direct + "Auch die Prüfung über das Dashboard schlug fehl.";
+      testNote.textContent = "Die Zentrale ist nicht erreichbar.";
+    } finally {
+      testBtn.disabled = false;
     }
   }
   function downloadCA() {

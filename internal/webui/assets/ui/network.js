@@ -65,7 +65,7 @@ KB.register("network", (ctx) => {
       parts.push(download);
     }
     result.replaceChildren(...parts);
-    document.dispatchEvent(new CustomEvent("network-changed", { detail: view }));
+    ctx.emit("network-changed", view);
   }
   function saveCA() {
     const link = el("a", "", {
