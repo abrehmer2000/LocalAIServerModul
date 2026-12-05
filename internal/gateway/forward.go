@@ -286,6 +286,7 @@ func (g *Gateway) forward(w http.ResponseWriter, r *http.Request, e event.Event,
 	defer func() { release(fault.outcome()) }()
 	e.NodeID = n.Config.ID
 	e.Revision = n.Config.Revision
+	g.annotatePin(r.Context(), &e, n.Config.Model)
 	e.Type = "inference.accepted"
 	if err = g.append(e); err != nil {
 		slog.Error("accepted audit write failed", "request_id", e.RequestID, "err", err)

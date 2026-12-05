@@ -13,6 +13,8 @@ type Event struct {
 	SubUser          string `json:"sub_user,omitempty"`
 	Model            string `json:"model,omitempty"`
 	Revision         string `json:"revision,omitempty"`
+	ModelCommit      string `json:"model_commit,omitempty"`
+	ModelSHA256      string `json:"model_sha256,omitempty"`
 	NodeID           string `json:"node_id,omitempty"`
 	Status           int    `json:"status,omitempty"`
 	Outcome          string `json:"outcome,omitempty"`

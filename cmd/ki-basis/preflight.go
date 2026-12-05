@@ -169,6 +169,7 @@ func (o *setupInspection) checkStorageParent(settings agentSettings, parent stri
 	if gpu != "" {
 		o.add("gpu", "ok",
 			fmt.Sprintf("Erkannt: %s (%.1f GB VRAM). Beschleunigung wird erst beim Modellstart bestätigt.", gpu, float64(vram)/1e9))
+		o.checkVulkan(runtime.GOOS, hostVulkanProbe())
 	} else {
 		o.add("gpu", "warning", "Keine NVIDIA-GPU erkannt. CPU-Betrieb oder eine andere passende llama.cpp-Laufzeit verwenden.")
 	}
