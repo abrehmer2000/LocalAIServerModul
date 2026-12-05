@@ -65,8 +65,9 @@ func (m *ModelManager) downloadWithRetry(ctx context.Context, p management.Plan,
 func (m *ModelManager) download(ctx context.Context, p management.Plan, path string) error {
 	spec := p.Model
 	gen := p.Generation
+	total := spec.Size + projectorSize(spec) // one job, two parts: the progress bar covers model and projector
 	if info, err := os.Stat(path); err == nil && info.Size() == spec.Size {
-		m.update(gen, stateUpdate{State: management.StateVerifying, Downloaded: spec.Size, Total: spec.Size})
+		m.update(gen, stateUpdate{State: management.StateVerifying, Downloaded: spec.Size, Total: total})
 		h, e := fileHash(ctx, path)
 		if e == nil && h == spec.SHA256 {
 			return nil
@@ -88,10 +89,10 @@ func (m *ModelManager) download(ctx context.Context, p management.Plan, path str
 		AllowedHosts: downloadHosts,
 		FreeSpace:    func(string) (uint64, error) { return freeSpace(m.dir) },
 		IsDiskFull:   isDiskFull,
-		Progress: func(done, total int64) {
+		Progress: func(done, _ int64) {
 			m.update(gen, stateUpdate{State: management.StateDownloading, Downloaded: done, Total: total})
 		},
-		Verifying: func(done, total int64) {
+		Verifying: func(done, _ int64) {
 			m.update(gen, stateUpdate{State: management.StateVerifying, Downloaded: done, Total: total})
 		},
 	})

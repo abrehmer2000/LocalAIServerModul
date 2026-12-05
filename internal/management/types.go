@@ -57,6 +57,7 @@ type Report struct {
 	RAMBytes      uint64 `json:"ram_bytes,omitempty"`      // total system memory, 0 = unknown
 	Constrained   bool   `json:"constrained,omitempty"`    // memory is tight for this model; profile was reduced
 	Instances     int    `json:"instances,omitempty"`      // engine processes behind this node (e.g. one per GPU)
+	VisionNote    string `json:"vision_note,omitempty"`    // VisionNoteFailed: the pinned projector is missing; text only
 	Vision        bool   `json:"vision,omitempty"`         // the engine runs with a multimodal projector (image input)
 
 	// ReceivedAt is stamped by the central when the report arrives (Unix ms); it proves a heartbeat is fresh.
@@ -69,6 +70,9 @@ type Report struct {
 	LocalChecked int64  `json:"local_checked,omitempty"` // bytes hashed so far
 	LocalError   string `json:"local_error,omitempty"`   // fixed code: local_model_invalid | local_model_unreadable
 }
+
+// VisionNoteFailed is the Report.VisionNote value after a failed projector download.
+const VisionNoteFailed = "mmproj_failed"
 
 // Report.Error codes. They are fixed identifiers, never engine or download output, so the
 // dashboard can map each one to an operator action (see the error catalog in the docs).

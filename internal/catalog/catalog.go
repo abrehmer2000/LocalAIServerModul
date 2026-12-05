@@ -40,6 +40,14 @@ const (
 	LocalEmbeddingAlias = "local-embedding-gguf"
 )
 
+// Projector pins the multimodal projector in the model's repository, fetched at the model's commit.
+// It is stored as "<model>.mmproj.gguf" next to the model so the agent starts the engine with vision.
+type Projector struct {
+	Filename string `json:"filename"`
+	SHA256   string `json:"sha256"`
+	Size     int64  `json:"size"`
+}
+
 // Profile is one downloadable model with its hardware requirements.
 type Profile struct {
 	Name                  string `json:"name"`
@@ -60,6 +68,8 @@ type Profile struct {
 	Local bool `json:"local,omitempty"`
 	// Embedding marks a model served for /v1/embeddings only; the engine then runs with --embeddings.
 	Embedding bool `json:"embedding,omitempty"`
+	// MMProj optionally pins the vision projector; nil = the model is text-only unless the operator adds one.
+	MMProj *Projector `json:"mmproj,omitempty"`
 }
 
 // builtin is the Gemma 4 family in Google's official QAT Q4_0 GGUF repositories.
@@ -156,6 +166,9 @@ func validProfile(p Profile) error {
 		return errors.New("commit (40 lowercase hex)")
 	case p.SHA256 != "" && !hashPattern.MatchString(p.SHA256):
 		return errors.New("sha256 (64 lowercase hex)")
+	case p.MMProj != nil && (!filePattern.MatchString(p.MMProj.Filename) || !hashPattern.MatchString(p.MMProj.SHA256) ||
+		p.MMProj.Size <= 0 || p.MMProj.Size >= 100<<30):
+		return errors.New("mmproj (filename, 64 lowercase hex sha256, size)")
 	}
 	return nil
 }

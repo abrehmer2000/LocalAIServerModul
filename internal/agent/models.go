@@ -194,6 +194,7 @@ func (m *ModelManager) Apply(ctx context.Context, p *management.Plan) {
 	done := m.done
 	m.report.Generation = p.Generation
 	m.report.Error = ""
+	m.report.VisionNote = ""
 	m.mu.Unlock()
 	go func() {
 		defer close(done)
@@ -278,6 +279,7 @@ func (m *ModelManager) prepareModel(ctx context.Context, p management.Plan) (str
 		}
 		return "", false
 	}
+	m.fetchProjector(downloadContext, p, path)
 	return path, true
 }
 

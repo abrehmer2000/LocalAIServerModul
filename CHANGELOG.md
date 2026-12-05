@@ -2,6 +2,10 @@
 
 Verhaltensänderungen seit Commit `84cc728` (Stand 01.12.2026). Das Umstellen einer bestehenden Installation beschreibt [UPGRADE.md](UPGRADE.md). Fehlerbedeutungen: [FEHLERCODES.md](FEHLERCODES.md). Begriffe: [GLOSSAR.md](GLOSSAR.md).
 
+## Katalog: fester Bildprojektor
+
+- **Projektor im Katalog**: Ein Katalogeintrag kann einen `mmproj` (Dateiname, SHA-256, Größe) festlegen. Der Agent lädt ihn nach dem Modell im selben Auftrag, prüft die SHA-256 und legt ihn als `<sha>.mmproj.gguf` neben das Modell. Scheitert nur der Projektor, bleibt das Modell erhalten; Report-Feld `vision_note` = `mmproj_failed`, das Dashboard meldet fehlende Bildunterstützung. Die eingebauten Gemma-4-Einträge tragen noch keinen Projektor (Pins fehlen).
+
 ## Kompatibilitätsfix: Zertifikate mit ECDSA P-256
 
 - **Windows, macOS und Browser erreichen die Zentrale**: CA, Gateway- und Knotenzertifikate entstehen jetzt mit ECDSA P-256 statt Ed25519. Schannel (PowerShell, .NET), SecureTransport und Browser unterstützen Ed25519 in TLS nicht und brachen mit `HandshakeFailure` ab.

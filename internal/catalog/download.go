@@ -56,9 +56,23 @@ func modelFile(name string) bool {
 }
 
 // DownloadURL returns the HTTPS URL from which m is fetched.
-func DownloadURL(m management.Model) string {
-	return "https://huggingface.co/" + m.Repository + "/resolve/" + m.Commit + "/" + m.Filename
+func DownloadURL(m management.Model) string { return fileURL(m, m.Filename) }
+
+func fileURL(m management.Model, name string) string {
+	return "https://huggingface.co/" + m.Repository + "/resolve/" + m.Commit + "/" + name
 }
+
+// ProjectorFor returns the pinned vision projector of m's catalog entry, if it has one.
+func ProjectorFor(m management.Model) (Projector, bool) {
+	p, ok := Lookup(m.ID)
+	if !ok || p.MMProj == nil || p.Local || p.Repository != m.Repository || IsLocalCommit(m.Commit) {
+		return Projector{}, false
+	}
+	return *p.MMProj, true
+}
+
+// ProjectorURL returns the HTTPS URL from which the projector of m is fetched.
+func ProjectorURL(m management.Model, pr Projector) string { return fileURL(m, pr.Filename) }
 
 // hubMeta is the part of the Hugging Face model API response that pinning needs.
 type hubMeta struct {

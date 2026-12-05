@@ -428,6 +428,13 @@ KB.register("nodes", (ctx) => {
           modelErrors[report.error] || "Agent meldet einen Fehler.";
         card.append(error);
       }
+      if (report.vision_note) {
+        const note = document.createElement("p");
+        note.textContent =
+          "Bildunterstützung fehlt: Der Projektor konnte nicht geladen oder geprüft werden. Das Modell läuft nur mit Text. " +
+          "Aktion wiederholen, um es erneut zu versuchen.";
+        card.append(note);
+      }
       const node = data.nodes.find((n) => n.id === device.id);
       if (node) {
         const ready = document.createElement("p");
