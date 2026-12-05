@@ -121,6 +121,9 @@ func (a *localAgent) resolveConnectSettings(s agentSettings) (agentSettings, *ap
 			return s, newAPIError(400, "engine_binary_not_found")
 		}
 	}
+	if s.ExistingModel == "" {
+		s.ExistingModel = a.settings.ExistingModel
+	}
 	if validateExistingModel(s.ExistingModel) != nil {
 		return s, newAPIError(400, "existing_model_not_found")
 	}

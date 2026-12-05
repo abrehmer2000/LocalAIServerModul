@@ -50,23 +50,30 @@ function get(url) {
   });
 }
 
-// startStack launches the central (dashboard + gateway) and the agent setup page of one machine.
-async function startStack() {
+// startStack launches the central (dashboard + gateway) and, unless opts.agent is false, the agent of one machine.
+// opts.agentSettings becomes the agent's settings.json; KI_AGENT_DIR tells the central where the agent lives.
+async function startStack(opts = {}) {
   const binary = env('KI_BASIS_BIN');
   const root = fs.mkdtempSync(path.join(process.env.E2E_TMP || os.tmpdir(), 'ki-e2e-'));
   const procs = [];
   const ports = { gateway: await freePort(), ui: await freePort(), agent: await freePort() };
   const launch = (name, args) => {
     const log = fs.openSync(path.join(root, name + '.log'), 'w');
-    const p = spawn(binary, args, { stdio: ['ignore', log, log] });
+    const env = { ...process.env, KI_AGENT_DIR: path.join(root, 'agent') };
+    const p = spawn(binary, args, { stdio: ['ignore', log, log], env });
     procs.push(p);
     return p;
   };
+  if (opts.agentSettings) {
+    fs.mkdirSync(path.join(root, 'agent'), { recursive: true, mode: 0o700 });
+    fs.writeFileSync(path.join(root, 'agent', 'settings.json'), JSON.stringify(opts.agentSettings), { mode: 0o600 });
+  }
   launch('central', ['quickstart', '--dir', path.join(root, 'central'),
     '--gateway-port', String(ports.gateway), '--port', String(ports.ui)]);
-  launch('agent', ['agent-ui', '--dir', path.join(root, 'agent'), '--port', String(ports.agent), '--open-browser=false']);
+  const agentArgs = ['agent-ui', '--dir', path.join(root, 'agent'), '--port', String(ports.agent), '--open-browser=false'];
+  if (opts.agent !== false) launch('agent', agentArgs);
   await waitFor(async () => (await get(`http://127.0.0.1:${ports.ui}/healthz`)) === 200, 'central');
-  const agentUrl = await waitFor(() => {
+  const agentUrl = opts.agent === false ? '' : await waitFor(() => {
     const t = fs.readFileSync(path.join(root, 'agent.log'), 'utf8');
     return t.includes('/#') ? t.trim().split(/\s+/).pop() : '';
   }, 'agent setup url');
