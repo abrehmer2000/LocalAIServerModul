@@ -101,6 +101,16 @@ func (r *Ring) Records() []Record {
 	return out
 }
 
+// ByID returns the valid (not revoked) key with this ID.
+func (r *Ring) ByID(id string) (Record, bool) {
+	for _, e := range *r.entries.Load() {
+		if e.rec.ID == id {
+			return e.rec, true
+		}
+	}
+	return Record{}, false
+}
+
 // Lookup resolves a key hash; it compares against every key so timing does not reveal the match.
 func (r *Ring) Lookup(sum [32]byte) (Record, bool) {
 	if rec, ok := r.find(sum); ok {

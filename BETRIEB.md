@@ -216,6 +216,7 @@ Auf allen Rechnern Zeitsynchronisation (NTP/chrony/Windows Time) betreiben. Zert
 | Zentrale zu direktem Agenten | `agent run --listen`, Standard 127.0.0.1:8091; für Netzbetrieb z. B. `0.0.0.0:8091` | eingehend am Agent, nur von der Zentrale zulassen |
 | Agent im Modus „ausgehend“ | keiner | nur ausgehendes HTTPS zur Zentrale |
 | Engine | Engine-Port + Instanz (8081 CLI, 8082 Agentenfenster) | nur Loopback, nie freigeben |
+| Ollama-Zugang ohne TLS (optional, standardmäßig aus) | 11434 (HTTP) | eingehend, nur für die eingetragenen Client-Netze öffnen |
 | Dashboard lokal | 3000 (Dienst, `quickstart`, `web-preview`) | Loopback |
 | Agentenfenster | 3100 | Loopback |
 | Modell-Download | ausgehend HTTPS zu Hugging Face | vom Agent |

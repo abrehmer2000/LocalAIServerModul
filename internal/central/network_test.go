@@ -19,17 +19,18 @@ import (
 type netFixture struct {
 	dir, key string
 	api      int
+	ollama   int
 	client   *http.Client
 }
 
 func startManaged(t *testing.T) *netFixture {
 	t.Helper()
 	dir := t.TempDir()
-	f := &netFixture{dir: dir, api: freePort(t)}
+	f := &netFixture{dir: dir, api: freePort(t), ollama: freePort(t)}
 	ready := make(chan string, 1)
 	keys := make(chan string, 1)
 	_, done := startRun(t, Options{
-		Dir: dir, APIPort: f.api, UIPort: freePort(t), UI: true,
+		Dir: dir, APIPort: f.api, UIPort: freePort(t), UI: true, OllamaPort: f.ollama,
 		OnReady: func(u, k string) { ready <- u; keys <- k },
 	})
 	select {

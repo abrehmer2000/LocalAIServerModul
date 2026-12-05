@@ -187,9 +187,8 @@ func (g *Gateway) identifyKey(w http.ResponseWriter, r *http.Request) (event.Eve
 	}
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
-	candidate := bearerOrAPIKey(r)
-	key, found := g.keys.Lookup(sha256.Sum256([]byte(candidate)))
-	if !found || candidate == "" {
+	key, found := g.lookupKey(r)
+	if !found {
 		g.reject(w, e, 401, "invalid_api_key", "Gültiger API-Schlüssel als Bearer-Token erforderlich (Header Authorization: Bearer <Schlüssel>)")
 		return e, key, false
 	}
@@ -205,6 +204,27 @@ func (g *Gateway) identifyKey(w http.ResponseWriter, r *http.Request) (event.Eve
 		e.SubUser = users[0]
 	}
 	return e, key, true
+}
+
+// fixedKey is the context value an in-process listener sets to authenticate requests that carry no key.
+type fixedKey struct{}
+
+// WithFixedKey makes requests without an own Bearer key act as the key with this ID. A revoked
+// key is rejected like any unknown one. Only trusted in-process listeners may call it.
+func WithFixedKey(ctx context.Context, id string) context.Context {
+	return context.WithValue(ctx, fixedKey{}, id)
+}
+
+// lookupKey resolves the presented key; a presented key always wins over the fixed one.
+func (g *Gateway) lookupKey(r *http.Request) (apikey.Record, bool) {
+	candidate := bearerOrAPIKey(r)
+	if candidate != "" {
+		return g.keys.Lookup(sha256.Sum256([]byte(candidate)))
+	}
+	if id, ok := r.Context().Value(fixedKey{}).(string); ok {
+		return g.keys.ByID(id)
+	}
+	return apikey.Record{}, false
 }
 func (g *Gateway) models(w http.ResponseWriter, r *http.Request) {
 	e, ok := g.identify(w, r)

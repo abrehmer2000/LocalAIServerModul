@@ -31,6 +31,10 @@ func (c *central) serve(ctx context.Context, o Options, adminKey, outcome string
 		return err
 	}
 	defer c.api.close()
+	defer c.stopOllama()
+	if err := c.startOllama(c.loadOllama(ctx)); err != nil {
+		slog.Warn("ollama access listener not started", "error", err)
+	}
 	var ui *http.Server
 	var uiLn net.Listener
 	var err error

@@ -68,3 +68,14 @@ Dass Claude Code und das OpenAI-Python-SDK gegen KI-Basis laufen, prüft das E2E
 2. Pro Anwendung oder Team einen Schlüssel erstellen.
 3. Clients von `OLLAMA_HOST` auf die OpenAI-Adresse umstellen und Modell-Alias eintragen.
 4. Chat-Oberfläche für Endanwender: [Open WebUI](open-webui.md).
+
+## Werkzeuge ohne Header/CA
+
+Manche Werkzeuge kennen nur `OLLAMA_HOST=http://host:11434` und können weder einen Bearer-Header senden noch eine eigene CA verwenden. Dafür gibt es einen optionalen, standardmäßig ausgeschalteten Zugang (Dashboard, Netzwerk-Bereich, „Ollama-kompatibler Zugang“).
+
+1. Einen eigenen Schlüssel für diese Werkzeuge erstellen (kein Administratorschlüssel).
+2. Zugang einschalten, die Client-Netze (z. B. `192.168.1.0/24`; `0.0.0.0/0` und eine leere Liste sind unzulässig) und den Schlüssel eintragen.
+3. Firewall: Port 11434 nur für diese Netze öffnen. Läuft auf dem Rechner schon Ollama, ist der Port belegt; Ollama dann beenden.
+4. Im Werkzeug `OLLAMA_HOST=http://<zentrale>:11434` setzen.
+
+Sicherheit: Die Verbindung ist unverschlüsselt, und jeder Rechner im erlaubten Netz nutzt den gewählten Schlüssel ohne weitere Anmeldung. Anfragen aus anderen Netzen erhalten 403. Nur `/api/*` ist erreichbar (alles andere 404). Ein mitgesendeter eigener Bearer-Header hat Vorrang. Fairness, Kontingent und Audit laufen auf den gewählten Schlüssel; wird er widerrufen, antwortet der Zugang mit 401.
