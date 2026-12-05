@@ -20,7 +20,7 @@ func TestSetupTestTargetsExactNodeAndRejectsEmptyAnswer(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	var hits [2]atomic.Int32
-	var empty atomic.Bool
+	var empty, truncated atomic.Bool
 	for i := 0; i < 2; i++ {
 		index := i
 		backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -38,8 +38,12 @@ func TestSetupTestTargetsExactNodeAndRejectsEmptyAnswer(t *testing.T) {
 				if empty.Load() {
 					content = ""
 				}
+				finish := "stop"
+				if truncated.Load() {
+					finish = "length"
+				}
 				json.NewEncoder(w).Encode(map[string]any{"choices": []any{map[string]any{
-					"finish_reason": "stop",
+					"finish_reason": finish,
 					"message":       map[string]string{"content": content, "reasoning_content": "private hidden reasoning"},
 				}}})
 			}
@@ -62,6 +66,11 @@ func TestSetupTestTargetsExactNodeAndRejectsEmptyAnswer(t *testing.T) {
 	if hits[0].Load() != 0 || hits[1].Load() != 1 {
 		t.Fatalf("wrong node received test: %d %d", hits[0].Load(), hits[1].Load())
 	}
+	truncated.Store(true) // completion-only models end at max_tokens
+	if status, data := f.admin("POST", "/admin/nodes/setup-1/test", `{}`); status != 200 || !bytes.Contains(data, []byte("length")) {
+		t.Fatalf("truncated text rejected or stop reason missing: %d %s", status, data)
+	}
+	truncated.Store(false)
 	empty.Store(true)
 	if status, _ := f.admin("POST", "/admin/nodes/setup-1/test", `{}`); status != 502 {
 		t.Fatalf("empty answer accepted: %d", status)

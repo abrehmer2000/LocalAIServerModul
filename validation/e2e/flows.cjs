@@ -1,0 +1,200 @@
+'use strict';
+// Reusable user flows of the dashboard and the agent setup page, driven like a person would.
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const https = require('node:https');
+const path = require('node:path');
+const { waitFor } = require('./harness.cjs');
+
+// gatewayJSON posts JSON to the TLS gateway with the installation CA and returns {status, body}.
+function gatewayJSON(stack, urlPath, key, payload, headers = {}) {
+  const ca = fs.readFileSync(path.join(stack.root, 'central', 'pki', 'ca.crt'));
+  return new Promise((resolve, reject) => {
+    const data = JSON.stringify(payload);
+    const req = https.request({
+      host: '127.0.0.1', port: stack.ports.gateway, path: urlPath, method: 'POST', ca,
+      headers: { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(data), ...headers(key) },
+    }, (res) => {
+      let text = '';
+      res.on('data', (c) => (text += c));
+      res.on('end', () => resolve({ status: res.statusCode, text, json: () => JSON.parse(text) }));
+    });
+    req.on('error', reject);
+    req.end(data);
+  });
+}
+
+const bearer = (key) => ({ Authorization: `Bearer ${key}` });
+const xApiKey = (key) => ({ 'x-api-key': key, 'anthropic-version': '2023-06-01' });
+
+async function login(page, stack) {
+  await page.goto(stack.uiUrl);
+  assert.equal(await page.locator('#user-id').evaluate((e) => e.required), false, 'user ID must be optional');
+  await page.locator('#api-key').fill(stack.key);
+  await page.locator('#connect-button').click();
+  await page.locator('#admin-tools').waitFor({ state: 'visible' });
+}
+
+// enrollLocal walks "Server hinzufügen" for a local-GGUF server and saves the connection file.
+async function enrollLocal(page, stack, name) {
+  await page.locator('#add-server').evaluate((e) => (e.open = true));
+  await page.locator('#connection-kind').selectOption('local');
+  await page.locator('#server-name').fill(name);
+  assert.ok(await page.locator('#loopback-ack').isChecked(), 'same-machine address is prefilled and acknowledged');
+  await page.locator('#server-next').click();
+  await page.locator('#model-catalog button', { hasText: 'local-gguf' }).click();
+  await page.locator('#setup-gpu').selectOption('cpu');
+  await page.locator('#server-next').click();
+  await page.locator('#enroll-button').click();
+  await page.locator('#bundle-download').waitFor({ state: 'visible' });
+  const download = page.waitForEvent('download');
+  await page.locator('#bundle-download').click();
+  const bundle = path.join(stack.root, 'connection.json');
+  await (await download).saveAs(bundle);
+  return bundle;
+}
+
+// setupAgent imports the bundle on the agent page, selects the engine and the local model file.
+async function setupAgent(browser, stack, bundle, { engine, model, name }) {
+  const agent = await browser.newPage();
+  await agent.goto(stack.agentUrl);
+  await agent.locator('#bundle').setInputFiles(bundle);
+  await agent.waitForFunction((n) => document.getElementById('bundle-info').textContent.includes(n), name);
+  await agent.locator('#agent-next').click();
+  await agent.locator('#advanced-settings').evaluate((e) => (e.open = true));
+  await agent.locator('#binary').fill(engine);
+  await agent.locator('#existing-model').fill(model);
+  await agent.locator('#agent-next').click();
+  await agent.locator('#run-checks').click();
+  await agent.waitForFunction(() => !document.getElementById('agent-next').disabled, null, { timeout: 30000 });
+  await agent.locator('#agent-next').click();
+  await agent.locator('#submit').click();
+  await agent.waitForFunction(() => document.getElementById('result').textContent.includes('Verbunden'), null, { timeout: 30000 });
+  return agent;
+}
+
+// firstAnswer enrolls this machine with the local model and returns the stop-reason text of the test answer.
+async function firstAnswer(browser, page, stack, opts) {
+  const bundle = await enrollLocal(page, stack, opts.name);
+  await setupAgent(browser, stack, bundle, opts);
+  if (await page.locator('#server-next').isVisible()) await page.locator('#server-next').click();
+  await page.locator('#setup-local-text').waitFor({ state: 'visible', timeout: 60000 });
+  await waitFor(async () => /SHA-256: [0-9a-f]{64}/.test(await page.locator('#setup-local-text').innerText()), 'local file hash', 60000);
+  await page.locator('label.check-label', { has: page.locator('#setup-local-ack') }).click();
+  assert.ok(await page.locator('#setup-local-ack').isChecked());
+  await waitFor(() => page.locator('#setup-start').isEnabled(), 'start button');
+  await page.locator('#setup-start').click();
+  await waitFor(async () => {
+    if (await page.locator('[data-server-step="4"]:not([hidden])').count()) return true;
+    if (await page.locator('#server-next').isEnabled().catch(() => false)) await page.locator('#server-next').click();
+    return false;
+  }, 'test step', 120000);
+  await page.locator('#setup-test').click();
+  await page.waitForFunction(() => document.getElementById('setup-test-result').textContent.includes('Testantwort empfangen'), null, {
+    timeout: 90000,
+  });
+  const text = await page.locator('#setup-test-result').innerText();
+  assert.match(text, /Stoppgrund/);
+  return text;
+}
+
+async function createApiKey(page, stack, owner) {
+  await page.locator('#key-owner').fill(owner);
+  await page.locator('#keys-panel button[type=submit]').click();
+  const secret = await page.locator('#key-secret code, #key-secret pre, #key-secret input').first();
+  await secret.waitFor({ state: 'visible' });
+  const key = (await secret.evaluate((e) => e.value || e.textContent)).trim();
+  assert.match(key, /^kb_/);
+  const model = (await (await fetchModels(stack, key)).models)[0];
+  const r = await gatewayJSON(stack, '/v1/chat/completions', key, {
+    model, max_tokens: 8, messages: [{ role: 'user', content: 'Once upon a time' }],
+  }, bearer);
+  assert.equal(r.status, 200, r.text);
+  assert.ok(r.json().choices[0].message.content.length > 0);
+  const bad = await gatewayJSON(stack, '/v1/chat/completions', 'kb_wrong', { model, messages: [] }, bearer);
+  assert.equal(bad.status, 401);
+  return key;
+}
+
+function fetchModels(stack, key) {
+  const ca = fs.readFileSync(path.join(stack.root, 'central', 'pki', 'ca.crt'));
+  return new Promise((resolve, reject) => {
+    https.get({ host: '127.0.0.1', port: stack.ports.gateway, path: '/v1/models', ca, headers: bearer(key) }, (res) => {
+      let t = '';
+      res.on('data', (c) => (t += c));
+      res.on('end', () => resolve({ models: JSON.parse(t).data.map((m) => m.id) }));
+    }).on('error', reject);
+  });
+}
+
+async function checkCapacity(page, stack, name) {
+  const input = page.locator(`input[aria-label="Kapazität von ${name}"]`);
+  await input.fill('2');
+  await page.getByRole('button', { name: 'Kapazität speichern' }).click();
+  await page.waitForFunction(() => document.getElementById('admin-message').textContent.includes('Kapazität gespeichert'));
+  await page.locator('#refresh-top').click();
+  await waitFor(async () => (await input.inputValue()) === '2', 'saved capacity');
+}
+
+// checkClientsSnippet verifies the gateway address (not the dashboard port), the ready model and the Anthropic route.
+async function checkClientsSnippet(page, stack, key) {
+  const base = await page.locator('#cl-base').inputValue();
+  assert.equal(base, `https://127.0.0.1:${stack.ports.gateway}`);
+  assert.notEqual(new URL(base).port, String(stack.ports.ui));
+  const model = await page.locator('#cl-model').inputValue();
+  assert.equal(model, 'local-gguf');
+  await page.locator('#cl-key').fill(key);
+  const settings = await page.locator('#cl-out pre').first().innerText();
+  assert.ok(settings.includes(`"ANTHROPIC_BASE_URL": "${base}"`), settings);
+  assert.ok(settings.includes(`"ANTHROPIC_MODEL": "${model}"`), settings);
+  assert.ok(settings.includes('NODE_EXTRA_CA_CERTS'), 'private CA path is part of the snippet');
+  await page.locator('#cl-tool').selectOption('openai');
+  assert.ok((await page.locator('#cl-out').innerText()).includes(`${base}/v1`));
+  const ok = await gatewayJSON(stack, '/v1/messages', key, {
+    model, max_tokens: 8, messages: [{ role: 'user', content: 'Once upon a time' }],
+  }, xApiKey);
+  assert.equal(ok.status, 200, ok.text);
+  assert.equal(ok.json().type, 'message');
+  const bad = await gatewayJSON(stack, '/v1/messages', key, {
+    model, max_tokens: 8, temperature: 9, messages: [{ role: 'user', content: 'x' }],
+  }, xApiKey);
+  assert.equal(bad.status, 400);
+  assert.equal(bad.json().error.param, 'temperature');
+}
+
+// checkNetworkRelease exposes the gateway, checks the reachable URLs and the CA download.
+async function checkNetworkRelease(page) {
+  await page.locator('#net-exposed').check();
+  await page.locator('#net-hosts input').first().check();
+  await page.locator('#network-panel button[type=submit]').click();
+  await page.waitForFunction(() => document.getElementById('net-note').textContent.trim() !== '', null, { timeout: 60000 });
+  const note = await page.locator('#net-note').innerText();
+  assert.match(note, /Gespeichert/, note);
+  const result = await page.locator('#net-result').innerText();
+  assert.match(result, /Erreichbar unter/);
+  const [download] = await Promise.all([
+    page.waitForEvent('download'),
+    page.getByRole('button', { name: 'CA-Zertifikat herunterladen' }).click(),
+  ]);
+  assert.equal(download.suggestedFilename(), 'ki-basis-ca.crt');
+}
+
+// replayOpenWebUI sends the recorded Open WebUI payloads (chat, tasks, continue, advanced parameters) to the real engine.
+async function replayOpenWebUI(stack, key, model) {
+  const dir = path.join(__dirname, '..', 'openwebui', 'payloads');
+  const names = fs.readdirSync(dir).filter((f) => f.endsWith('.json')).sort();
+  assert.ok(names.length >= 6);
+  for (const name of names) {
+    const payload = JSON.parse(fs.readFileSync(path.join(dir, name), 'utf8').replaceAll('__MODEL__', model));
+    const r = await gatewayJSON(stack, '/v1/chat/completions', key, payload, bearer);
+    assert.equal(r.status, 200, `${name}: ${r.status} ${r.text}`);
+    if (payload.stream) assert.match(r.text, /data: \[DONE\]/, name);
+    else assert.ok(r.json().choices[0].message.content.length > 0, name);
+  }
+  return names.length;
+}
+
+module.exports = {
+  replayOpenWebUI,
+  login, firstAnswer, createApiKey, checkCapacity, checkClientsSnippet, checkNetworkRelease, gatewayJSON, bearer, xApiKey, fetchModels,
+};

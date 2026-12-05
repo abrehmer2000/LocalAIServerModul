@@ -34,3 +34,45 @@ jobs:
           mkdir -p bin
           go build -o bin/ki-basis ./cmd/ki-basis
           python3 scripts/load_test.py --start-gateway bin/ki-basis --concurrency 1,32 --requests-per-level 40 --fail-on-error
+  e2e:
+    # Real central, agent and llama-server (pinned b12900 CPU runtime from internal/runtimes/allowlist.json) in Chromium.
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.27.x'
+          cache: true
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Build, runtime and test model
+        run: |
+          mkdir -p "$RUNNER_TEMP/e2e"
+          go build -o "$RUNNER_TEMP/e2e/ki-basis" ./cmd/ki-basis
+          python3 - <<'PY'
+          import json, os, hashlib, urllib.request
+          entry = next(e for e in json.load(open('internal/runtimes/allowlist.json'))['entries'] if e['id'] == 'b12900-linux-amd64-cpu')
+          data = urllib.request.urlopen(entry['url'], timeout=300).read()
+          assert hashlib.sha256(data).hexdigest() == entry['sha256'], 'runtime checksum mismatch'
+          open(os.environ['RUNNER_TEMP'] + '/e2e/runtime.tar.gz', 'wb').write(data)
+          PY
+          mkdir -p "$RUNNER_TEMP/e2e/runtime"
+          tar -xzf "$RUNNER_TEMP/e2e/runtime.tar.gz" -C "$RUNNER_TEMP/e2e/runtime"
+          pip install numpy==2.5.4 gguf==0.19.0
+          python3 scripts/prepare_test_model.py --output "$RUNNER_TEMP/e2e/tinystories15M.gguf"
+          echo "KI_BASIS_BIN=$RUNNER_TEMP/e2e/ki-basis" >> "$GITHUB_ENV"
+          echo "KI_ENGINE_BIN=$(find "$RUNNER_TEMP/e2e/runtime" -name llama-server -type f | head -1)" >> "$GITHUB_ENV"
+          echo "KI_TEST_MODEL=$RUNNER_TEMP/e2e/tinystories15M.gguf" >> "$GITHUB_ENV"
+          echo "E2E_TMP=$RUNNER_TEMP" >> "$GITHUB_ENV"
+      - name: Browser E2E
+        run: |
+          mkdir -p "$RUNNER_TEMP/pw" && cd "$RUNNER_TEMP/pw"
+          npm init -y >/dev/null && npm install playwright@1.63.0
+          npx playwright install --with-deps chromium
+          cd "$GITHUB_WORKSPACE"
+          NODE_PATH="$RUNNER_TEMP/pw/node_modules" node validation/e2e/first_answer.cjs

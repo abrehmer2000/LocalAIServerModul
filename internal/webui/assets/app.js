@@ -195,7 +195,7 @@ window.KB = {
     node_not_ready_or_busy:
       "Der Server ist noch nicht bereit oder bearbeitet gerade eine Anfrage. Kurz warten und erneut prüfen.",
     node_test_no_complete_answer:
-      "Es kam keine vollständige Textantwort an. Laufzeit und Ausgabelimit prüfen und den Test wiederholen.",
+      "Es kam keine Textantwort an. Laufzeit und Ausgabelimit prüfen und den Test wiederholen.",
     model_hash_conflict:
       "Die Modelldatei stimmt nicht mit der Anmeldung überein.",
   };

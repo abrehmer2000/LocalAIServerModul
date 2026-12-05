@@ -1,0 +1,17 @@
+{
+ "model": "__MODEL__",
+ "stream": true,
+ "messages": [
+  {
+   "role": "user",
+   "content": "Once upon a time"
+  },
+  {
+   "role": "assistant",
+   "content": "there was a little"
+  }
+ ],
+ "max_tokens": 16,
+ "continue_final_message": true,
+ "add_generation_prompt": false
+}

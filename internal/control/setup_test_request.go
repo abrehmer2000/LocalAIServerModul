@@ -45,7 +45,8 @@ func (s *Service) testNode(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), 45*time.Second)
 	defer cancel()
 	outcome := "test_failed"
-	if s.probeNode(ctx, node) {
+	stop, ok := s.probeNode(ctx, node)
+	if ok {
 		failed = false
 		outcome = "visible_answer_received"
 	}
@@ -69,13 +70,22 @@ func (s *Service) testNode(w http.ResponseWriter, r *http.Request) {
 		map[string]any{
 			"node_id":  node.Config.ID,
 			"verified": true,
-			"message":  "Testantwort empfangen. Dieser Server kann Anfragen bearbeiten.",
+			"message":  testMessage(stop),
 		},
 	)
 }
 
-// probeNode sends one fixed chat request and reports whether the node answered with a complete visible reply.
-func (s *Service) probeNode(ctx context.Context, node *pool.Node) bool {
+// testMessage words the success text; completion-only models stop at "length", which is no failure.
+func testMessage(stop string) string {
+	msg := "Testantwort empfangen. Dieser Server kann Anfragen bearbeiten."
+	if stop == "" {
+		return msg
+	}
+	return msg + " Stoppgrund: " + stop + "."
+}
+
+// probeNode sends one fixed chat request; any non-empty generated text counts, stop is its finish_reason.
+func (s *Service) probeNode(ctx context.Context, node *pool.Node) (stop string, ok bool) {
 	body, _ := json.Marshal(map[string]any{
 		"model":                node.Config.UpstreamModel,
 		"messages":             []map[string]string{{"role": "user", "content": "Antworte ausschließlich mit dem Wort Hallo."}},
@@ -90,7 +100,7 @@ func (s *Service) probeNode(ctx context.Context, node *pool.Node) bool {
 	}
 	response, err := node.Client.Do(req)
 	if err != nil {
-		return false
+		return "", false
 	}
 	defer response.Body.Close()
 	var result struct {
@@ -102,6 +112,18 @@ func (s *Service) probeNode(ctx context.Context, node *pool.Node) bool {
 		} `json:"choices"`
 	}
 	decoded := json.NewDecoder(io.LimitReader(response.Body, 1<<20)).Decode(&result) == nil
-	return response.StatusCode == 200 && decoded && len(result.Choices) > 0 &&
-		strings.TrimSpace(result.Choices[0].Message.Content) != "" && result.Choices[0].Finish == "stop"
+	if response.StatusCode != 200 || !decoded || len(result.Choices) == 0 ||
+		strings.TrimSpace(result.Choices[0].Message.Content) == "" {
+		return "", false
+	}
+	return stopLabel(result.Choices[0].Finish), true
+}
+
+// stopLabel keeps only the known finish reasons so engine text never reaches the dashboard.
+func stopLabel(finish string) string {
+	switch finish {
+	case "stop", "length":
+		return finish
+	}
+	return ""
 }

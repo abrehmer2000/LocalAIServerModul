@@ -29,7 +29,7 @@ Im Dashboard das Panel **Claude Code verbinden** öffnen: Adresse der Zentrale, 
 
 Wichtig:
 
-- `ANTHROPIC_AUTH_TOKEN` verwenden, nicht `ANTHROPIC_API_KEY`: Das Gateway wertet nur `Authorization: Bearer` aus, nicht `x-api-key` (sonst 401).
+- `ANTHROPIC_AUTH_TOKEN` (Bearer) und `ANTHROPIC_API_KEY` (Header `x-api-key`, Standard der Anthropic-SDKs) funktionieren auf `/v1/messages`; auf allen anderen Pfaden gilt nur `Authorization: Bearer`.
 - Alle Modellvariablen müssen auf einen Alias zeigen, den `GET /v1/models` liefert; andere Namen führen zu 404 `model_not_found`.
 - `NODE_EXTRA_CA_CERTS` ist nötig, solange das Zertifikat aus der Installations-CA stammt (Normalfall).
 - Der erste Aufruf kann auf CPU mehrere Minuten dauern (großer System-Prompt). `timeout_seconds` (Standard 900) muss dafür reichen.
@@ -38,8 +38,8 @@ Wichtig:
 
 ## API in Kürze
 
-- `POST /v1/chat/completions`: Text, Tool-Calling, JSON-Antworten, SSE-Streaming. Unterstützt sind `model`, `messages`, `stream`, `max_tokens`/`max_completion_tokens`, `temperature`, `top_p`, `stop`, `seed`, `frequency_penalty`, `presence_penalty`, `stream_options.include_usage`, `n` (nur 1), `user`, `tools`, `tool_choice`, `parallel_tool_calls`, `chat_template_kwargs.enable_thinking`. **Unbekannte Felder werden mit 400 abgewiesen.**
-- `POST /v1/messages`: Anthropic Messages API (Text und Tools, streamend und nicht streamend).
+- `POST /v1/chat/completions`: Text, Tool-Calling, JSON-Antworten, SSE-Streaming. Unterstützt sind `model`, `messages`, `stream`, `max_tokens`/`max_completion_tokens`, `temperature`, `top_p`, `stop`, `seed`, `frequency_penalty`, `presence_penalty`, `stream_options.include_usage`, `n` (nur 1), `user`, `tools`, `tool_choice`, `parallel_tool_calls`, `chat_template_kwargs.enable_thinking`, `top_k`, `min_p`, `repeat_penalty`, `logit_bias`, `response_format` (`text`, `json_object`, `json_schema`), `continue_final_message`, `add_generation_prompt`. Üblicherweise mitgesendete OpenAI-Felder (`reasoning_effort`, `metadata`, `store`, `service_tier`, `prompt_cache_key`, `safety_identifier`, `verbosity`) werden angenommen und verworfen. **Alle anderen unbekannten Felder werden mit 400 abgewiesen; Meldung und `param` nennen das Feld.**
+- `POST /v1/messages`: Anthropic Messages API (Text und Tools, streamend und nicht streamend; Schlüssel als Bearer oder `x-api-key`).
 - `GET /v1/models`, `GET /v1/status` (Knotenstatus ohne Adressen), `GET /healthz`.
 - Authentifizierung: `Authorization: Bearer <Schlüssel>`. Die Identität (Besitzer) ergibt sich aus dem Schlüssel.
 - `X-User-ID` ist **optional**: Wer mehrere Endnutzer hinter einem Schlüssel bedient, kann damit einen Unter-Benutzer benennen (1–128 Zeichen: Buchstaben, Ziffern, `._:-`). Im Audit steht dann `user_id` = Besitzer des Schlüssels und `sub_user` = der Header; die Warteschlange verteilt fair nach Unter-Benutzer. Ein gesetztes Feld `user` im Body muss dem Header entsprechen.
@@ -56,4 +56,6 @@ Wichtig:
 | [GLOSSAR.md](GLOSSAR.md) | Einheitliche Begriffe |
 | `CHANGELOG.md` | Verhaltensänderungen (im Repository) |
 | `docs/open-webui.md` | Chat für Endanwender mit Open WebUI (im Repository) |
+| `docs/ollama-umstieg.md` | Umstieg von Ollama: Begriffe, Ports, Umgebungsvariablen (im Repository) |
+| `validation/` | Browser-E2E-Suite und aufgezeichnete Open-WebUI-Anfragen (im Repository) |
 | `docs/dev/` | Verlaufs- und Entwicklerdokumente (im Repository), außerdem `ARCHITECTURE.md` und `CONTRIBUTING.md` |

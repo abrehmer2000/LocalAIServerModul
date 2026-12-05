@@ -7,7 +7,7 @@ Zwei Gruppen: Fehler, die API-Clients vom Gateway erhalten, und Fehlercodes, die
 ### Format
 
 - **OpenAI-Endpunkte** (`/v1/chat/completions`, `/v1/models`, `/v1/status`): `{"error": {"message": …, "type": "gateway_error", "param": null, "code": "<code>"}}`.
-- **`/v1/messages`**: `{"type": "error", "error": {"type": "<anthropic-typ>", "message": …}}`. Dort gibt es **kein** `code`-Feld. Der Typ folgt dem Status: 400/415/422 `invalid_request_error`, 401 `authentication_error`, 403 `permission_error`, 404 `not_found_error`, 413 `request_too_large`, 429 `rate_limit_error`, 503 `overloaded_error`, sonst `api_error`. Der genaue Code steht im Audit (Feld Ergebnis).
+- **`/v1/messages`**: `{"type": "error", "error": {"type": "<anthropic-typ>", "message": …, "param": …}}`. Dort gibt es **kein** `code`-Feld; `param` nennt bei 400 das fehlerhafte Feld (wie bei `/v1/chat/completions`). Der Typ folgt dem Status: 400/415/422 `invalid_request_error`, 401 `authentication_error`, 403 `permission_error`, 404 `not_found_error`, 413 `request_too_large`, 429 `rate_limit_error`, 503 `overloaded_error`, sonst `api_error`. Der genaue Code steht im Audit (Feld Ergebnis).
 - Jede Antwort enthält `X-Request-ID`; mit ihr lässt sich der Vorgang im Audit finden.
 - Fehlermeldungen enthalten nie Prompt-Inhalte oder rohe Engine-Texte.
 
@@ -18,7 +18,7 @@ Zwei Gruppen: Fehler, die API-Clients vom Gateway erhalten, und Fehlercodes, die
 | 401 | `invalid_api_key` | `Authorization: Bearer <key>` fehlt oder der Key ist nicht in `keys`. Andere Header (`x-api-key`) werden nicht ausgewertet. | Key prüfen; bei Claude Code `ANTHROPIC_AUTH_TOKEN` statt `ANTHROPIC_API_KEY` setzen. Neuen Schlüssel im Dashboard (Bereich „API-Schlüssel“) erzeugen; bei Konfigurationsdatei-Betrieb mit `keygen` und Hash. |
 | 400 | `invalid_user_id` | `X-User-ID` ist mehrfach gesetzt oder hat ein ungültiges Format (1–128 Zeichen: Buchstaben, Ziffern, `._:-`; Beginn mit Buchstabe oder Ziffer). Der Header ist optional; ein leerer Header gilt als nicht gesetzt. | Genau einen gültigen Header senden oder ihn weglassen. Die Identität im Audit ist der Besitzer des Schlüssels. |
 | 415 | `invalid_content_type` | `Content-Type` ist nicht `application/json`. | Client korrigieren. |
-| 400 | `invalid_request` | Unbekannte Felder, ungültige Werte, nicht unterstützte Inhalte (Bilder, Dokumentblöcke), `n` ungleich 1, Ausgabelimit außerhalb von `max_output_tokens`, ungültige Tool-Definition. Auch ein von der Engine mit 400 abgelehnter Request, der kein Kontextproblem ist. | Anfrage prüfen. Die Meldung nennt bewusst keine Details; Gründe zeigt eine Probeanfrage mit minimalem Body. |
+| 400 | `invalid_request` | Unbekannte Felder, ungültige Werte, nicht unterstützte Inhalte (Bilder, Dokumentblöcke), `n` ungleich 1, Ausgabelimit außerhalb von `max_output_tokens`, ungültige Tool-Definition. Auch ein von der Engine mit 400 abgelehnter Request, der kein Kontextproblem ist. | Anfrage prüfen. Die Meldung und das Feld `param` nennen das fehlerhafte Feld (bei `/v1/messages` z. B. `temperature` oder `messages[2]`); den Wert und unbekannte, ungewöhnlich benannte Felder gibt die Zentrale nie zurück. Fehlt `param`, nennt die Meldung nur allgemein Ungültiges: Probeanfrage mit minimalem Body senden. |
 | 413 | `invalid_request` | Body größer als `max_body_bytes`. | `max_body_bytes` erhöhen (Maximum 16 MiB) oder den Client Kontext verkleinern lassen. Für Claude Code siehe [README.md](README.md#claude-code-verbinden). |
 | 400 | `user_mismatch` | Nur `/v1/chat/completions`: das Body-Feld `user` weicht vom gesetzten `X-User-ID` ab. | Feld `user` weglassen oder identisch setzen. |
 | 404 | `model_not_found` | Der Modellalias existiert nicht (weder statisch noch von einem Agenten). | `GET /v1/models` prüfen; Alias in Client und Konfiguration abgleichen. |
@@ -80,7 +80,7 @@ Hinweise:
 
 ## 3. Verwaltungsfehler (Dashboard, `/admin/…`)
 
-Verwaltungsaktionen liefern `{"error": …}` mit Codes wie `gateway_certificate_host_mismatch`, `node_or_revision_conflict`, `enrollment_not_created`, `catalog_unreachable`, `catalog_access_required`, `outbound_agent_required`, `model_not_in_catalog`, `node_not_ready_or_busy`, `node_test_no_complete_answer` und `model_hash_conflict`. Das Dashboard übersetzt sie in Klartext; die Maßnahme steht in der angezeigten Meldung.
+Verwaltungsaktionen liefern `{"error": …}` mit Codes wie `gateway_certificate_host_mismatch`, `node_or_revision_conflict`, `enrollment_not_created`, `catalog_unreachable`, `catalog_access_required`, `outbound_agent_required`, `model_not_in_catalog`, `node_not_ready_or_busy`, `node_test_no_complete_answer` (keine Textantwort; ein Ende durch Ausgabelimit `length` zählt als Erfolg, solange Text ankommt) und `model_hash_conflict`. Das Dashboard übersetzt sie in Klartext; die Maßnahme steht in der angezeigten Meldung.
 
 Zusätzlich für Schlüssel und Netzwerk:
 

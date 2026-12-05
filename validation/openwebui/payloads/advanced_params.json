@@ -1,0 +1,26 @@
+{
+ "model": "__MODEL__",
+ "stream": true,
+ "messages": [
+  {
+   "role": "user",
+   "content": "Once upon a time"
+  }
+ ],
+ "temperature": 0.7,
+ "top_p": 0.9,
+ "top_k": 40,
+ "min_p": 0.05,
+ "repeat_penalty": 1.1,
+ "frequency_penalty": 0.1,
+ "presence_penalty": 0.1,
+ "seed": 42,
+ "stop": [
+  "###"
+ ],
+ "max_tokens": 16,
+ "logit_bias": {
+  "15043": -5
+ },
+ "reasoning_effort": "low"
+}

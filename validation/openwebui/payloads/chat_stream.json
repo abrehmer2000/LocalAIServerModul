@@ -1,0 +1,18 @@
+{
+ "stream": true,
+ "stream_options": {
+  "include_usage": true
+ },
+ "model": "__MODEL__",
+ "messages": [
+  {
+   "role": "system",
+   "content": "Du bist ein hilfreicher Assistent."
+  },
+  {
+   "role": "user",
+   "content": "Once upon a time"
+  }
+ ],
+ "max_tokens": 16
+}

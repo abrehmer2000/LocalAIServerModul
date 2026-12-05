@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"localaiserver/internal/config"
 	"localaiserver/internal/event"
@@ -45,6 +46,17 @@ func anthropicErrType(status int) string {
 }
 func anthropicError(w http.ResponseWriter, status int, msg string) {
 	writeJSON(w, status, map[string]any{"type": "error", "error": map[string]any{"type": anthropicErrType(status), "message": msg}})
+}
+
+// anthropicParamWriter adds the offending field as `param`, like the OpenAI path; empty param is omitted.
+func anthropicParamWriter(param string) errorWriter {
+	return func(w http.ResponseWriter, status int, _, msg string) {
+		body := map[string]any{"type": anthropicErrType(status), "message": msg}
+		if param != "" {
+			body["param"] = param
+		}
+		writeJSON(w, status, map[string]any{"type": "error", "error": body})
+	}
 }
 
 // anthropicWriter converts the OpenAI-shaped errors written by identify().
@@ -96,7 +108,8 @@ func (g *Gateway) countTokens(w http.ResponseWriter, r *http.Request) {
 		if errors.As(err, &tooLarge) {
 			status = 413
 		}
-		g.rejectA(w, e, status, "invalid_request", genericInvalid)
+		param, msg := paramOf(err)
+		g.rejectWith(anthropicParamWriter(param), w, e, status, "invalid_request", msg)
 		return
 	}
 	chars := 0
@@ -341,17 +354,24 @@ func decodeAnthropicBody(w http.ResponseWriter, r *http.Request, c config.Config
 	if d.Decode(new(any)) != io.EOF {
 		return q, errors.New("trailing JSON")
 	}
-	steps := []func() error{
-		q.checkFields, q.checkMessages, q.checkSystem,
-		func() error {
+	steps := []struct {
+		param string
+		run   func() error
+	}{
+		{"", q.checkFields}, {"messages", q.checkMessages}, {"system", q.checkSystem},
+		{"max_tokens", func() error {
 			if countOnly {
 				return nil
 			}
 			return q.checkLimits(c)
-		}, q.checkSampling, q.checkTools, q.checkToolChoice,
+		}}, {"stop_sequences", q.checkSampling}, {"tools", q.checkTools}, {"tool_choice", q.checkToolChoice},
 	}
 	for _, step := range steps {
-		if err := step(); err != nil {
+		if err := step.run(); err != nil {
+			var fe *fieldError
+			if step.param != "" && !errors.As(err, &fe) {
+				err = badField(step.param)
+			}
 			return q, err
 		}
 	}
@@ -361,14 +381,14 @@ func decodeAnthropicBody(w http.ResponseWriter, r *http.Request, c config.Config
 func (q *anthropicReq) checkFields() error {
 	for k := range q.fields {
 		if !anthropicFields[k] && !slices.Contains(anthropicDropped, k) {
-			return errors.New("unknown field " + k)
+			return &fieldError{param: k, msg: "Unbekanntes Feld"}
 		}
 	}
 	for _, k := range anthropicDropped { // metadata may carry user identifiers: never forward
 		delete(q.fields, k)
 	}
 	if json.Unmarshal(q.fields["model"], &q.model) != nil || !config.ValidID(q.model) {
-		return errors.New("invalid model")
+		return badField("model")
 	}
 	return nil
 }
@@ -381,7 +401,7 @@ func (q *anthropicReq) checkMessages() error {
 	for i, m := range msgs {
 		c, err := rebuildMessage(m)
 		if err != nil {
-			return err
+			return badField(fmt.Sprintf("messages[%d]", i))
 		}
 		msgs[i].Content = c
 	}
@@ -426,7 +446,7 @@ func (q *anthropicReq) checkLimits(c config.Config) error {
 		return errors.New("max_tokens required and within configured range")
 	}
 	if raw, ok := q.fields["stream"]; ok && json.Unmarshal(raw, &q.stream) != nil {
-		return errors.New("invalid stream")
+		return badField("stream")
 	}
 	return nil
 }
@@ -439,7 +459,7 @@ func (q *anthropicReq) checkSampling() error {
 		if raw, ok := q.fields[f.k]; ok {
 			var x float64
 			if json.Unmarshal(raw, &x) != nil || x < 0 || x > f.hi {
-				return errors.New(f.k + " out of range")
+				return badField(f.k)
 			}
 		}
 	}
@@ -501,8 +521,9 @@ func (g *Gateway) messages(w http.ResponseWriter, r *http.Request) {
 		if errors.As(err, &tooLarge) {
 			status = 413
 		}
-		// The detailed reason is deliberately not returned (uniform with /v1/chat/completions).
-		g.rejectA(w, e, status, "invalid_request", genericInvalid)
+		// Only a validated field name is returned, never the detailed reason or a client-supplied value.
+		param, msg := paramOf(err)
+		g.rejectWith(anthropicParamWriter(param), w, e, status, "invalid_request", msg)
 		return
 	}
 	e.Model = q.model

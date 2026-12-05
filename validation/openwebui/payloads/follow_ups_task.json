@@ -1,0 +1,17 @@
+{
+ "model": "__MODEL__",
+ "messages": [
+  {
+   "role": "user",
+   "content": "### Task:\nSuggest follow-up questions.\n<chat_history>\nUSER: Once upon a time\n</chat_history>"
+  }
+ ],
+ "stream": false,
+ "max_tokens": 32,
+ "metadata": {
+  "task": "follow_up_generation"
+ },
+ "response_format": {
+  "type": "json_object"
+ }
+}

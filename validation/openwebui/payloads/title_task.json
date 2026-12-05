@@ -1,0 +1,18 @@
+{
+ "model": "__MODEL__",
+ "messages": [
+  {
+   "role": "user",
+   "content": "### Task:\nGenerate a concise, 3-5 word title.\n<chat_history>\nUSER: Once upon a time\n</chat_history>"
+  }
+ ],
+ "stream": false,
+ "max_tokens": 32,
+ "metadata": {
+  "task": "title_generation",
+  "task_body": {
+   "model": "__MODEL__"
+  },
+  "chat_id": "c1"
+ }
+}

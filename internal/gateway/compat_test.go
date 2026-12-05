@@ -281,3 +281,31 @@ func TestRealLlamaServer(t *testing.T) {
 		t.Logf("%s: 200 %.100s", filepath.Base(f), out)
 	}
 }
+
+func TestMessagesRejectsNamingField(t *testing.T) {
+	h, _ := captureEngine(t)
+	url, _ := setup(t, h)
+	pre := `{"model":"chat","max_tokens":8,"messages":[{"role":"user","content":"x"}],`
+	for _, tt := range []struct{ name, body, param string }{
+		{"unknown", pre + `"bogus_field":1}`, "bogus_field"},
+		{"temperature", pre + `"temperature":9}`, "temperature"},
+		{"tool_choice", pre + `"tool_choice":{"type":"x"}}`, "tool_choice"},
+		{"max_tokens", `{"model":"chat","max_tokens":0,"messages":[{"role":"user","content":"x"}]}`, "max_tokens"},
+		{"message", `{"model":"chat","max_tokens":8,"messages":[{"role":"user","content":"x"},{"role":"bot","content":"y"}]}`, "messages[1]"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			code, b := post(t, url, "/v1/messages", tt.body)
+			var out struct {
+				Error struct{ Message, Param string }
+			}
+			_ = json.Unmarshal([]byte(b), &out)
+			if code != 400 || out.Error.Param != tt.param || !strings.Contains(out.Error.Message, tt.param) {
+				t.Errorf("%d %s", code, b)
+			}
+		})
+	}
+	code, b := post(t, url, "/v1/messages", pre+`"<script>x</script>":1}`)
+	if code != 400 || strings.Contains(b, "script") {
+		t.Errorf("%d %s", code, b)
+	}
+}

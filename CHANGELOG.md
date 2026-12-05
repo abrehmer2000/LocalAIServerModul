@@ -2,6 +2,13 @@
 
 Verhaltensänderungen seit Commit `84cc728` (Stand 01.12.2026). Das Umstellen einer bestehenden Installation beschreibt [UPGRADE.md](UPGRADE.md). Fehlerbedeutungen: [FEHLERCODES.md](FEHLERCODES.md). Begriffe: [GLOSSAR.md](GLOSSAR.md).
 
+## Loop 2: Validierung (Stand 02.12.2026)
+
+- **Browser-E2E-Suite** (`validation/e2e/`, CI-Job `e2e`): echte Zentrale, Agent und `llama-server` (b12900-CPU-Laufzeit, TinyStories-Testmodell) in Chromium: Anmeldung nur mit Schlüssel, erste Antwort auf einem Rechner mit eigener GGUF-Datei, API-Schlüssel, Kapazität, Clients-Snippet (Gateway-Adresse, `x-api-key` auf `/v1/messages`), Netzwerkfreigabe. Aufgezeichnete Open-WebUI-Anfragen (`validation/openwebui/payloads/`) laufen gegen die echte Engine.
+- **`POST /v1/messages`**: 400-Fehler nennen das fehlerhafte Feld in Meldung und `param` (z. B. `temperature`, `messages[1]`); Feldnamen mit ungewöhnlichen Zeichen werden nie zurückgegeben.
+- **„Testantwort prüfen“** gilt jeden nicht leeren generierten Text als Erfolg, auch bei `finish_reason` `length` (reine Completion-Modelle); die Meldung nennt den Stoppgrund.
+- **Dokumentation**: `x-api-key` auf `/v1/messages` korrigiert, Feldliste in der README ergänzt, neue Seite [docs/ollama-umstieg.md](docs/ollama-umstieg.md).
+
 ## Phase 1 (Stand 02.12.2026)
 
 Für Betreiber, die nicht am Terminal arbeiten wollen: die Dinge, die bisher von Hand erledigt wurden, laufen jetzt im Dashboard. Umstellung: [UPGRADE.md](UPGRADE.md#von-phase-0-auf-phase-1-datenbank-schema-v4).
