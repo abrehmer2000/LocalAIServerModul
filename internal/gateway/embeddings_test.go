@@ -129,7 +129,8 @@ func TestEmbeddingsAndCompletionsValidation(t *testing.T) {
 
 func TestEmbeddingFlagMakesAliasEmbedding(t *testing.T) {
 	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		_, _ = io.WriteString(w, `{"model":"engine-model","object":"list","usage":{"prompt_tokens":1,"total_tokens":1},"data":[{"embedding":[0.1],"index":0,"object":"embedding"}]}`)
+		_, _ = io.WriteString(w, `{"model":"engine-model","object":"list","usage":{"prompt_tokens":1,"total_tokens":1},`+
+			`"data":[{"embedding":[0.1],"index":0,"object":"embedding"}]}`)
 	}))
 	defer up.Close()
 	en := node("e", up.URL)
@@ -145,10 +146,12 @@ func TestEmbeddingFlagMakesAliasEmbedding(t *testing.T) {
 	if status, body, err := postJSON(s.URL, "/v1/embeddings", testKey, `{"model":"my-embedder","input":"x"}`); err != nil || status != 200 {
 		t.Fatalf("embeddings %d %s %v", status, body, err)
 	}
-	if status, body, _ := postJSON(s.URL, "/v1/embeddings", testKey, `{"model":"chat","input":"x"}`); status != 400 || !strings.Contains(body, "model_not_embedding") {
+	status, body, _ := postJSON(s.URL, "/v1/embeddings", testKey, `{"model":"chat","input":"x"}`)
+	if status != 400 || !strings.Contains(body, "model_not_embedding") {
 		t.Fatalf("chat on embeddings %d %s", status, body)
 	}
-	if status, body, _ := postJSON(s.URL, "/v1/chat/completions", testKey, `{"model":"my-embedder","messages":[{"role":"user","content":"x"}]}`); status != 400 || !strings.Contains(body, "model_is_embedding") {
+	status, body, _ = postJSON(s.URL, "/v1/chat/completions", testKey, `{"model":"my-embedder","messages":[{"role":"user","content":"x"}]}`)
+	if status != 400 || !strings.Contains(body, "model_is_embedding") {
 		t.Fatalf("embedder on chat %d %s", status, body)
 	}
 }
