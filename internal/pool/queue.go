@@ -472,6 +472,21 @@ func (p *Pool) reservedNodesLocked(model string, ws []*waiter) (reserved [2]map[
 	return reserved, isRes
 }
 
+// queueRejectLocked returns why req must not wait: no node could ever serve it, or the queue is full.
+func (p *Pool) queueRejectLocked(model string, allowed map[*Node]Auth, req Request, q *modelQueue) error {
+	switch {
+	case !p.anyFitsLocked(model, req.PromptTokens):
+		return ErrContextTooLarge
+	case !p.eligibleLocked(model, allowed):
+		return ErrUnavailable
+	case req.NeedVision && !p.anyVisionLocked(model):
+		return ErrNoVision
+	case q.n >= p.maxQueue || q.perKey[req.Key] >= p.keyLimitLocked():
+		return ErrQueueFull
+	}
+	return nil
+}
+
 // AcquireWait reserves a slot, queueing fairly when the model is at capacity.
 func (p *Pool) AcquireWait(ctx context.Context, model string, req Request) (*Node, func(Outcome), error) {
 	if err := ctx.Err(); err != nil {
@@ -502,21 +517,9 @@ func (p *Pool) AcquireWait(ctx context.Context, model string, req Request) (*Nod
 			return n, rel, nil
 		}
 	}
-	if !p.anyFitsLocked(model, req.PromptTokens) {
+	if err := p.queueRejectLocked(model, allowed, req, q); err != nil {
 		p.mu.Unlock()
-		return nil, nil, ErrContextTooLarge
-	}
-	if !p.eligibleLocked(model, allowed) {
-		p.mu.Unlock()
-		return nil, nil, ErrUnavailable
-	}
-	if req.NeedVision && !p.anyVisionLocked(model) {
-		p.mu.Unlock()
-		return nil, nil, ErrNoVision
-	}
-	if q.n >= p.maxQueue || q.perKey[req.Key] >= p.keyLimitLocked() {
-		p.mu.Unlock()
-		return nil, nil, ErrQueueFull
+		return nil, nil, err
 	}
 	w := &waiter{ready: make(chan struct{}), req: req, since: time.Now()}
 	q.add(w)
