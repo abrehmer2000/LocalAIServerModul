@@ -107,7 +107,8 @@ func ollamaContent(text string, images []string) any {
 	}
 	parts := []any{map[string]string{"type": "text", "text": text}}
 	for _, img := range images {
-		parts = append(parts, map[string]any{"type": "image_url", "image_url": map[string]string{"url": "data:" + imageType(img) + ";base64," + img}})
+		url := "data:" + imageType(img) + ";base64," + img
+		parts = append(parts, map[string]any{"type": "image_url", "image_url": map[string]string{"url": url}})
 	}
 	return parts
 }
