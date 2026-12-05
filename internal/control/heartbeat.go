@@ -45,6 +45,7 @@ func (s *Service) applyReport(ctx context.Context, n config.Node, rep *managemen
 	if !validReport(*rep) {
 		return 400
 	}
+	rep.ReceivedAt = time.Now().UnixMilli()
 	old := s.reports[n.ID]
 	if old.State != rep.State || old.Generation != rep.Generation || old.Error != rep.Error {
 		e := store.Event{Type: "model.state_changed", NodeID: n.ID, Actor: "device:" + n.ID, Outcome: rep.State, Revision: rep.Generation}
