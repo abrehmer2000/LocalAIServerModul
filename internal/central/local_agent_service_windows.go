@@ -39,7 +39,7 @@ func windowsAgentServiceExists() bool {
 }
 
 // startWindowsAgentService starts the installed service; an already running one is fine.
-// Automatic start is set by the agent itself once the admin enabled autostart.
+// The start type is fixed at installation; autostart is the agent's autostart.off flag.
 func startWindowsAgentService() error {
 	s, err := openAgentService(windows.SERVICE_START)
 	if err != nil {

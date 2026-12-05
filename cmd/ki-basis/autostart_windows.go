@@ -1,11 +1,15 @@
 package main
 
-import "golang.org/x/sys/windows"
+import (
+	"errors"
 
-// configureAutostart switches the installed agent service between automatic and manual start.
-// The former HKCU Run entry never fired: the agent runs as LocalService, which has no logon.
-func configureAutostart(_, _ string, enabled bool) error {
-	h, err := openAgentService(windows.SERVICE_CHANGE_CONFIG)
+	"golang.org/x/sys/windows"
+)
+
+// configureAutostart only writes or removes the autostart flag and starts the service when enabled.
+// The start type stays on automatic: a service that LocalService could reconfigure would be a path to SYSTEM.
+func configureAutostart(_, dir string, enabled bool) error {
+	h, err := openAgentService(windows.SERVICE_START)
 	exists := err == nil
 	if exists {
 		defer windows.CloseServiceHandle(h)
@@ -14,14 +18,16 @@ func configureAutostart(_, _ string, enabled bool) error {
 	if err != nil || automatic == nil {
 		return err
 	}
-	start := uint32(windows.SERVICE_DEMAND_START)
-	if *automatic {
-		start = windows.SERVICE_AUTO_START
+	if err = setAutostartFlag(dir, enabled); err != nil || !enabled {
+		return err
 	}
-	return windows.ChangeServiceConfig(h, windows.SERVICE_NO_CHANGE, start, windows.SERVICE_NO_CHANGE, nil, nil, nil, nil, nil, nil, nil)
+	if err = windows.StartService(h, 0, nil); err != nil && !errors.Is(err, windows.ERROR_SERVICE_ALREADY_RUNNING) {
+		return err
+	}
+	return nil
 }
 
-// openAgentService needs SERVICE_CHANGE_CONFIG, which the MSI grants to LocalService (see ki-basis.wxs).
+// openAgentService needs only the rights the MSI grants LocalService (query, start; see ki-basis.wxs).
 func openAgentService(access uint32) (windows.Handle, error) {
 	scm, err := windows.OpenSCManager(nil, nil, windows.SC_MANAGER_CONNECT)
 	if err != nil {

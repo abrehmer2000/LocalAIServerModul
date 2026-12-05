@@ -76,10 +76,12 @@
                   ExeCommand="&quot;[INSTALLFOLDER]ki-basis.exe&quot; service install agent --no-start" />
     <!-- "Diesen Rechner verwenden" runs as LocalService and must start the agent service and set its start type.
          A plain sc sdset is the simplest way for a service registered by our own CustomAction (ServiceInstall's
-         PermissionEx would need the service declared in the MSI). Default ACL plus LocalService: query, change config, start.
+         PermissionEx would need the service declared in the MSI). Default ACL plus LocalService: query and start only.
+         No DC (SERVICE_CHANGE_CONFIG) for LocalService: it could rewrite binPath or the account, and the network-facing
+         Zentrale runs as LocalService, so that would be a path to SYSTEM. Autostart is a flag file instead.
          Failure is tolerated: the dashboard then honestly reports "no autostart". -->
     <CustomAction Id="GrantAgentServiceRights" Directory="SystemFolder" Execute="deferred" Impersonate="no" Return="ignore"
-                  ExeCommand="&quot;[SystemFolder]sc.exe&quot; sdset KI-Basis-Agent D:(A;;CCLCSWRPWPDTLOCRRC;;;SY)(A;;CCDCLCSWRPWPDTLOCRSDRCWDWO;;;BA)(A;;CCLCSWLOCRRC;;;IU)(A;;CCLCSWLOCRRC;;;SU)(A;;CCDCLCSWRPLORC;;;LS)" />
+                  ExeCommand="&quot;[SystemFolder]sc.exe&quot; sdset KI-Basis-Agent D:(A;;CCLCSWRPWPDTLOCRRC;;;SY)(A;;CCDCLCSWRPWPDTLOCRSDRCWDWO;;;BA)(A;;CCLCSWLOCRRC;;;IU)(A;;CCLCSWLOCRRC;;;SU)(A;;CCLCSWRPLORC;;;LS)" />
     <CustomAction Id="UninstallZentrale" Directory="INSTALLFOLDER" Execute="deferred" Impersonate="no" Return="ignore"
                   ExeCommand="&quot;[INSTALLFOLDER]ki-basis.exe&quot; service uninstall zentrale" />
     <CustomAction Id="UninstallAgent" Directory="INSTALLFOLDER" Execute="deferred" Impersonate="no" Return="ignore"
