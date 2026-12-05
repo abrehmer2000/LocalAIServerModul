@@ -223,7 +223,8 @@ KB.register("nodes", (ctx) => {
       card.append(info);
       const version = document.createElement("p");
       version.className = "muted";
-      version.textContent = "Version: " + device.revision;
+      const pinned = device.plan?.model?.commit;
+      version.textContent = "Version: " + (pinned?.startsWith("local-") ? pinned : device.revision);
       card.append(version);
       const replicate = document.createElement("button");
       replicate.type = "button";
@@ -244,7 +245,23 @@ KB.register("nodes", (ctx) => {
         ? "Zugang gesperrt"
         : states[report.state] || (liveNode?.state === "ready" ? "Bereit (Direktbetrieb)" : "Warte auf Agentenmeldung");
       card.append(state);
-      if (!device.revoked && device.connection === "outbound" && liveNode?.state !== "ready") {
+      const waiting = !device.revoked && device.connection === "outbound" && liveNode?.state !== "ready";
+      if (waiting && !report.os && ctx.setup.isThisHost(device.id)) {
+        const start = document.createElement("button");
+        start.type = "button";
+        start.className = "secondary agent-start";
+        start.textContent = "Agent auf diesem Rechner starten";
+        const note = document.createElement("p");
+        note.className = "muted";
+        note.setAttribute("role", "status");
+        start.addEventListener("click", async () => {
+          start.disabled = true;
+          note.textContent = (await ctx.setup.startAgent((text) => (note.textContent = text))) || "";
+          start.disabled = false;
+        });
+        card.append(start, note);
+      }
+      if (waiting && !(ctx.setup.isThisHost(device.id) && !report.os)) {
         const resume = document.createElement("button");
         resume.type = "button";
         resume.className = "secondary";

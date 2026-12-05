@@ -1,0 +1,13 @@
+// The Zentrale and the agent run as user ki-basis; they may start, enable and disable only the agent unit.
+polkit.addRule(function(action, subject) {
+    var manage = action.id == "org.freedesktop.systemd1.manage-units" ||
+        action.id == "org.freedesktop.systemd1.manage-unit-files";
+    if (!manage || subject.user != "ki-basis") {
+        return polkit.Result.NOT_HANDLED;
+    }
+    var verbs = ["start", "enable", "disable"];
+    if (action.lookup("unit") == "ki-basis-agent.service" && verbs.indexOf(action.lookup("verb")) >= 0) {
+        return polkit.Result.YES;
+    }
+    return polkit.Result.NOT_HANDLED;
+});

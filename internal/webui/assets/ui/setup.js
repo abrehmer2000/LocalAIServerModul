@@ -1,6 +1,6 @@
 "use strict";
 KB.register("setup", (ctx) => {
-  const { byId, adminRequest, state: S, fmt, labels } = ctx;
+  const { byId, adminRequest, load, state: S, fmt, labels } = ctx;
   const { gib } = fmt;
   const { states, modelErrors } = labels;
   const classLabels = { standard: "Standard", gross: "Groß" };
@@ -242,7 +242,9 @@ KB.register("setup", (ctx) => {
           "Einrichtung fehlgeschlagen. Agent-Einstellungen prüfen."
         : report.os
           ? states[report.state] || "Agent verbunden"
-          : "Warte auf den Agenten. Verbindungsdatei auf dem gewünschten Rechner öffnen.";
+          : isThisHost(S.setupNode)
+            ? "Warte auf den Agenten dieses Rechners. Starten Sie ihn auf der Server-Karte."
+            : "Warte auf den Agenten. Verbindungsdatei auf dem gewünschten Rechner öffnen.";
     const needsApproval = renderLocalOffer(device);
     byId("setup-start").disabled =
       !report.os ||
@@ -402,6 +404,31 @@ KB.register("setup", (ctx) => {
     const code = typeof data.error === "string" ? data.error : data.error?.code;
     return { ok: response.ok, code, data };
   }
+  const thisHostKey = (id) => "ki-basis:thishost:" + id;
+  function rememberThisHost(id) {
+    try {
+      localStorage.setItem(thisHostKey(id), "1");
+    } catch (_) {}
+  }
+  // The server only starts agents for loopback peers, so a loopback dashboard may offer the button for any waiting server.
+  function isThisHost(id) {
+    try {
+      if (localStorage.getItem(thisHostKey(id)) === "1") return true;
+    } catch (_) {}
+    return ["127.0.0.1", "localhost", "[::1]"].includes(location.hostname);
+  }
+  // Starts the agent of this computer and waits until the node reports; returns a message for the user.
+  async function startThisHostAgent(show) {
+    const started = await localAgentRequest("/admin/local-agent/start");
+    if (!started.ok) return localAgentErrors[started.code] || "Der Agent konnte nicht gestartet werden.";
+    show("Agent wird gestartet …");
+    for (let attempt = 0; attempt < 40; attempt++) {
+      await new Promise((resolve) => setTimeout(resolve, 1500));
+      await load();
+      if (S.latestOverview?.nodes?.some((n) => n.state === "ready")) return "";
+    }
+    return "Der Agent hat sich noch nicht gemeldet. Bitte in einigen Sekunden erneut versuchen.";
+  }
   async function enrollThisHost() {
     return localAgentRequest("/admin/local-agent", {
       id: byId("server-name").value,
@@ -414,6 +441,18 @@ KB.register("setup", (ctx) => {
   async function connectThisHost() {
     await applyLocalResult(await enrollThisHost());
   }
+  function showAutostartNote(enabled) {
+    let note = byId("local-autostart-note");
+    if (!note) {
+      note = document.createElement("p");
+      note.id = "local-autostart-note";
+      note.className = "muted";
+      byId("setup-progress").after(note);
+    }
+    note.textContent = enabled
+      ? "Der Agent startet künftig mit diesem Rechner."
+      : "Autostart konnte nicht eingerichtet werden. Nach einem Neustart den Agenten auf der Server-Karte starten.";
+  }
   async function applyLocalResult(result) {
     if (result.code === "local_agent_unavailable") {
       byId("local-agent-start").hidden = false;
@@ -423,6 +462,8 @@ KB.register("setup", (ctx) => {
     }
     if (!result.ok) throw Error(localAgentErrors[result.code] || "Anmeldung fehlgeschlagen (Code " + (result.code || "unbekannt") + ").");
     S.setupNode = result.data.node_id;
+    rememberThisHost(S.setupNode);
+    showAutostartNote(result.data.autostart);
     byId("setup-finish").hidden = true;
     byId("setup-test-result").textContent = "";
     byId("local-agent-start").hidden = true;
@@ -499,7 +540,7 @@ KB.register("setup", (ctx) => {
   });
   ctx.catalogProfile = catalogProfile;
   ctx.modelFitWarning = modelFitWarning;
-  ctx.setup = { showStep: showServerStep, update: updateSetup };
+  ctx.setup = { showStep: showServerStep, update: updateSetup, isThisHost, startAgent: startThisHostAgent };
   ctx.on("admin", (data) => {
     preselectModel();
     renderCatalog();

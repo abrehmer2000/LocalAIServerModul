@@ -8,8 +8,27 @@ import (
 	"strings"
 )
 
-// Install only a per-user service; no root privileges or machine-wide changes.
+// packagedAgent reports whether dir belongs to the packaged agent unit, which polkit lets user ki-basis enable.
+func packagedAgent(dir string) bool {
+	if filepath.Clean(dir) != "/var/lib/ki-basis/agent" {
+		return false
+	}
+	_, err := os.Stat("/lib/systemd/system/ki-basis-agent.service")
+	return err == nil
+}
+
+// Install only a per-user service (or enable the packaged unit); no root privileges.
 func configureAutostart(executable, dir string, enabled bool) error {
+	if packagedAgent(dir) {
+		verb := "disable"
+		if enabled {
+			verb = "enable"
+		}
+		if err := exec.Command("systemctl", verb, "ki-basis-agent.service").Run(); err != nil {
+			return fmt.Errorf("system_service_unavailable")
+		}
+		return nil
+	}
 	base, err := os.UserConfigDir()
 	if err != nil {
 		return err
