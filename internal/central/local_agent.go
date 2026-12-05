@@ -250,11 +250,38 @@ func (c *central) disconnectLocalEmbedding(w http.ResponseWriter, r *http.Reques
 		writeError(w, http.StatusBadGateway, "local_agent_disconnect_failed")
 		return
 	}
-	if answer.NodeID != "" && !c.revokeNode(r, answer.NodeID) {
-		writeError(w, http.StatusBadGateway, "local_agent_revoke_failed")
+	revoked, code := false, ""
+	if answer.NodeID != "" {
+		revoked, code = c.revokeCompanion(r, answer.NodeID)
+	}
+	if code != "" { // the agent dropped the companion, but its node stays enrolled: say so instead of "ok"
+		writeError(w, http.StatusBadGateway, code)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]bool{"disconnected": true})
+	writeJSON(w, http.StatusOK, map[string]bool{"disconnected": true, "revoked": revoked})
+}
+
+// revokeCompanion revokes node id only if it is the embedding companion of the local agent (an enrolled,
+// not yet revoked device serving the local embedding alias). It returns an error code when the node could
+// not be checked or revoked; an unknown or already revoked node needs nothing and is not an error.
+func (c *central) revokeCompanion(r *http.Request, id string) (revoked bool, code string) {
+	devices, err := c.store.Devices(r.Context())
+	if err != nil {
+		return false, "local_agent_revoke_not_done"
+	}
+	for _, d := range devices {
+		if d.Node.ID != id || d.Revoked {
+			continue
+		}
+		if d.Node.Model != catalog.LocalEmbeddingAlias {
+			return false, "local_agent_node_not_companion" // never revoke a node an agent merely claims
+		}
+		if !c.revokeNode(r, id) {
+			return false, "local_agent_revoke_failed"
+		}
+		return true, ""
+	}
+	return false, ""
 }
 
 // revokeNode runs the control plane's own revocation so a removed companion leaves no active node behind;

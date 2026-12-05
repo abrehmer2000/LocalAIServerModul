@@ -191,6 +191,23 @@ func (p *Pool) HasVision(model string) bool {
 	return false
 }
 
+// KnowsVision reports whether any node of model, ready or not, has reported image support. The flag
+// is kept across restarts until the node is removed or reports a running engine without vision.
+func (p *Pool) KnowsVision(model string) bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.knowsVisionLocked(model)
+}
+
+func (p *Pool) knowsVisionLocked(model string) bool {
+	for _, n := range p.nodes {
+		if n.Config.Model == model && n.vision {
+			return true
+		}
+	}
+	return false
+}
+
 // Models returns the distinct model names served by the nodes.
 func (p *Pool) Models() []string {
 	p.mu.Lock()

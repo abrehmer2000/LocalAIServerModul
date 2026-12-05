@@ -2,6 +2,7 @@ package central
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -13,6 +14,9 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"localaiserver/internal/config"
+	"localaiserver/internal/store"
 )
 
 const testAgentToken = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
@@ -168,5 +172,35 @@ func TestLocalAgentEnrollmentIsSingleUseAndAudited(t *testing.T) {
 	}
 	if n := countEvents(t, filepath.Join(dir, "gateway.db"), "admin.local_agent_enrollment"); n != 2 { // chat node and embedding companion
 		t.Fatalf("enrollment audit events: %d", n)
+	}
+}
+
+func TestRevokeCompanionOnlyTouchesEmbeddingNode(t *testing.T) {
+	st, err := store.Open(filepath.Join(t.TempDir(), "gateway.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	join := func(id, model string) {
+		n := config.Node{ID: id, Model: model, Revision: "r", Capacity: 1}
+		if err := st.IssueJoin(ctx, "h-"+id, n, time.Now().Add(time.Hour), "test"); err != nil {
+			t.Fatal(err)
+		}
+		if _, _, err := st.Join(ctx, "h-"+id, func(config.Node) (string, string, error) { return "cert", "fp-" + id, nil }); err != nil {
+			t.Fatal(err)
+		}
+	}
+	join("this-pc", "chat-model")
+	c := &central{store: st}
+	r := httptest.NewRequest(http.MethodPost, "/admin/local-agent/embedding/disconnect", nil)
+	if revoked, code := c.revokeCompanion(r, "this-pc"); revoked || code != "local_agent_node_not_companion" {
+		t.Fatalf("chat node: revoked=%v code=%q", revoked, code)
+	}
+	if revoked, code := c.revokeCompanion(r, "unknown"); revoked || code != "" {
+		t.Fatalf("unknown node: revoked=%v code=%q", revoked, code)
+	}
+	st.Close()
+	if revoked, code := c.revokeCompanion(r, "this-pc"); revoked || code != "local_agent_revoke_not_done" {
+		t.Fatalf("store error: revoked=%v code=%q", revoked, code)
 	}
 }

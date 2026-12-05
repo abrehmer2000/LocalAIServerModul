@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"localaiserver/internal/event"
+	"localaiserver/internal/pool"
 )
 
 const noVisionMsg = "Das Modell kann keine Bilder verarbeiten; ein Modell mit Bildunterstützung (mmproj-Datei) wählen"
@@ -74,10 +75,19 @@ func hasImageBlock(content json.RawMessage) bool {
 	return false
 }
 
-// checkVision answers 400 model_has_no_vision unless a ready node of model reported image support.
+// checkVision answers 400 model_has_no_vision unless a ready node of model reported image support;
+// 503 instead if such a node exists but is currently not ready (restart), so batch clients retry.
 func (g *Gateway) checkVision(w http.ResponseWriter, e event.Event, model string, anthropic bool) bool {
 	if g.pool.HasVision(model) {
 		return true
+	}
+	if g.pool.KnowsVision(model) {
+		write := apiError
+		if anthropic {
+			write = anthropicCodeless
+		}
+		g.rejectAcquire(w, e, dialect{writeErr: write}, pool.ErrUnavailable)
+		return false
 	}
 	if anthropic {
 		g.rejectA(w, e, 400, "model_has_no_vision", noVisionMsg)

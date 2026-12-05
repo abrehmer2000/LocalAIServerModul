@@ -32,6 +32,12 @@ func visionSetup(t *testing.T) (string, func() map[string]json.RawMessage) {
 // visionSetupWith serves model "chat" from one dynamic vision node backed by engine h.
 func visionSetupWith(t *testing.T, h http.Handler) string {
 	t.Helper()
+	url, _ := visionGateway(t, h)
+	return url
+}
+
+func visionGateway(t *testing.T, h http.Handler) (string, *Gateway) {
+	t.Helper()
 	up := httptest.NewServer(h)
 	t.Cleanup(up.Close)
 	static := config.Node{ID: "s", URL: "http://127.0.0.1:1", Model: "other", UpstreamModel: "o", Revision: "r", Capacity: 1}
@@ -48,7 +54,7 @@ func visionSetupWith(t *testing.T, h http.Handler) string {
 	g.pool.SetVision("v", true)
 	s := httptest.NewServer(g.Handler())
 	t.Cleanup(s.Close)
-	return s.URL
+	return s.URL, g
 }
 
 func TestImagesRejectedWithoutVision(t *testing.T) {
@@ -102,5 +108,20 @@ func TestChatImagesForwardedWithVision(t *testing.T) {
 	}
 	if !strings.Contains(got, "data:image/png;base64,"+tinyPNG) {
 		t.Fatalf("image part lost: %s", got)
+	}
+}
+
+func TestImagesUnavailableWhileVisionNodeRestarts(t *testing.T) {
+	url, g := visionGateway(t, http.NotFoundHandler())
+	g.pool.Heartbeat("v", false, time.Minute) // the engine restarts; the vision capability is remembered
+	for path, body := range map[string]string{"/v1/chat/completions": chatImage, "/v1/messages": msgImage} {
+		code, out := post(t, url, path, body)
+		if code != 503 || strings.Contains(out, "model_has_no_vision") {
+			t.Errorf("%s: %d %s", path, code, out)
+		}
+	}
+	g.pool.SetVision("v", false)
+	if code, out := post(t, url, "/v1/chat/completions", chatImage); code != 400 || !strings.Contains(out, "model_has_no_vision") {
+		t.Errorf("without vision: %d %s", code, out)
 	}
 }

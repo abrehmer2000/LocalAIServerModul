@@ -429,16 +429,16 @@ func (g *Gateway) ollama(kind string) http.HandlerFunc {
 		if !ok {
 			return
 		}
-		g.met.endpoints.Delete(e.RequestID) // the inner handler identifies again and registers its own id
 		raw, err := io.ReadAll(http.MaxBytesReader(ow, r.Body, g.cfg.MaxBodyBytes))
 		var body []byte
 		if err == nil {
 			body, ow.model, err = ollamaBody(kind, raw)
 		}
 		if err != nil {
-			g.rejectBody(ow, e, err)
+			g.rejectBody(ow, e, err) // keeps its endpoint label for the metrics
 			return
 		}
+		g.met.endpoints.Delete(e.RequestID) // the inner handler identifies again and registers its own id
 		r2, _ := http.NewRequestWithContext(r.Context(), http.MethodPost, target, bytes.NewReader(body))
 		r2.Header = r.Header.Clone()
 		r2.Header.Set("Content-Type", "application/json")

@@ -66,7 +66,7 @@ func TestStarvedImageWaiterKeepsTextNodeFree(t *testing.T) {
 	}
 }
 
-func TestVisionNodeGoneFailsImageWaiter(t *testing.T) {
+func TestVisionNodeGoneFailsImageWaiterRetryable(t *testing.T) {
 	p := visionPair(t)
 	_, rel, err := p.AcquireWait(context.Background(), "d", Request{NeedVision: true})
 	if err != nil {
@@ -79,7 +79,7 @@ func TestVisionNodeGoneFailsImageWaiter(t *testing.T) {
 	p.dispatch("d")
 	select {
 	case err := <-img:
-		if err != ErrNoVision {
+		if err != ErrUnavailable { // the seeing node may come back: retry, not a final no-vision
 			t.Fatalf("err=%v", err)
 		}
 	case <-time.After(5 * time.Second):
@@ -137,5 +137,24 @@ func TestNeedVisionSkipsNodesWithoutVision(t *testing.T) {
 	}
 	if !seen["plain"] {
 		t.Errorf("text requests never reached the node without vision: %v", seen)
+	}
+}
+
+func TestVisionNodeNotReadyIsUnavailableNotNoVision(t *testing.T) {
+	p, _ := New(nil)
+	t.Cleanup(p.Close)
+	dyn(t, p, "seeing", 1, true)
+	p.SetVision("seeing", true)
+	p.Heartbeat("seeing", false, time.Minute) // restarting
+	if p.HasVision("d") || !p.KnowsVision("d") {
+		t.Fatal("capability must be remembered while the node is not ready")
+	}
+	if _, _, err := p.AcquireWait(context.Background(), "d", Request{NeedVision: true}); err != ErrUnavailable {
+		t.Fatalf("err=%v", err)
+	}
+	p.SetVision("seeing", false)
+	p.Heartbeat("seeing", true, time.Minute)
+	if _, _, err := p.AcquireWait(context.Background(), "d", Request{NeedVision: true}); err != ErrNoVision {
+		t.Fatalf("err=%v", err)
 	}
 }

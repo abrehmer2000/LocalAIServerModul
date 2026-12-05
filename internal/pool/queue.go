@@ -327,8 +327,17 @@ func (p *Pool) failUnfitLocked(model string) {
 	p.armLocked(model, q)
 }
 
+// noVisionErrLocked is ErrUnavailable (retry later) while some node of model has reported vision but is
+// not ready (e.g. restarting), and ErrNoVision only if none ever did; p.mu must be held.
+func (p *Pool) noVisionErrLocked(model string) error {
+	if p.knowsVisionLocked(model) {
+		return ErrUnavailable
+	}
+	return ErrNoVision
+}
+
 // failNoVisionLocked fails queued image waiters once no vision replica of model is eligible any more
-// (it disappeared or lost its lease); p.mu must be held.
+// (it disappeared, lost its lease or is not ready); p.mu must be held.
 func (p *Pool) failNoVisionLocked(model string, q *modelQueue, allowed map[*Node]Auth) {
 	if p.eligibleLocked(model, allowed, true) {
 		return
@@ -336,7 +345,7 @@ func (p *Pool) failNoVisionLocked(model string, q *modelQueue, allowed map[*Node
 	for _, w := range q.scanLocked() {
 		if w.req.NeedVision {
 			q.remove(w)
-			w.err = ErrNoVision
+			w.err = p.noVisionErrLocked(model)
 			close(w.ready)
 		}
 	}
@@ -487,7 +496,7 @@ func (p *Pool) queueRejectLocked(model string, allowed map[*Node]Auth, req Reque
 	case !p.eligibleLocked(model, allowed, false):
 		return ErrUnavailable
 	case req.NeedVision && !p.eligibleLocked(model, allowed, true):
-		return ErrNoVision
+		return p.noVisionErrLocked(model)
 	case req.NeedVision && !p.anyFitsLocked(model, req.PromptTokens, true):
 		return ErrContextTooLarge // some replica fits the prompt and another sees images, but none does both
 	case q.n >= p.maxQueue || q.perKey[req.Key] >= p.keyLimitLocked():

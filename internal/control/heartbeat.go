@@ -53,7 +53,10 @@ func (s *Service) applyReport(ctx context.Context, n config.Node, rep *managemen
 		}
 	}
 	s.reports[n.ID] = *rep
-	s.pool.SetVision(n.ID, rep.Vision)
+	// A restarting engine reports no vision; forget the capability only when a running engine lacks it.
+	if rep.Vision || rep.State == management.StateRunning {
+		s.pool.SetVision(n.ID, rep.Vision)
+	}
 	if rep.State == management.StateRunning && rep.Slots > 0 && !s.applyCapacity(ctx, n.ID, rep) {
 		return 503
 	}

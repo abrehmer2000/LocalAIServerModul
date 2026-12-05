@@ -59,7 +59,7 @@ Dass Claude Code und das OpenAI-Python-SDK gegen KI-Basis laufen, prüft das E2E
 | Nachvollziehbarkeit ohne Inhalte, geprüfte Modelldatei | KI-Basis (Audit mit `model_sha256`, Revision `local-<sha12>` bei eigenen Dateien) |
 | Claude Code gegen lokale Modelle | KI-Basis (`/v1/messages`) |
 | Modelle bei Bedarf laden und entladen, viele Modelle auf einem Rechner | Ollama |
-| Werkzeuge, die `tools` oder Modellverwaltung der Ollama-Schnittstelle brauchen | Ollama |
+| Werkzeuge, die Modellverwaltung der Ollama-Schnittstelle (`pull` u. a.) brauchen | Ollama |
 | Eigenen Modell-Hub, `ollama run` im Terminal | Ollama |
 
 ## Vorgehen
