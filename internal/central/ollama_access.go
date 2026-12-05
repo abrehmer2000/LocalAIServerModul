@@ -134,8 +134,18 @@ func (c *central) startOllama(s ollamaSetting) error {
 		}
 		c.ollamaSrv, c.ollamaLn = srv, ln
 		go func() {
-			if err := srv.Serve(ln); !errors.Is(err, http.ErrServerClosed) {
-				slog.Error("ollama listener stopped", "error", err)
+			err := srv.Serve(ln)
+			if errors.Is(err, http.ErrServerClosed) {
+				return
+			}
+			slog.Error("ollama listener stopped", "error", err)
+			c.ollamaMu.Lock()
+			defer c.ollamaMu.Unlock()
+			// A deliberate stop has already replaced ollamaSrv; only an unexpected end clears the state,
+			// so Running turns false and the next apply starts a fresh listener.
+			if c.ollamaSrv == srv {
+				c.ollamaPolicy.Store(nil)
+				c.ollamaSrv, c.ollamaLn, c.ollamaErr = nil, nil, "listener_failed"
 			}
 		}()
 	}
@@ -234,9 +244,9 @@ func (c *central) ollamaPortNumber() int {
 
 // applyOllama starts or stops the listener first and persists last, so a busy port changes nothing.
 func (c *central) applyOllama(ctx context.Context, in ollamaSetting, actor string) error {
-	c.ollamaMu.Lock()
+	c.ollamaApply.Lock()
+	defer c.ollamaApply.Unlock()
 	prev := c.loadOllama(ctx)
-	c.ollamaMu.Unlock()
 	if err := c.startOllama(in); err != nil {
 		return err
 	}

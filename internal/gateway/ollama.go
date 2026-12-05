@@ -100,18 +100,21 @@ func ollamaMessages(kind string, v *ollamaRequest) []openAIMessage {
 }
 
 // ollamaBody translates an Ollama request into the OpenAI body for kind (chat, generate or embed).
-func ollamaBody(kind string, raw []byte) (body []byte, model string, err error) {
+// resolve maps the name a client sent to the served model; model is the name as sent, for echoing in answers.
+func ollamaBody(kind string, raw []byte, resolve func(string) string) (body []byte, model string, err error) {
 	var v ollamaRequest
 	if err = json.Unmarshal(raw, &v); err != nil {
 		return nil, "", badField("body")
 	}
+	model = v.Model
+	v.Model = resolve(v.Model)
 	switch kind {
 	case "embed":
 		body, _ = marshalRaw(map[string]any{"model": v.Model, "input": v.Input})
-		return body, v.Model, nil
+		return body, model, nil
 	case "embeddings": // old form: one prompt
 		body, _ = marshalRaw(map[string]any{"model": v.Model, "input": v.Prompt})
-		return body, v.Model, nil
+		return body, model, nil
 	}
 	msgs := ollamaMessages(kind, &v)
 	o := v.Options
@@ -138,7 +141,7 @@ func ollamaBody(kind string, raw []byte) (body []byte, model string, err error) 
 		req["response_format"] = map[string]any{"type": "json_schema", "json_schema": map[string]any{"name": "schema", "schema": v.Format}}
 	}
 	body, _ = marshalRaw(req)
-	return body, v.Model, nil
+	return body, model, nil
 }
 
 // ollamaContent turns Ollama's bare base64 images into OpenAI data-URI parts, so the normal image checks
@@ -432,7 +435,7 @@ func (g *Gateway) ollama(kind string) http.HandlerFunc {
 		raw, err := io.ReadAll(http.MaxBytesReader(ow, r.Body, g.cfg.MaxBodyBytes))
 		var body []byte
 		if err == nil {
-			body, ow.model, err = ollamaBody(kind, raw)
+			body, ow.model, err = ollamaBody(kind, raw, g.servedName)
 		}
 		if err != nil {
 			g.rejectBody(ow, e, err) // keeps its endpoint label for the metrics
@@ -458,12 +461,38 @@ func (g *Gateway) ollamaTags(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	models := []map[string]any{}
-	for _, m := range g.pool.Models() {
+	served := g.pool.Models()
+	for _, m := range served {
+		name := ollamaListName(m, served)
 		models = append(models, map[string]any{
-			"name": m, "model": m, "modified_at": g.modelSince(m), "size": 0, "digest": "", "details": map[string]string{"format": "gguf"},
+			"name": name, "model": name, "modified_at": g.modelSince(m), "size": 0, "digest": "",
+			"details": map[string]string{"format": "gguf"},
 		})
 	}
 	writeJSON(w, 200, map[string]any{"models": models})
+}
+
+// servedName maps "name:latest" to the served "name", as real Ollama treats both as one model. A model that is
+// literally served with the suffix keeps its name.
+func (g *Gateway) servedName(name string) string {
+	bare, ok := strings.CutSuffix(name, ":latest")
+	if !ok || bare == "" {
+		return name
+	}
+	served := g.pool.Models()
+	if slices.Contains(served, name) || !slices.Contains(served, bare) {
+		return name
+	}
+	return bare
+}
+
+// ollamaListName is how Ollama lists an untagged model ("gemma3:latest"); clients send that name back.
+// A literally served "name:latest" would collide, so then the bare name stays as it is.
+func ollamaListName(m string, served []string) string {
+	if strings.Contains(m, ":") || slices.Contains(served, m+":latest") {
+		return m
+	}
+	return m + ":latest"
 }
 
 // modelSince is the modified_at of a model: when this gateway first listed it. Heartbeats carry no file time or size
@@ -500,6 +529,7 @@ func (g *Gateway) ollamaManage(pull bool) http.HandlerFunc {
 		if v.Model == "" {
 			v.Model = v.Name
 		}
+		v.Model = g.servedName(v.Model)
 		if !slices.Contains(g.pool.Models(), v.Model) {
 			writeJSON(w, 404, map[string]string{
 				"error": "Modell \"" + v.Model + "\" ist nicht freigegeben. Modelle werden im KI-Basis-Dashboard installiert."})
@@ -547,6 +577,7 @@ func (g *Gateway) ollamaShow(w http.ResponseWriter, r *http.Request) {
 	if v.Model == "" {
 		v.Model = v.Name
 	}
+	v.Model = g.servedName(v.Model)
 	if err != nil || !slices.Contains(g.pool.Models(), v.Model) {
 		writeJSON(w, 404, map[string]string{"error": "Modell nicht gefunden"})
 		return
@@ -579,11 +610,13 @@ func (g *Gateway) ollamaPs(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	models := []map[string]any{}
+	served := g.pool.Models()
 	seen := map[string]bool{}
 	for _, s := range g.pool.Snapshot() {
 		if (s.State == "ready" || s.State == "configured") && !seen[s.Model] {
 			seen[s.Model] = true
-			models = append(models, map[string]any{"name": s.Model, "model": s.Model, "size": 0, "digest": "",
+			name := ollamaListName(s.Model, served)
+			models = append(models, map[string]any{"name": name, "model": name, "size": 0, "digest": "",
 				"details": map[string]string{"format": "gguf"}, "expires_at": "2099-01-01T00:00:00Z", "size_vram": 0})
 		}
 	}

@@ -200,7 +200,8 @@ func TestOllamaModelTimestamp(t *testing.T) {
 
 func TestOllamaImagesBecomeDataURIs(t *testing.T) {
 	png := "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg=="
-	body, _, err := ollamaBody("chat", []byte(`{"model":"m","messages":[{"role":"user","content":"was?","images":["`+png+`"]}]}`))
+	raw := []byte(`{"model":"m","messages":[{"role":"user","content":"was?","images":["` + png + `"]}]}`)
+	body, _, err := ollamaBody("chat", raw, func(m string) string { return m })
 	if err != nil || !strings.Contains(string(body), `"url":"data:image/png;base64,iVBOR`) {
 		t.Fatal(err, string(body))
 	}
@@ -318,5 +319,43 @@ func TestCapIgnored(t *testing.T) {
 	}
 	if got := capIgnored(many[:16]); len(got) != 16 {
 		t.Error(got)
+	}
+}
+
+func TestOllamaLatestSuffix(t *testing.T) {
+	url, _ := ollamaServer(t)
+	_, body := ollamaGet(t, url, "/api/tags", testKey)
+	if !strings.Contains(body, `"name":"chat:latest"`) || !strings.Contains(body, `"model":"chat:latest"`) {
+		t.Fatal("tags ohne :latest", body)
+	}
+	// Names taken from /api/tags must work unchanged on every endpoint.
+	status, body, _ := postJSON(url, "/api/chat", testKey,
+		`{"model":"chat:latest","stream":false,"messages":[{"role":"user","content":"Hi"}]}`)
+	if status != 200 || !strings.Contains(body, `"model":"chat:latest"`) {
+		t.Error("chat", status, body)
+	}
+	if status, _, _ = postJSON(url, "/api/generate", testKey, `{"model":"chat:latest","stream":false,"prompt":"x"}`); status != 200 {
+		t.Error("generate", status)
+	}
+	if status, _, _ = postJSON(url, "/api/show", testKey, `{"name":"chat:latest"}`); status != 200 {
+		t.Error("show", status)
+	}
+	if status, _, _ = postJSON(url, "/api/pull", testKey, `{"model":"chat:latest","stream":false}`); status != 200 {
+		t.Error("pull", status)
+	}
+	if status, _, _ = postJSON(url, "/api/show", testKey, `{"name":"nope:latest"}`); status != 404 {
+		t.Error("unbekannt", status)
+	}
+	if status, _, _ = postJSON(url, "/api/embed", testKey, `{"model":"local-embedding-gguf:latest","input":"x"}`); status != 200 {
+		t.Error("embed", status)
+	}
+}
+
+func TestOllamaListName(t *testing.T) {
+	served := []string{"a", "b", "b:latest", "c:7b"}
+	for in, want := range map[string]string{"a": "a:latest", "b": "b", "b:latest": "b:latest", "c:7b": "c:7b"} {
+		if got := ollamaListName(in, served); got != want {
+			t.Errorf("ollamaListName(%q) = %q, want %q", in, got, want)
+		}
 	}
 }

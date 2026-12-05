@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 
 	"localaiserver/internal/store"
@@ -228,4 +229,74 @@ func auditHasSubUser(t *testing.T, db, sub string) bool {
 		t.Fatal(err)
 	}
 	return found
+}
+
+func bareOllamaCentral(t *testing.T) *central {
+	t.Helper()
+	st, err := store.Open(filepath.Join(t.TempDir(), "gateway.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+	c := &central{store: st, ollamaPort: freePort(t)}
+	t.Cleanup(c.stopOllama)
+	return c
+}
+
+// ollamaRunning reads the listener state like ollamaState, without needing a gateway for the key list.
+func (c *central) ollamaRunning() (running bool, errCode string) {
+	c.ollamaMu.Lock()
+	defer c.ollamaMu.Unlock()
+	return c.ollamaSrv != nil, c.ollamaErr
+}
+
+func TestApplyOllamaConcurrentStaysConsistent(t *testing.T) {
+	c := bareOllamaCentral(t)
+	ctx := context.Background()
+	var wg sync.WaitGroup
+	for i := range 20 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			in := ollamaSetting{CIDRs: []string{"127.0.0.0/8"}, KeyID: "k"}
+			if i%2 == 0 {
+				in.Enabled = true
+			} else {
+				in = ollamaSetting{CIDRs: []string{}}
+			}
+			if err := c.applyOllama(ctx, in, "test"); err != nil {
+				t.Error(err)
+			}
+		}()
+	}
+	wg.Wait()
+	// Whatever order won, the running listener must match what was stored last.
+	if running, _ := c.ollamaRunning(); running != c.loadOllama(ctx).Enabled {
+		t.Fatalf("running=%v but stored enabled=%v", running, c.loadOllama(ctx).Enabled)
+	}
+}
+
+func TestOllamaRunningFalseWhenListenerDiesAndRestarts(t *testing.T) {
+	c := bareOllamaCentral(t)
+	ctx := context.Background()
+	on := ollamaSetting{Enabled: true, CIDRs: []string{"127.0.0.0/8"}, KeyID: "k"}
+	if err := c.applyOllama(ctx, on, "test"); err != nil {
+		t.Fatal(err)
+	}
+	if running, _ := c.ollamaRunning(); !running {
+		t.Fatal("listener should run")
+	}
+	c.ollamaMu.Lock()
+	_ = c.ollamaLn.Close() // Serve now fails without a deliberate shutdown
+	c.ollamaMu.Unlock()
+	waitFor(t, "running false", func() bool { running, _ := c.ollamaRunning(); return !running })
+	if _, code := c.ollamaRunning(); code != "listener_failed" {
+		t.Fatalf("error %q", code)
+	}
+	if err := c.applyOllama(ctx, on, "test"); err != nil {
+		t.Fatal(err)
+	}
+	if running, _ := c.ollamaRunning(); !running {
+		t.Fatal("restart failed")
+	}
 }

@@ -32,6 +32,7 @@ type central struct {
 	agentLink *localAgentLink
 
 	// Optional HTTP listener for Ollama tools without header and CA support; off by default.
+	ollamaApply  sync.Mutex // makes applyOllama (read previous, start, persist) atomic; taken before ollamaMu
 	ollamaMu     sync.Mutex
 	ollamaSrv    *http.Server
 	ollamaLn     net.Listener
