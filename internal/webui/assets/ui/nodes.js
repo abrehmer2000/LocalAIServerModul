@@ -92,6 +92,14 @@ KB.register("nodes", (ctx) => {
       box.append(row);
     }
   }
+  // How much of the model the running engine really put on the GPU (from its startup log); "" while unknown.
+  function offloadLabel(report) {
+    if (!(report.total_layers > 0)) return "";
+    const gpu = report.gpu_layers || 0;
+    return gpu > 0
+      ? " (" + gpu + "/" + report.total_layers + " Schichten auf GPU)"
+      : " (keine Schichten auf GPU)";
+  }
   const gpuChoices = new Map();
   const pendingActions = new Set();
   function renderNodes(data) {
@@ -130,7 +138,7 @@ KB.register("nodes", (ctx) => {
         const detail = document.createElement("div");
         detail.className = "node-detail muted";
         detail.textContent = [
-          "Backend: " + (backendLabels[report.backend] || dash),
+          "Backend: " + (backendLabels[report.backend] || dash) + offloadLabel(report),
           "GPU: " + (report.gpu || dash),
           "RAM: " + gib(report.ram_bytes),
           "VRAM: " + gib(report.vram_bytes),

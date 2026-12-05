@@ -39,19 +39,21 @@ func defaultPolicy() policy {
 // supervisor runs one engine process and restarts it after crashes. The binary is a local operator
 // setting, never supplied by the gateway or a model repository; arguments are fixed, never a shell.
 type supervisor struct {
-	binary   string
-	args     []string
-	policy   policy
-	log      *slog.Logger
-	keys     *keyring // optional: a fresh API key per process start is published here under hostport
-	hostport string
-	onStart  func() // the process has been started
-	onExit   func() // the process has ended (also on cancellation)
+	binary    string
+	args      []string
+	policy    policy
+	log       *slog.Logger
+	keys      *keyring // optional: a fresh API key per process start is published here under hostport
+	hostport  string
+	onStart   func()               // the process has been started
+	onExit    func()               // the process has ended (also on cancellation)
+	onOffload func(gpu, total int) // the engine reported how many model layers it put on the GPU
 }
 
 // runOnce starts the engine once and waits for it; code and deterministic classify why it ended.
 func (s supervisor) runOnce(ctx context.Context) (code string, deterministic bool, exitErr error) {
 	diag := newDiagnostics()
+	diag.onOffload = s.onOffload
 	cmd := exec.CommandContext(ctx, s.binary, s.args...)
 	cmd.Env = RuntimeEnvironment(s.binary)
 	if s.keys != nil {

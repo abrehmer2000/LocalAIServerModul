@@ -313,6 +313,9 @@ func validAction(action, gpu string, slots, ctx int) bool {
 	return slots >= 0 && slots <= management.MaxSlots && validCtx && validName && validGPU
 }
 
+// maxReportedLayers bounds the reported model layer count.
+const maxReportedLayers = 10000
+
 // validReport accepts bounded metadata only; arbitrary engine text is never stored.
 func validReport(r management.Report) bool {
 	knownCodes := (management.ValidState(r.State) || r.State == stateUnknown) &&
@@ -330,7 +333,7 @@ func validBounds(r management.Report) bool {
 func validProfile(r management.Report) bool {
 	if r.Slots < 0 || r.Slots > management.MaxSlots ||
 		!(r.CtxPerSlot == 0 || (r.CtxPerSlot >= management.MinReportedCtxPerSlot && r.CtxPerSlot <= management.MaxCtxPerSlot)) ||
-		len(r.EngineVersion) > 32 {
+		len(r.EngineVersion) > 32 || r.GPULayers < 0 || r.GPULayers > r.TotalLayers || r.TotalLayers > maxReportedLayers {
 		return false
 	}
 	for _, c := range r.EngineVersion {

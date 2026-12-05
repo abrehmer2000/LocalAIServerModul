@@ -130,6 +130,64 @@ jobs:
           NODE_PATH="$RUNNER_TEMP/pw/node_modules" node validation/e2e/clients.cjs
       - name: No leftover agent processes
         run: "! pgrep -f '[a]gent-ui --dir'"
+  gpu-vulkan:
+    # GPU path with a software Vulkan device (lavapipe): official Vulkan llama.cpp build from the allowlist, GPU mode "auto".
+    if: github.event_name != 'schedule'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      KI_BASIS_ASSUME_VULKAN: '1' # lavapipe is reported by no vendor tool; this tells the agent to plan for a Vulkan GPU
+      GGML_VK_VISIBLE_DEVICES: '0' # llama.cpp hides software Vulkan devices unless one is selected explicitly
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.27.x'
+          cache: true
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Software Vulkan (lavapipe)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y mesa-vulkan-drivers vulkan-tools libvulkan1
+          icd=$(ls /usr/share/vulkan/icd.d/lvp_icd*.json | head -1)
+          echo "VK_ICD_FILENAMES=$icd" >> "$GITHUB_ENV"
+          VK_ICD_FILENAMES="$icd" vulkaninfo --summary | tee vulkaninfo.txt
+          grep -qi 'llvmpipe' vulkaninfo.txt
+      - name: Build, Vulkan runtime and test model
+        run: |
+          mkdir -p "$RUNNER_TEMP/e2e"
+          go build -o "$RUNNER_TEMP/e2e/ki-basis" ./cmd/ki-basis
+          python3 - <<'PY'
+          import json, os, hashlib, urllib.request
+          entry = next(e for e in json.load(open('internal/runtimes/allowlist.json'))['entries'] if e['id'] == 'b12900-linux-amd64-vulkan')
+          data = urllib.request.urlopen(entry['url'], timeout=300).read()
+          assert hashlib.sha256(data).hexdigest() == entry['sha256'], 'runtime checksum mismatch'
+          open(os.environ['RUNNER_TEMP'] + '/e2e/runtime.tar.gz', 'wb').write(data)
+          PY
+          mkdir -p "$RUNNER_TEMP/e2e/runtime"
+          tar -xzf "$RUNNER_TEMP/e2e/runtime.tar.gz" -C "$RUNNER_TEMP/e2e/runtime"
+          pip install numpy==2.5.4 gguf==0.19.0
+          python3 scripts/prepare_test_model.py --context-length 32768 --output "$RUNNER_TEMP/e2e/tinystories15M.gguf"
+          echo "KI_BASIS_BIN=$RUNNER_TEMP/e2e/ki-basis" >> "$GITHUB_ENV"
+          echo "KI_ENGINE_BIN=$(find "$RUNNER_TEMP/e2e/runtime" -name llama-server -type f | head -1)" >> "$GITHUB_ENV"
+          echo "KI_TEST_MODEL=$RUNNER_TEMP/e2e/tinystories15M.gguf" >> "$GITHUB_ENV"
+          echo "E2E_TMP=$RUNNER_TEMP" >> "$GITHUB_ENV"
+      - name: Engine sees the Vulkan device
+        run: |
+          "$KI_ENGINE_BIN" --list-devices 2>&1 | tee devices.txt
+          grep -q 'Vulkan0' devices.txt
+      - name: Browser E2E with GPU mode auto
+        run: |
+          mkdir -p "$RUNNER_TEMP/pw" && cd "$RUNNER_TEMP/pw"
+          npm init -y >/dev/null && npm install playwright@1.63.0
+          npx playwright install --with-deps chromium
+          cd "$GITHUB_WORKSPACE"
+          NODE_PATH="$RUNNER_TEMP/pw/node_modules" node validation/e2e/gpu_vulkan.cjs
   macos-pkg:
     # Real install of the unsigned pkg on macOS: LaunchDaemons, one-click agent, autostart, inference, uninstall.
     if: github.event_name != 'schedule'

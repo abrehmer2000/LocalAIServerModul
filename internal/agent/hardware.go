@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"os"
 	"os/exec"
 	"runtime"
 	"sort"
@@ -58,9 +59,15 @@ func detectHardware() Hardware {
 		vram := uint64(float64(h.RAMBytes) * appleUnifiedShare)
 		h.GPU, h.VRAMBytes, h.Backend = name, vram, engine.BackendMetal
 		h.GPUs = []GPU{{Name: name, VRAMBytes: vram}}
+	} else if os.Getenv(assumeVulkanEnv) == "1" && h.RAMBytes > 0 {
+		h.setGPUs([]GPU{{Name: "Vulkan (Test)", VRAMBytes: h.RAMBytes / 2}}, engine.BackendVulkan)
 	}
 	return h
 }
+
+// assumeVulkanEnv makes the agent treat the host as having a Vulkan GPU (half of the RAM as VRAM). CI sets it
+// to exercise the GPU path with a software Vulkan device (lavapipe), which no vendor tool reports.
+const assumeVulkanEnv = "KI_BASIS_ASSUME_VULKAN"
 
 // runTool runs a tool with a 3s timeout and bounded output; any failure yields "".
 func runTool(name string, args ...string) string {

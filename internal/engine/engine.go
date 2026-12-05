@@ -124,7 +124,8 @@ func Args(p Profile, model, alias, host, port string) []string {
 	if p.GPU == "cpu" {
 		a = append(a, "--n-gpu-layers", "0", "--fit", "off")
 	} else {
-		a = append(a, "--fit", "on")
+		// Verbosity 4 makes llama-server log "offloaded N/M layers to GPU", which the agent reports.
+		a = append(a, "--fit", "on", "--log-verbosity", "4")
 	}
 	if p.Device != "" {
 		a = append(a, "--device", p.Device)

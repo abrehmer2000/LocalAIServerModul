@@ -7,6 +7,36 @@ import (
 	"localaiserver/internal/management"
 )
 
+func TestDiagnosticsReportsOffload(t *testing.T) {
+	const gpuBuf = "load_tensors:      Vulkan0 model buffer size =    57.95 MiB\n"
+	cases := []struct {
+		name, out  string
+		gpu, total int
+		seen       bool
+	}{
+		{"all layers", "load_tensors: offloaded 33/33 layers to GPU\n" + gpuBuf, 33, 33, true},
+		{"partial", "load_tensors: offloaded 7/13 layers to GPU\nload_tensors:   CPU_Mapped model buffer size = 1 MiB\n" + gpuBuf, 7, 13, true},
+		{"buffer first", gpuBuf + "load_tensors: offloaded 5/5 layers to GPU", 5, 5, true},
+		{"cpu only run prints the line too",
+			"load_tensors: offloaded 7/7 layers to GPU\nload_tensors:          CPU model buffer size = 1 MiB\n", 0, 0, false},
+		{"no layer line", gpuBuf, 0, 0, false},
+		{"output layer only", "load_tensors: offloading output layer to GPU\n" + gpuBuf, 0, 0, false},
+		{"more than total", "offloaded 9/3 layers to GPU\n" + gpuBuf, 0, 0, false},
+		{"not a number", "offloaded x/3 layers to GPU\n" + gpuBuf, 0, 0, false},
+	}
+	for _, c := range cases {
+		d := newDiagnostics()
+		var gpu, total int
+		seen := false
+		d.onOffload = func(g, n int) { gpu, total, seen = g, n, true }
+		_, _ = d.Write([]byte(c.out))
+		d.result()
+		if seen != c.seen || gpu != c.gpu || total != c.total {
+			t.Errorf("%s: got %d/%d seen=%v", c.name, gpu, total, seen)
+		}
+	}
+}
+
 func TestClassifyEngineOutput(t *testing.T) {
 	cases := []struct {
 		out  string

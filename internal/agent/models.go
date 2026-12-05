@@ -53,6 +53,7 @@ type engineRun struct {
 	profile    engine.Profile
 	alive      int // instance processes currently started
 	props      []instanceProps
+	layers     [][2]int // per instance: GPU layers and total layers from the engine log, {0, 0} = unknown
 	codes      []string // per instance: error code it was given up with ("" = still supervised or cancelled)
 	overrides  engine.Overrides
 	modelBytes int64
@@ -154,6 +155,7 @@ func (m *ModelManager) update(gen string, u stateUpdate) {
 		// The measured engine profile is only valid while that engine process runs.
 		m.report.Slots, m.report.CtxPerSlot, m.report.Backend, m.report.EngineVersion = 0, 0, "", ""
 		m.report.Instances, m.report.Constrained, m.report.Vision = 0, false, false
+		m.report.GPULayers, m.report.TotalLayers = 0, 0
 	}
 }
 

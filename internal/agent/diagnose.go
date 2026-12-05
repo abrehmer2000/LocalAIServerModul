@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"strconv"
 	"strings"
 	"sync"
 
@@ -39,6 +40,41 @@ type diagnostics struct {
 	mu   sync.Mutex
 	line []byte
 	best int // index into diagRules; len(diagRules) = none
+
+	// onOffload is called once the engine has shown both "offloaded N/M layers to GPU" and a model buffer on a non-CPU
+	// device. The first line alone is not proof: llama.cpp prints it for CPU-only runs too.
+	onOffload func(gpu, total int)
+	off       [2]int
+	haveOff   bool
+	gpuBuffer bool
+	fired     bool
+}
+
+// isGPUBuffer reports a lower-cased "load_tensors:   Vulkan0 model buffer size = ..." line of a non-CPU device.
+func isGPUBuffer(line string) bool {
+	_, rest, ok := strings.Cut(line, "load_tensors:")
+	dev, _, found := strings.Cut(rest, " model buffer size")
+	dev = strings.TrimSpace(dev)
+	return ok && found && dev != "" && !strings.HasPrefix(dev, "cpu")
+}
+
+// parseOffload extracts N and M from llama.cpp's "load_tensors: offloaded 33/33 layers to GPU" line (lower-cased).
+func parseOffload(line string) (gpu, total int, ok bool) {
+	_, rest, found := strings.Cut(line, "offloaded ")
+	if !found {
+		return 0, 0, false
+	}
+	pair, tail, _ := strings.Cut(rest, " ")
+	if !strings.HasPrefix(tail, "layers to gpu") {
+		return 0, 0, false
+	}
+	a, b, found := strings.Cut(pair, "/")
+	g, err1 := strconv.Atoi(a)
+	t, err2 := strconv.Atoi(b)
+	if !found || err1 != nil || err2 != nil || g < 0 || g > t {
+		return 0, 0, false
+	}
+	return g, t, true
 }
 
 // newDiagnostics returns a scanner with no match yet.
@@ -63,6 +99,14 @@ func (d *diagnostics) Write(p []byte) (int, error) {
 func (d *diagnostics) scan() {
 	line := strings.ToLower(string(d.line))
 	d.line = d.line[:0]
+	if g, t, ok := parseOffload(line); ok {
+		d.off, d.haveOff = [2]int{g, t}, true
+	}
+	d.gpuBuffer = d.gpuBuffer || isGPUBuffer(line)
+	if d.onOffload != nil && d.haveOff && d.gpuBuffer && !d.fired {
+		d.fired = true
+		d.onOffload(d.off[0], d.off[1])
+	}
 	for i := 0; i < d.best; i++ {
 		if strings.Contains(line, diagRules[i].fragment) {
 			d.best = i

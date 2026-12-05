@@ -54,6 +54,8 @@ type Report struct {
 	CtxPerSlot    int    `json:"ctx_per_slot,omitempty"`   // context tokens available to one slot
 	Backend       string `json:"backend,omitempty"`        // one of engine.Backend* values
 	EngineVersion string `json:"engine_version,omitempty"` // short version token, e.g. "b7000" or "1.0.0"
+	GPULayers     int    `json:"gpu_layers,omitempty"`     // model layers the engine put on the GPU (from its startup log)
+	TotalLayers   int    `json:"total_layers,omitempty"`   // model layers in total; 0 = unknown
 	RAMBytes      uint64 `json:"ram_bytes,omitempty"`      // total system memory, 0 = unknown
 	Constrained   bool   `json:"constrained,omitempty"`    // memory is tight for this model; profile was reduced
 	Instances     int    `json:"instances,omitempty"`      // engine processes behind this node (e.g. one per GPU)

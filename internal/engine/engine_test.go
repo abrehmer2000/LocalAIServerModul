@@ -43,15 +43,16 @@ func TestArgs(t *testing.T) {
 		p    Profile
 		want []string
 	}{
-		{"zero", Profile{}, base("8192", "1", false, "q8_0", "--fit", "on")},
-		{"slots", Profile{Slots: 4, CtxPerSlot: 4096, FlashAttn: true}, base("16384", "4", true, "q8_0", "--fit", "on")},
-		{"clamp low", Profile{Slots: -3, CtxPerSlot: 10}, base("512", "1", false, "q8_0", "--fit", "on")},
-		{"clamp high", Profile{Slots: 100, CtxPerSlot: 999999}, base("1048576", "64", false, "q8_0", "--fit", "on")},
+		{"zero", Profile{}, base("8192", "1", false, "q8_0", "--fit", "on", "--log-verbosity", "4")},
+		{"slots", Profile{Slots: 4, CtxPerSlot: 4096, FlashAttn: true}, base("16384", "4", true, "q8_0", "--fit", "on", "--log-verbosity", "4")},
+		{"clamp low", Profile{Slots: -3, CtxPerSlot: 10}, base("512", "1", false, "q8_0", "--fit", "on", "--log-verbosity", "4")},
+		{"clamp high", Profile{Slots: 100, CtxPerSlot: 999999}, base("1048576", "64", false, "q8_0", "--fit", "on", "--log-verbosity", "4")},
 		{"cpu", Profile{GPU: "cpu", FlashAttn: true}, base("8192", "1", true, "q8_0", "--n-gpu-layers", "0", "--fit", "off")},
-		{"bad kv", Profile{KVCacheType: "zzz"}, base("8192", "1", false, "q8_0", "--fit", "on")},
-		{"reuse custom", Profile{CacheReuse: 64}, baseCR("64", "8192", "1", false, "q8_0", "--fit", "on")},
-		{"reuse off", Profile{CacheReuse: -1}, baseCR("", "8192", "1", false, "q8_0", "--fit", "on")},
-		{"f16 moe", Profile{KVCacheType: "f16", CPUMoE: 6}, base("8192", "1", false, "f16", "--fit", "on", "--n-cpu-moe", "6")},
+		{"bad kv", Profile{KVCacheType: "zzz"}, base("8192", "1", false, "q8_0", "--fit", "on", "--log-verbosity", "4")},
+		{"reuse custom", Profile{CacheReuse: 64}, baseCR("64", "8192", "1", false, "q8_0", "--fit", "on", "--log-verbosity", "4")},
+		{"reuse off", Profile{CacheReuse: -1}, baseCR("", "8192", "1", false, "q8_0", "--fit", "on", "--log-verbosity", "4")},
+		{"f16 moe", Profile{KVCacheType: "f16", CPUMoE: 6},
+			base("8192", "1", false, "f16", "--fit", "on", "--log-verbosity", "4", "--n-cpu-moe", "6")},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {

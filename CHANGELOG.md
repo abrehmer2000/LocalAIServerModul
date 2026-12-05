@@ -2,6 +2,11 @@
 
 Verhaltensänderungen seit Commit `84cc728` (Stand 01.12.2026). Das Umstellen einer bestehenden Installation beschreibt [UPGRADE.md](UPGRADE.md). Fehlerbedeutungen: [FEHLERCODES.md](FEHLERCODES.md). Begriffe: [GLOSSAR.md](GLOSSAR.md).
 
+## Dashboard zeigt die tatsächlich genutzte Engine
+
+- **Backend und GPU-Schichten je Server**: Der Agent liest aus dem Startlog von `llama-server`, wie viele Modellschichten wirklich auf der GPU liegen, und meldet `gpu_layers`/`total_layers`. Die Übersicht zeigt z. B. „Backend: Vulkan (33/33 Schichten auf GPU)“. Unter Linux wird bei NVIDIA nun der laufende Vulkan-Build als Backend gemeldet statt CUDA. Dafür startet der Agent `llama-server` mit `--log-verbosity 4`.
+- **CI**: Der Job `gpu-vulkan` prüft den GPU-Pfad mit einer Software-Vulkan-GPU (lavapipe). Mit `KI_BASIS_ASSUME_VULKAN=1` plant der Agent so, als gäbe es eine Vulkan-GPU; für Tests gedacht.
+
 ## Katalog: fester Bildprojektor
 
 - **Projektor im Katalog**: Ein Katalogeintrag kann einen `mmproj` (Dateiname, SHA-256, Größe) festlegen. Der Agent lädt ihn nach dem Modell im selben Auftrag, prüft die SHA-256 und legt ihn als `<sha>.mmproj.gguf` neben das Modell. Scheitert nur der Projektor, bleibt das Modell erhalten; Report-Feld `vision_note` = `mmproj_failed`, das Dashboard meldet fehlende Bildunterstützung. Die eingebauten Gemma-4-Einträge tragen noch keinen Projektor (Pins fehlen).

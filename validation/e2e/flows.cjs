@@ -36,14 +36,14 @@ async function login(page, stack) {
 }
 
 // enrollLocal walks "Server hinzufügen" for a local-GGUF server and saves the connection file.
-async function enrollLocal(page, stack, name) {
+async function enrollLocal(page, stack, name, gpu = 'cpu') {
   await page.locator('#add-server').evaluate((e) => (e.open = true));
   await page.locator('#connection-kind').selectOption('local');
   await page.locator('#server-name').fill(name);
   assert.ok(await page.locator('#loopback-ack').isChecked(), 'same-machine address is prefilled and acknowledged');
   await page.locator('#server-next').click();
   await page.locator('#model-catalog button', { hasText: 'local-gguf' }).click();
-  await page.locator('#setup-gpu').selectOption('cpu');
+  await page.locator('#setup-gpu').selectOption(gpu);
   await page.locator('#server-next').click();
   await page.locator('#enroll-button').click();
   await page.locator('#bundle-download').waitFor({ state: 'visible' });
@@ -75,7 +75,7 @@ async function setupAgent(browser, stack, bundle, { engine, model, name, agentUr
 
 // firstAnswer enrolls this machine with the local model and returns the stop-reason text of the test answer.
 async function firstAnswer(browser, page, stack, opts) {
-  const bundle = await enrollLocal(page, stack, opts.name);
+  const bundle = await enrollLocal(page, stack, opts.name, opts.gpu);
   await setupAgent(browser, stack, bundle, opts);
   return finishLocalSetup(page);
 }

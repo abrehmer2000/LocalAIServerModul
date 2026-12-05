@@ -119,7 +119,7 @@ func (m *ModelManager) beginRun(
 	runCtx, stopRun := context.WithCancel(ctx)
 	run := &engineRun{
 		profiles: profs, profile: profs[0], overrides: overrides, modelBytes: p.Model.Size, auto: p.GPU != "cpu",
-		cancel: stopRun, props: make([]instanceProps, len(profs)), codes: make([]string, len(profs)),
+		cancel: stopRun, props: make([]instanceProps, len(profs)), layers: make([][2]int, len(profs)), codes: make([]string, len(profs)),
 	}
 	m.mu.Lock()
 	m.run = run
@@ -234,6 +234,12 @@ func (m *ModelManager) runInstance(runCtx context.Context, p management.Plan, pa
 		args:   engine.Args(prof, path, m.alias, u.Hostname(), u.Port()),
 		policy: m.policy,
 		log:    slog.With("instance", i),
+		onOffload: func(gpu, total int) {
+			m.mu.Lock()
+			run.layers[i] = [2]int{gpu, total}
+			m.aggregate(run, p.Generation, p.GPU)
+			m.mu.Unlock()
+		},
 		onStart: func() {
 			m.mu.Lock()
 			run.alive++
@@ -255,7 +261,7 @@ func (m *ModelManager) runInstance(runCtx context.Context, p management.Plan, pa
 			}
 			m.mu.Lock()
 			run.alive--
-			run.props[i] = instanceProps{}
+			run.props[i], run.layers[i] = instanceProps{}, [2]int{}
 			m.syncInstances(run, p.Generation)
 			m.aggregate(run, p.Generation, p.GPU)
 			m.mu.Unlock()
@@ -300,11 +306,20 @@ func (m *ModelManager) aggregate(run *engineRun, gen, planGPU string) {
 		}
 	}
 	m.report.Slots, m.report.CtxPerSlot, m.report.EngineVersion = slots, per, ver
+	m.report.GPULayers, m.report.TotalLayers = 0, 0
+	for _, l := range run.layers {
+		m.report.GPULayers += l[0]
+		m.report.TotalLayers += l[1]
+	}
 	if slots == 0 {
 		return
 	}
 	m.report.Backend = backendFor(planGPU, m.report.GPU)
 	if m.report.Backend == engine.BackendCUDA && m.hw.Backend != "" && m.hw.Backend != engine.BackendCPU {
 		m.report.Backend = m.hw.Backend
+	}
+	// On Linux an NVIDIA GPU runs the Vulkan build; report what actually runs, not what was detected.
+	if m.report.Backend != engine.BackendCPU && m.rtBackend != "" && m.rtBackend != engine.BackendCPU {
+		m.report.Backend = m.rtBackend
 	}
 }
