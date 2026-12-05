@@ -18,6 +18,9 @@ func deviceName(backend string, i int) string {
 // GPU, it returns one profile per GPU (Device set, sized for that GPU). Otherwise one profile
 // spanning all devices. A MaxSlots cap is split across instances; Slots/CtxPerSlot overrides apply per instance.
 func PlanInstances(h HardwareInfo, modelBytes int64, o Overrides) []Profile {
+	if o.Model != nil {
+		modelBytes += o.Model.ProjBytes // the projector sits in memory next to the weights
+	}
 	n := len(h.GPUVRAM)
 	if o.ForceCPU || n < 2 || deviceName(h.Backend, 0) == "" || modelBytes <= 0 {
 		return []Profile{Auto(h, modelBytes, o)}

@@ -155,7 +155,7 @@ func (g *Gateway) completions(w http.ResponseWriter, r *http.Request) {
 	d := g.chatDialect()
 	d.path = pathCompletions
 	model := v.Model
-	g.forward(w, r, e, start, model, v.Stream, func(upstream string) []byte {
+	g.forward(w, r, e, start, model, v.Stream, false, func(upstream string) []byte {
 		v.Model = upstream
 		if v.Stream {
 			v.StreamOptions = &struct {

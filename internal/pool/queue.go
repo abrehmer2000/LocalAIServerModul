@@ -26,6 +26,8 @@ type Request struct {
 	Affinity string
 	// PromptTokens is an estimate of the request's context need; 0 = unknown.
 	PromptTokens int
+	// NeedVision restricts the choice to nodes whose engine can take image input.
+	NeedVision bool
 }
 
 var (
@@ -38,6 +40,8 @@ var (
 	ErrUnavailable = errors.New("model has no available replica")
 	// ErrContextTooLarge means the prompt exceeds the per-slot context of every replica.
 	ErrContextTooLarge = errors.New("prompt exceeds the context size of every replica")
+	// ErrNoVision means the request holds images but no replica of the model reported image support.
+	ErrNoVision = errors.New("no replica of the model takes image input")
 	// ErrKeyRevoked fails a queued request whose API key was revoked while it waited.
 	ErrKeyRevoked = errors.New("api key revoked")
 )
@@ -154,6 +158,16 @@ func (p *Pool) anyFitsLocked(model string, promptTokens int) bool {
 		}
 	}
 	return !seen
+}
+
+// anyVisionLocked reports whether a node of model reported image support; p.mu must be held.
+func (p *Pool) anyVisionLocked(model string) bool {
+	for _, n := range p.nodes {
+		if n.Config.Model == model && n.vision {
+			return true
+		}
+	}
+	return false
 }
 
 func (c *classQueue) push(w *waiter) {
@@ -495,6 +509,10 @@ func (p *Pool) AcquireWait(ctx context.Context, model string, req Request) (*Nod
 	if !p.eligibleLocked(model, allowed) {
 		p.mu.Unlock()
 		return nil, nil, ErrUnavailable
+	}
+	if req.NeedVision && !p.anyVisionLocked(model) {
+		p.mu.Unlock()
+		return nil, nil, ErrNoVision
 	}
 	if q.n >= p.maxQueue || q.perKey[req.Key] >= p.keyLimitLocked() {
 		p.mu.Unlock()

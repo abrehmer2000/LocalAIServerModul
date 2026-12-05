@@ -3,6 +3,8 @@ package gateway
 import (
 	"crypto/tls"
 	"encoding/json"
+	"io"
+	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
@@ -24,6 +26,12 @@ const (
 func visionSetup(t *testing.T) (string, func() map[string]json.RawMessage) {
 	t.Helper()
 	h, last := messagesEngine()
+	return visionSetupWith(t, h), last
+}
+
+// visionSetupWith serves model "chat" from one dynamic vision node backed by engine h.
+func visionSetupWith(t *testing.T, h http.Handler) string {
+	t.Helper()
 	up := httptest.NewServer(h)
 	t.Cleanup(up.Close)
 	static := config.Node{ID: "s", URL: "http://127.0.0.1:1", Model: "other", UpstreamModel: "o", Revision: "r", Capacity: 1}
@@ -40,7 +48,7 @@ func visionSetup(t *testing.T) (string, func() map[string]json.RawMessage) {
 	g.pool.SetVision("v", true)
 	s := httptest.NewServer(g.Handler())
 	t.Cleanup(s.Close)
-	return s.URL, last
+	return s.URL
 }
 
 func TestImagesRejectedWithoutVision(t *testing.T) {
@@ -77,5 +85,22 @@ func TestImagesForwardedWithVision(t *testing.T) {
 	if body := string(last()["messages"]); !strings.Contains(body, `"source":{"type":"base64","media_type":"image/png"`) ||
 		!strings.Contains(body, tinyPNG) {
 		t.Fatalf("image block lost: %s", body)
+	}
+}
+
+func TestChatImagesForwardedWithVision(t *testing.T) {
+	var got string
+	url := visionSetupWith(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(r.Body)
+		got = string(b)
+		w.Header().Set("Content-Type", "application/json")
+		io.WriteString(w, `{"id":"c","object":"chat.completion","model":"engine-model","choices":[{"index":0,`+
+			`"message":{"role":"assistant","content":"ok"},"finish_reason":"stop"}],"usage":{"prompt_tokens":1,"completion_tokens":1}}`)
+	}))
+	if code, out := post(t, url, "/v1/chat/completions", chatImage); code != 200 {
+		t.Fatal(code, out)
+	}
+	if !strings.Contains(got, "data:image/png;base64,"+tinyPNG) {
+		t.Fatalf("image part lost: %s", got)
 	}
 }

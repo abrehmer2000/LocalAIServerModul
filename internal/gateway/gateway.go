@@ -388,7 +388,7 @@ func (g *Gateway) chat(w http.ResponseWriter, r *http.Request) {
 	// Do not disclose the customer identity to the inference engine.
 	v.User = ""
 	model := v.Model
-	g.forward(w, r, e, start, model, v.Stream, func(upstream string) []byte {
+	g.forward(w, r, e, start, model, v.Stream, v.hasImages, func(upstream string) []byte {
 		v.Model = upstream
 		if v.Stream {
 			v.StreamOptions = &struct {

@@ -583,7 +583,7 @@ func (g *Gateway) messages(w http.ResponseWriter, r *http.Request) {
 	if q.hasImages && !g.checkVision(w, e, q.model, true) {
 		return
 	}
-	g.forward(w, r, e, start, q.model, q.stream, func(upstream string) []byte {
+	g.forward(w, r, e, start, q.model, q.stream, q.hasImages, func(upstream string) []byte {
 		q.fields["model"], _ = marshalRaw(upstream)
 		body, _ := marshalRaw(q.fields)
 		return body

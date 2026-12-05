@@ -25,6 +25,7 @@ type ModelMeta struct {
 	KVElemsPerToken int64 // layers * kv_heads * (key_dim + value_dim); 0 = unknown
 	QuantizableKV   bool  // head dimensions are multiples of 32, so q8_0/q4_0 KV types can be used
 	TrainCtx        int   // training context length; 0 = unknown
+	ProjBytes       int64 // size of the multimodal projector file, counted as additional memory need; 0 = none
 }
 
 // kvBytesPerElem is the storage cost of one KV element: f16 = 2 bytes, q8_0 = 34 bytes per 32 elements,

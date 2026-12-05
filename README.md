@@ -49,7 +49,7 @@ Wichtig:
 
 ## Bilder
 
-Gemma 4 versteht Bilder, wenn die Engine eine Projektor-Datei kennt. Die Datei (Name enthält `mmproj`, Endung `.gguf`) liegt im selben Ordner wie die Modelldatei, z. B. `mmproj-gemma-4-F16.gguf` neben `gemma-4-….gguf`; der Agent startet die Engine dann mit `--mmproj` und meldet die Fähigkeit „vision“. Die Datei wird nicht heruntergeladen und nicht per Hash geprüft; sie kommt vom Betreiber (Hugging-Face-Repository des Modells).
+Gemma 4 versteht Bilder, wenn die Engine eine Projektor-Datei kennt. Die Datei heißt `<Modelldatei ohne .gguf>.mmproj.gguf` und liegt neben der Modelldatei. Katalogmodelle liegen als `<sha>.gguf` im Ordner `models` im Datenordner des Agenten (unter Windows `C:\ProgramData\KI-Basis\Agent\models`, siehe [BETRIEB.md](BETRIEB.md)); der Projektor heißt dort `<sha>.mmproj.gguf`. Nur bei eigenen Modelldateien in einem eigenen Ordner genügt genau eine `*mmproj*.gguf`-Datei im Ordner; bei mehreren wird keine verwendet (Warnung im Log). Der Agent startet die Engine dann mit `--mmproj`, rechnet die Dateigröße als zusätzlichen Speicherbedarf ein und meldet die Fähigkeit „vision“; Bildanfragen gehen nur an Knoten mit dieser Fähigkeit. Die Datei wird nicht heruntergeladen und nicht per Hash geprüft; sie kommt vom Betreiber (Hugging-Face-Repository des Modells). Das Ablegen im Modellordner braucht derzeit Administratorrechte.
 
 - `/v1/chat/completions`: Inhaltsteile `{"type":"image_url","image_url":{"url":"data:image/png;base64,…"}}` (png, jpeg, webp, gif) in `user`-Nachrichten.
 - `/v1/messages`: Blöcke `{"type":"image","source":{"type":"base64","media_type":"image/png","data":"…"}}`.
