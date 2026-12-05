@@ -4,6 +4,7 @@ package main
 
 import (
 	"errors"
+	"log/slog"
 	"os"
 	"os/exec"
 	"os/user"
@@ -17,7 +18,15 @@ const macServiceUser = "_kibasis"
 func plistPath(role string) string { return "/Library/LaunchDaemons/" + launchdLabel(role) + ".plist" }
 
 // runService runs in the foreground; launchd supervises the process and captures its output.
-func runService(o serviceOptions) error { return runInConsole(o) }
+// A not yet connected agent keeps running: it is the setup endpoint "Diesen Rechner verwenden" talks to. Only switched-off
+// autostart ends it; exit code 0 keeps KeepAlive(SuccessfulExit=false) from restarting it.
+func runService(o serviceOptions) error {
+	if o.role == roleAgent && autostartDisabled(o.dir) {
+		slog.Info("Autostart ist ausgeschaltet; Agent beendet sich sofort", "flag", filepath.Join(o.dir, autostartOffFile))
+		return nil
+	}
+	return runInConsole(o)
+}
 
 // installService writes the launchd plist and bootstraps it unless --no-start is set.
 func installService(o serviceOptions) error {

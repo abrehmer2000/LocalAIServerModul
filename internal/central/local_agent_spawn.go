@@ -13,6 +13,8 @@ import (
 const (
 	packagedAgentDir  = "/var/lib/ki-basis/agent"
 	packagedAgentUnit = "ki-basis-agent.service"
+	macAgentDir       = "/Library/Application Support/KI-Basis/Agent"
+	macCentralLabel   = "de.ki-basis.zentrale"
 	systemctlTimeout  = 30 * time.Second
 )
 
@@ -42,7 +44,10 @@ func orderAgentDirs(goos, userConfig string, packaged bool) []string {
 		}
 		dirs = append(dirs, packagedAgentDir)
 	case "darwin":
-		dirs = append(dirs, "/Library/Application Support/KI-Basis/Agent")
+		if packaged {
+			return append([]string{macAgentDir}, dirs...)
+		}
+		dirs = append(dirs, macAgentDir)
 	}
 	return dirs
 }
@@ -56,10 +61,14 @@ func windowsAgentDir() string {
 	return base + `\KI-Basis\Agent`
 }
 
-// packagedService reports whether the agent is a separate installed service (systemd unit or Windows service).
+// packagedService reports whether the agent is a separate installed service (systemd unit, Windows service or the
+// pkg's LaunchDaemon; launchd names the daemon it started in XPC_SERVICE_NAME, and there HOME is /var/empty).
 func packagedService() bool {
 	if runtime.GOOS == "windows" {
 		return windowsAgentServiceExists()
+	}
+	if runtime.GOOS == "darwin" {
+		return os.Getenv("XPC_SERVICE_NAME") == macCentralLabel
 	}
 	if runtime.GOOS != "linux" || os.Getenv("INVOCATION_ID") == "" {
 		return false
@@ -73,15 +82,18 @@ func packagedService() bool {
 }
 
 // spawnAgent starts the agent of this host: the installed service if there is one, else a detached child.
+// The service account may not start a system LaunchDaemon on macOS, so there it is always the child; the daemon
+// itself is already waiting from the pkg's postinstall (find() sees it first) unless autostart switched it off.
 func spawnAgent(dir string) error {
-	if os.Getenv(agentDirEnv) == "" && packagedService() {
+	if os.Getenv(agentDirEnv) == "" && runtime.GOOS != "darwin" && packagedService() {
 		return startPackagedAgent()
 	}
 	exe, err := os.Executable()
 	if err != nil {
 		return err
 	}
-	cmd := agentCommand(exe, dir, os.Getenv(agentDirEnv) != "")
+	// The default directory under /var/empty is not writable for the service account, so macOS always passes --dir.
+	cmd := agentCommand(exe, dir, os.Getenv(agentDirEnv) != "" || runtime.GOOS == "darwin")
 	if err = cmd.Start(); err != nil {
 		return err
 	}

@@ -126,19 +126,7 @@ jobs:
           cache: true
       - name: Build universal binary and package root
         run: |
-          mkdir -p work/docs dist work/pkgroot/usr/local/bin work/pkgroot/Library/LaunchDaemons \
-            work/pkgroot/usr/local/share/doc/ki-basis "work/pkgroot/Applications/KI-Basis.app/Contents/MacOS"
-          python3 scripts/collect_licenses.py --output work/docs/THIRD-PARTY-NOTICES.txt
-          for d in $DOCS; do [ "$d" = THIRD-PARTY-NOTICES.txt ] || cp "$d" work/docs/; done
-          for arch in amd64 arm64; do
-            GOOS=darwin GOARCH="$arch" CGO_ENABLED=0 go build -trimpath -o "work/ki-basis-$arch" ./cmd/ki-basis
-          done
-          lipo -create -output work/pkgroot/usr/local/bin/ki-basis work/ki-basis-amd64 work/ki-basis-arm64
-          cp packaging/macos/de.ki-basis.*.plist work/pkgroot/Library/LaunchDaemons/
-          cp work/docs/* work/pkgroot/usr/local/share/doc/ki-basis/
-          cp packaging/macos/app/Info.plist work/pkgroot/Applications/KI-Basis.app/Contents/Info.plist
-          cp packaging/macos/app/KI-Basis work/pkgroot/Applications/KI-Basis.app/Contents/MacOS/KI-Basis
-          chmod +x work/pkgroot/usr/local/bin/ki-basis work/pkgroot/Applications/KI-Basis.app/Contents/MacOS/KI-Basis
+          bash scripts/build_macos_pkg.sh stage
           if [ -n "$APPLE_DEVELOPER_ID" ]; then echo "SUFFIX=" >> "$GITHUB_ENV"; else echo "SUFFIX=-unsigned" >> "$GITHUB_ENV"; fi
       - name: Import signing certificate
         if: env.APPLE_DEVELOPER_ID != ''
@@ -155,14 +143,7 @@ jobs:
         if: env.APPLE_DEVELOPER_ID != ''
         run: codesign --force --options runtime --timestamp --sign "$APPLE_DEVELOPER_ID" work/pkgroot/usr/local/bin/ki-basis
       - name: Build pkg
-        run: |
-          version="${VERSION#v}"
-          pkgbuild --root work/pkgroot --identifier de.ki-basis.pkg --version "$version" \
-            --scripts packaging/macos/scripts --install-location / work/component.pkg
-          sed "s/@VERSION@/$version/" packaging/macos/distribution.xml > work/distribution.xml
-          sign=""
-          if [ -n "$APPLE_INSTALLER_ID" ]; then sign="--sign $APPLE_INSTALLER_ID"; fi
-          productbuild --distribution work/distribution.xml --package-path work $sign "dist/KI-Basis-$version-macos${SUFFIX}.pkg"
+        run: bash scripts/build_macos_pkg.sh pkg "$VERSION" "dist/KI-Basis-${VERSION#v}-macos${SUFFIX}.pkg"
       - name: Notarize and staple
         if: env.APPLE_DEVELOPER_ID != '' && env.APPLE_INSTALLER_ID != ''
         run: |

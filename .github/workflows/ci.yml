@@ -120,3 +120,22 @@ jobs:
           NODE_PATH="$RUNNER_TEMP/pw/node_modules" node validation/e2e/clients.cjs
       - name: No leftover agent processes
         run: "! pgrep -f '[a]gent-ui --dir'"
+  macos-pkg:
+    # Real install of the unsigned pkg on macOS: LaunchDaemons, one-click agent, autostart, uninstall.
+    if: github.event_name != 'schedule'
+    runs-on: macos-latest
+    timeout-minutes: 25
+    env:
+      DOCS: "README.md BETRIEB.md FEHLERCODES.md UPGRADE.md GLOSSAR.md THIRD-PARTY-NOTICES.txt"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.27.x'
+          cache: true
+      - name: Build pkg (as in release.yml)
+        run: |
+          bash scripts/build_macos_pkg.sh stage
+          bash scripts/build_macos_pkg.sh pkg 0.0.0 dist/KI-Basis-0.0.0-macos-unsigned.pkg
+      - name: Install, one-click agent, restart, uninstall
+        run: bash scripts/macos_pkg_smoke.sh dist/KI-Basis-0.0.0-macos-unsigned.pkg

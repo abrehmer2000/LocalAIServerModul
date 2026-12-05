@@ -1,6 +1,6 @@
 #!/bin/sh
-# Creates the hidden service account, the data and log directories and starts the Zentrale (needs no configuration);
-# the agent stays stopped until a server has been set up from the dashboard.
+# Creates the hidden service account, the data and log directories and starts the Zentrale (needs no configuration)
+# and the agent (waits for "Diesen Rechner verwenden" in the dashboard).
 set -e
 USER_NAME=_kibasis
 if ! dscl . -read "/Users/$USER_NAME" >/dev/null 2>&1; then
@@ -20,6 +20,11 @@ done
 install -d -o "$USER_NAME" -g wheel -m 0755 /Library/Logs/KI-Basis
 chown root:wheel /Library/LaunchDaemons/de.ki-basis.zentrale.plist /Library/LaunchDaemons/de.ki-basis.agent.plist
 chmod 644 /Library/LaunchDaemons/de.ki-basis.zentrale.plist /Library/LaunchDaemons/de.ki-basis.agent.plist
-launchctl bootout system/de.ki-basis.zentrale >/dev/null 2>&1 || true
-launchctl bootstrap system /Library/LaunchDaemons/de.ki-basis.zentrale.plist || true
+# Both daemons are started now (bootout first, so an upgrade or reinstall works). A not yet connected agent only waits
+# in its data folder; the dashboard's "Diesen Rechner verwenden" finds it there, because the Zentrale (HOME=/var/empty,
+# cannot start system daemons) could not start it itself.
+for label in zentrale agent; do
+    launchctl bootout "system/de.ki-basis.$label" >/dev/null 2>&1 || true
+    launchctl bootstrap system "/Library/LaunchDaemons/de.ki-basis.$label.plist" || true
+done
 exit 0
