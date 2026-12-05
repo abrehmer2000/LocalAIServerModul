@@ -5,7 +5,6 @@ import (
 	"crypto/x509"
 	"encoding/pem"
 	"errors"
-	"os"
 	"path/filepath"
 	"slices"
 )
@@ -50,38 +49,4 @@ func unionHosts(old *x509.Certificate, requested []string) []string {
 	all = append(all, requested...)
 	slices.Sort(all)
 	return slices.Compact(all)
-}
-
-// replaceFiles writes every file to a temporary name first so a failure leaves the old set intact.
-func replaceFiles(files map[string][]byte) error {
-	temps := map[string]string{}
-	cleanup := func() {
-		for _, t := range temps {
-			_ = os.Remove(t)
-		}
-	}
-	for path, data := range files {
-		f, err := os.CreateTemp(filepath.Dir(path), ".reissue-*")
-		if err != nil {
-			cleanup()
-			return err
-		}
-		temps[path] = f.Name()
-		_, werr := f.Write(data)
-		if cerr := f.Close(); werr == nil {
-			werr = cerr
-		}
-		if werr != nil {
-			cleanup()
-			return werr
-		}
-	}
-	for path, temp := range temps {
-		if err := os.Rename(temp, path); err != nil {
-			cleanup()
-			return err
-		}
-		delete(temps, path)
-	}
-	return nil
 }

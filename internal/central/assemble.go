@@ -52,6 +52,10 @@ func assemble(cfg config.Config, st *store.Store) (*central, error) {
 	}
 	c := &central{cfg: cfg, store: st, gw: g, handler: g.Handler(), agentLink: newLocalAgentLink()}
 	if cfg.ControlCACert != "" && cfg.TLSCert != "" && filepath.Dir(cfg.ControlCACert) == filepath.Dir(cfg.TLSCert) {
+		if err = pki.Recover(filepath.Dir(cfg.ControlCACert)); err != nil {
+			g.Close()
+			return nil, fmt.Errorf("recover installation PKI: %w", err)
+		}
 		if _, err = pki.MigrateEd25519(filepath.Dir(cfg.ControlCACert)); err != nil {
 			g.Close()
 			return nil, fmt.Errorf("migrate installation CA: %w", err)

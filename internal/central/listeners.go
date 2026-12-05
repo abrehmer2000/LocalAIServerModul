@@ -55,6 +55,7 @@ func (c *central) serve(ctx context.Context, o Options, adminKey, outcome string
 	slog.Info("gateway listening", "address", c.api.address())
 	if c.ctl != nil {
 		go c.ctl.Monitor(ctx)
+		go c.renewCertificateLoop(ctx)
 	}
 	if ui != nil {
 		go func() { c.api.results <- ui.Serve(uiLn) }()

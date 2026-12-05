@@ -57,11 +57,9 @@ func MigrateEd25519(dir string) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	// The legacy file is written first: if the swap below is interrupted, the next start repeats it.
-	if err = replaceFiles(map[string][]byte{filepath.Join(dir, LegacyCAFile): old.PEM}); err != nil {
-		return false, err
-	}
+	// One journaled swap: a crash is completed by Recover, so CA, gateway and legacy CA never disagree.
 	err = replaceFiles(map[string][]byte{
+		filepath.Join(dir, LegacyCAFile):  old.PEM,
 		filepath.Join(dir, "gateway.crt"): append(leaf, cross...), filepath.Join(dir, "gateway.key"): gatewayKey,
 		caPath: fresh.PEM, keyPath: caKey,
 	})
