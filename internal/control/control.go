@@ -18,6 +18,7 @@ import (
 	"localaiserver/internal/pool"
 	"localaiserver/internal/store"
 	"localaiserver/internal/tunnel"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -85,6 +86,10 @@ func New(c config.Config, store *store.Store, p *pool.Pool) (*Service, error) {
 	}
 	if _, err = cert.Verify(x509.VerifyOptions{Roots: roots, KeyUsages: []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth}}); err != nil {
 		return nil, err
+	}
+	if a.IsEd25519() {
+		slog.Warn("Installations-CA nutzt Ed25519: Windows-, macOS- und Browser-Clients können die Zentrale nicht erreichen; " +
+			"siehe UPGRADE.md (CA-Erneuerung)")
 	}
 	s := &Service{
 		config:    c,

@@ -2,7 +2,10 @@
 package pki
 
 import (
+	"crypto"
+	"crypto/ecdsa"
 	"crypto/ed25519"
+	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/tls"
 	"crypto/x509"
@@ -22,7 +25,7 @@ const GatewayIdentity = "ki-basis-gateway"
 // Authority is the central certificate authority that signs agent and gateway certificates.
 type Authority struct {
 	Cert *x509.Certificate
-	Key  ed25519.PrivateKey
+	Key  crypto.Signer
 	PEM  []byte
 }
 
@@ -35,7 +38,7 @@ func serial() *big.Int {
 }
 
 // PrivateKeyPEM encodes key as PKCS#8 PEM.
-func PrivateKeyPEM(key ed25519.PrivateKey) ([]byte, error) {
+func PrivateKeyPEM(key crypto.PrivateKey) ([]byte, error) {
 	b, err := x509.MarshalPKCS8PrivateKey(key)
 	if err != nil {
 		return nil, err
@@ -43,9 +46,14 @@ func PrivateKeyPEM(key ed25519.PrivateKey) ([]byte, error) {
 	return pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: b}), nil
 }
 
+// newKey creates ECDSA P-256 keys: unlike Ed25519 they work with Windows Schannel, macOS and browsers.
+func newKey() (*ecdsa.PrivateKey, error) {
+	return ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+}
+
 // New creates a fresh Authority with a new key pair.
 func New() (*Authority, error) {
-	pub, key, err := ed25519.GenerateKey(rand.Reader)
+	key, err := newKey()
 	if err != nil {
 		return nil, err
 	}
@@ -59,7 +67,7 @@ func New() (*Authority, error) {
 		BasicConstraintsValid: true,
 		KeyUsage:              x509.KeyUsageCertSign | x509.KeyUsageCRLSign,
 	}
-	der, err := x509.CreateCertificate(rand.Reader, c, c, pub, key)
+	der, err := x509.CreateCertificate(rand.Reader, c, c, key.Public(), key)
 	if err != nil {
 		return nil, err
 	}
@@ -77,9 +85,10 @@ func Load(certPath, keyPath string) (*Authority, error) {
 	if err != nil || !c.IsCA {
 		return nil, errors.New("invalid installation CA")
 	}
-	key, ok := pair.PrivateKey.(ed25519.PrivateKey)
+	// Installations created before the ECDSA switch still hold Ed25519 keys.
+	key, ok := pair.PrivateKey.(crypto.Signer)
 	if !ok {
-		return nil, errors.New("installation CA requires Ed25519 key")
+		return nil, errors.New("installation CA requires ECDSA or Ed25519 key")
 	}
 	return &Authority{Cert: c, Key: key, PEM: pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: c.Raw})}, nil
 }
@@ -105,8 +114,8 @@ func (a *Authority) SignHosts(csrPEM []byte, id string, hosts []string, gateway 
 	if err = csr.CheckSignature(); err != nil {
 		return nil, err
 	}
-	if _, ok := csr.PublicKey.(ed25519.PublicKey); !ok {
-		return nil, errors.New("Ed25519 device key required")
+	if !allowedPublicKey(csr.PublicKey) {
+		return nil, errors.New("ECDSA P-256 device key required")
 	}
 	now := time.Now()
 	c := &x509.Certificate{
@@ -141,10 +150,26 @@ func (a *Authority) SignHosts(csrPEM []byte, id string, hosts []string, gateway 
 	return pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}), nil
 }
 
+// allowedPublicKey accepts ECDSA P-256 and, for agents enrolled before the switch, Ed25519.
+func allowedPublicKey(pub crypto.PublicKey) bool {
+	switch k := pub.(type) {
+	case *ecdsa.PublicKey:
+		return k.Curve == elliptic.P256()
+	case ed25519.PublicKey:
+		return true
+	}
+	return false
+}
+
+// IsEd25519 reports whether the CA still uses Ed25519, which Windows and browser clients cannot verify.
+func (a *Authority) IsEd25519() bool {
+	_, ok := a.Cert.PublicKey.(ed25519.PublicKey)
+	return ok
+}
+
 // CSR generates a key pair and a certificate signing request; the key never leaves the caller.
 func CSR() (keyPEM, csrPEM []byte, err error) {
-	pub, key, err := ed25519.GenerateKey(rand.Reader)
-	_ = pub
+	key, err := newKey()
 	if err != nil {
 		return nil, nil, err
 	}

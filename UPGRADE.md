@@ -12,6 +12,13 @@ Anleitung für eine bestehende Installation (Zentrale plus Agenten). Was sich ge
 - **Netzwerk.** Die Freigabe im Netzwerk wird in der Datenbank gespeichert und hat Vorrang vor `config.json` und `--gateway-port`.
 - **Freigabe (Kapazität)** lässt sich im Dashboard ändern; eine neue Anmeldung ist dafür nicht mehr nötig.
 
+## Zertifikate: ECDSA statt Ed25519
+
+Frühere Versionen stellten CA, Gateway- und Knotenzertifikate mit Ed25519 aus. Windows (Schannel: PowerShell, .NET), macOS und Browser unterstützen das in TLS nicht (`HandshakeFailure`); Linux-/Go-Clients funktionieren weiter. Neue Installationen verwenden ECDSA P-256.
+
+- **Bestehende Installation weiter nutzbar**: Ed25519-Dateien werden geladen, alte Agenten bleiben angemeldet. Die Zentrale loggt beim Start eine Warnung, solange die CA Ed25519 ist.
+- **Windows-/Browser-Clients brauchen eine neue CA.** „Gateway-Zertifikat neu ausstellen“ (Netzwerkfreigabe) behält die CA; das neue Zertifikat ist dann zwar ECDSA, aber weiter von der Ed25519-CA signiert, und die Kettenprüfung scheitert unter Windows. Eine automatische CA-Erneuerung gibt es nicht. Weg: Zentrale neu installieren (neues `pki/`-Verzeichnis) und die Agenten neu verbinden; Clients importieren die neue `ca.crt`.
+
 ## Reihenfolge
 
 1. **Zentrale vor den Agenten aktualisieren.** Neue Agenten senden Berichte mit zusätzlichen Feldern, Zuständen und Fehlercodes (zuletzt neue Backends und der Zustand `runtime_downloading`). Die aktuelle Zentrale liest Agentenberichte tolerant: Unbekannte Felder werden ignoriert, unbekannte Zustände, Fehlercodes und Backends auf neutrale Werte abgebildet (`unknown_error`). Eine **ältere** Zentrale prüft streng (`DisallowUnknownFields`, feste Fehlercode-Liste) und lehnt solche Heartbeats mit 400 ab; der Knoten würde dann nie bereit. Neue Zentrale mit altem Agent funktioniert immer.

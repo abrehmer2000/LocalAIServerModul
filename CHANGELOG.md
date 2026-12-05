@@ -2,6 +2,11 @@
 
 Verhaltensänderungen seit Commit `84cc728` (Stand 01.12.2026). Das Umstellen einer bestehenden Installation beschreibt [UPGRADE.md](UPGRADE.md). Fehlerbedeutungen: [FEHLERCODES.md](FEHLERCODES.md). Begriffe: [GLOSSAR.md](GLOSSAR.md).
 
+## Kompatibilitätsfix: Zertifikate mit ECDSA P-256
+
+- **Windows, macOS und Browser erreichen die Zentrale**: CA, Gateway- und Knotenzertifikate entstehen jetzt mit ECDSA P-256 statt Ed25519. Schannel (PowerShell, .NET), SecureTransport und Browser unterstützen Ed25519 in TLS nicht und brachen mit `HandshakeFailure` ab.
+- **Bestehende Installationen**: Ed25519-Dateien werden weiter geladen, alte Agenten mit Ed25519-CSR weiter angenommen. Eine vorhandene Ed25519-CA bleibt für Linux-/Go-Clients nutzbar, Windows- und Browser-Clients brauchen eine neue CA ([UPGRADE.md](UPGRADE.md#zertifikate-ecdsa-statt-ed25519)). Die Zentrale warnt beim Start im Log.
+
 ## Ollama-Werkzeuge ohne Header und CA (optional)
 
 - **Ollama-kompatibler Zugang**: Neue Einstellung im Netzwerk-Bereich des Dashboards, standardmäßig aus. Eingeschaltet öffnet die Zentrale zusätzlich einen unverschlüsselten HTTP-Port (11434), der nur `/api/*` und `GET`/`HEAD /` bedient. Pflicht sind erlaubte Client-Netze (CIDR, nicht `/0`) und ein bestehender Schlüssel ohne Administratorrechte, dem alle Anfragen ohne eigenen Bearer-Header zugerechnet werden (Warteschlange, Audit, Widerruf). Andere Netze erhalten 403, ein widerrufener Schlüssel 401.
