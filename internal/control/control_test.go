@@ -43,9 +43,14 @@ type fixture struct {
 
 func setup(t *testing.T) *fixture {
 	t.Helper()
+	return setupPKI(t, func(dir string) error { return pki.Init(dir, "127.0.0.1") })
+}
+
+func setupPKI(t *testing.T, initPKI func(dir string) error) *fixture {
+	t.Helper()
 	dir := t.TempDir()
 	pkiDir := filepath.Join(dir, "pki")
-	if err := pki.Init(pkiDir, "127.0.0.1"); err != nil {
+	if err := initPKI(pkiDir); err != nil {
 		t.Fatal(err)
 	}
 	h := sha256.Sum256([]byte(key))

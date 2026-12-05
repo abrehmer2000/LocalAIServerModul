@@ -12,6 +12,7 @@ import (
 
 	"localaiserver/internal/backup"
 	"localaiserver/internal/event"
+	"localaiserver/internal/pki"
 )
 
 func (s *Service) backup(w http.ResponseWriter, r *http.Request) {
@@ -92,6 +93,9 @@ func (s *Service) backupZip(snapshot string) ([]byte, error) {
 			break
 		}
 		err = add(name, raw)
+	}
+	if raw, e := os.ReadFile(filepath.Join(filepath.Dir(s.config.ControlCACert), pki.LegacyCAFile)); e == nil && err == nil {
+		err = add("pki/"+pki.LegacyCAFile, raw)
 	}
 	base := filepath.Dir(s.config.Database)
 	for _, name := range []string{"access.json", "admin-access.json", "new-api-key.json"} {

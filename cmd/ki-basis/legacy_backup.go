@@ -19,7 +19,7 @@ func centralBackupNames() map[string]bool {
 	names := map[string]bool{}
 	for _, name := range []string{
 		"config.json", "gateway.db", "pki/ca.crt", "pki/ca.key", "pki/gateway.crt", "pki/gateway.key",
-		"access.json", "admin-access.json", "new-api-key.json",
+		"access.json", "admin-access.json", "new-api-key.json", "pki/ca-legacy.crt",
 	} {
 		names[name] = true
 	}

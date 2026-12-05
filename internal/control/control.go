@@ -77,7 +77,8 @@ func New(c config.Config, store *store.Store, p *pool.Pool) (*Service, error) {
 	if err != nil {
 		return nil, err
 	}
-	roots, err := pki.Roots(a.PEM)
+	// After a CA migration, agent certificates issued by the retired CA stay valid until they renew.
+	roots, err := pki.Roots(append(append([]byte{}, a.PEM...), pki.LegacyPEM(c.ControlCACert)...))
 	if err != nil {
 		return nil, err
 	}
@@ -89,7 +90,7 @@ func New(c config.Config, store *store.Store, p *pool.Pool) (*Service, error) {
 	}
 	if a.IsEd25519() {
 		slog.Warn("Installations-CA nutzt Ed25519: Windows-, macOS- und Browser-Clients können die Zentrale nicht erreichen; " +
-			"siehe UPGRADE.md (CA-Erneuerung)")
+			"siehe UPGRADE.md (CA-Umstellung)")
 	}
 	s := &Service{
 		config:    c,

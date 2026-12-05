@@ -3,6 +3,7 @@ package pki
 import (
 	"crypto/tls"
 	"crypto/x509"
+	"encoding/pem"
 	"errors"
 	"os"
 	"path/filepath"
@@ -32,6 +33,10 @@ func ReissueGateway(dir string, hosts []string) error {
 	certPEM, err := a.SignHosts(csr, GatewayIdentity, unionHosts(oldCert, hosts), true)
 	if err != nil {
 		return err
+	}
+	// Keep the cross certificate of a CA migration (see MigrateEd25519) behind the new leaf.
+	for _, extra := range old.Certificate[1:] {
+		certPEM = append(certPEM, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: extra})...)
 	}
 	return replaceFiles(map[string][]byte{certPath: certPEM, keyPath: keyPEM})
 }

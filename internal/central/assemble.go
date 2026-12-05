@@ -7,9 +7,11 @@ import (
 	"localaiserver/internal/config"
 	"localaiserver/internal/control"
 	"localaiserver/internal/gateway"
+	"localaiserver/internal/pki"
 	"localaiserver/internal/store"
 	"net"
 	"net/http"
+	"path/filepath"
 	"sync"
 	"sync/atomic"
 )
@@ -49,6 +51,12 @@ func assemble(cfg config.Config, st *store.Store) (*central, error) {
 		return nil, fmt.Errorf("load key ring: %w", err)
 	}
 	c := &central{cfg: cfg, store: st, gw: g, handler: g.Handler(), agentLink: newLocalAgentLink()}
+	if cfg.ControlCACert != "" && cfg.TLSCert != "" && filepath.Dir(cfg.ControlCACert) == filepath.Dir(cfg.TLSCert) {
+		if _, err = pki.MigrateEd25519(filepath.Dir(cfg.ControlCACert)); err != nil {
+			g.Close()
+			return nil, fmt.Errorf("migrate installation CA: %w", err)
+		}
+	}
 	if cfg.TLSCert != "" {
 		pair, err := tls.LoadX509KeyPair(cfg.TLSCert, cfg.TLSKey)
 		if err != nil {

@@ -16,8 +16,10 @@ Anleitung für eine bestehende Installation (Zentrale plus Agenten). Was sich ge
 
 Frühere Versionen stellten CA, Gateway- und Knotenzertifikate mit Ed25519 aus. Windows (Schannel: PowerShell, .NET), macOS und Browser unterstützen das in TLS nicht (`HandshakeFailure`); Linux-/Go-Clients funktionieren weiter. Neue Installationen verwenden ECDSA P-256.
 
-- **Bestehende Installation weiter nutzbar**: Ed25519-Dateien werden geladen, alte Agenten bleiben angemeldet. Die Zentrale loggt beim Start eine Warnung, solange die CA Ed25519 ist.
-- **Windows-/Browser-Clients brauchen eine neue CA.** „Gateway-Zertifikat neu ausstellen“ (Netzwerkfreigabe) behält die CA; das neue Zertifikat ist dann zwar ECDSA, aber weiter von der Ed25519-CA signiert, und die Kettenprüfung scheitert unter Windows. Eine automatische CA-Erneuerung gibt es nicht. Weg: Zentrale neu installieren (neues `pki/`-Verzeichnis) und die Agenten neu verbinden; Clients importieren die neue `ca.crt`.
+- **Automatische Umstellung ohne neue Anmeldung**: Beim Start der Zentrale ersetzt diese eine Ed25519-CA durch eine neue ECDSA-P-256-CA und stellt das Gateway-Zertifikat neu aus. Die alte CA bleibt als `pki/ca-legacy.crt` zusätzlich vertrauenswürdig, damit Agentenzertifikate der alten CA weiter gelten. Die Zentrale loggt die Umstellung einmal (Deutsch/Englisch).
+- **Agenten bleiben verbunden**: Die neue CA ist von der alten quer signiert (Cross-Zertifikat in `pki/gateway.crt`). Angemeldete Agenten, die nur die alte `ca.crt` kennen, prüfen die Kette bis zur alten CA weiter. Bei der nächsten automatischen Zertifikatserneuerung (30 Tage vor Ablauf) erhält der Agent ein Zertifikat der neuen CA und die neue `ca.crt`.
+- **Clients (Windows, macOS, Browser)**: einmal die neue `pki/ca.crt` importieren; danach funktioniert die Verbindung.
+- **Backups** enthalten `pki/ca-legacy.crt`; ohne diese Datei müssten sich Agenten mit altem Zertifikat neu anmelden. Die Datei kann gelöscht werden, sobald alle Agenten erneuert haben (spätestens 90 Tage nach der Umstellung).
 
 ## Reihenfolge
 

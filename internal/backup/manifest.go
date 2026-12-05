@@ -53,7 +53,7 @@ func Validate(raw []byte, files map[string]string) (string, error) {
 		required = []string{"agent.json", "settings.json"}
 	case Central:
 		required = []string{"gateway.db", "config.json", "pki/ca.crt", "pki/ca.key", "pki/gateway.crt", "pki/gateway.key"}
-		for _, name := range []string{"access.json", "admin-access.json", "new-api-key.json"} {
+		for _, name := range []string{"access.json", "admin-access.json", "new-api-key.json", "pki/ca-legacy.crt"} {
 			allowed[name] = true
 		}
 	default:
