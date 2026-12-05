@@ -153,7 +153,7 @@ func (m *ModelManager) update(gen string, u stateUpdate) {
 	if u.State != management.StateRunning {
 		// The measured engine profile is only valid while that engine process runs.
 		m.report.Slots, m.report.CtxPerSlot, m.report.Backend, m.report.EngineVersion = 0, 0, "", ""
-		m.report.Instances, m.report.Constrained = 0, false
+		m.report.Instances, m.report.Constrained, m.report.Vision = 0, false, false
 	}
 }
 

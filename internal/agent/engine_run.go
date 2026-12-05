@@ -28,7 +28,7 @@ func (m *ModelManager) startEngine(ctx context.Context, p management.Plan, path 
 	m.updateStarting(p)
 	code := ""
 	for ctx.Err() == nil {
-		run, runCtx, ok := m.beginRun(ctx, p, overrides)
+		run, runCtx, ok := m.beginRun(ctx, p, path, overrides)
 		if !ok {
 			return
 		}
@@ -85,7 +85,9 @@ func (m *ModelManager) failEngine(p management.Plan, code string) {
 
 // beginRun plans the instances from the current hardware, checks their ports and publishes the run.
 // It returns false when the run must not start (cancelled or a foreign engine owns a port).
-func (m *ModelManager) beginRun(ctx context.Context, p management.Plan, overrides engine.Overrides) (*engineRun, context.Context, bool) {
+func (m *ModelManager) beginRun(
+	ctx context.Context, p management.Plan, path string, overrides engine.Overrides,
+) (*engineRun, context.Context, bool) {
 	// The plan is made once per start and used for both the port check and the launch.
 	m.mu.Lock()
 	info := m.hw.Info()
@@ -96,6 +98,9 @@ func (m *ModelManager) beginRun(ctx context.Context, p management.Plan, override
 	m.mu.Unlock()
 	for i := range profs {
 		profs[i].Embedding = p.Model.Embedding
+		if !p.Model.Embedding {
+			profs[i].MMProj = findMMProj(path)
+		}
 		if p.Model.Embedding {
 			profs[i].Threads = min(profs[i].Threads, embeddingThreads)
 		}
@@ -122,6 +127,7 @@ func (m *ModelManager) beginRun(ctx context.Context, p management.Plan, override
 	if m.report.Generation == p.Generation {
 		for _, pr := range profs {
 			m.report.Constrained = m.report.Constrained || pr.Constrained
+			m.report.Vision = pr.MMProj != ""
 		}
 	}
 	m.mu.Unlock()

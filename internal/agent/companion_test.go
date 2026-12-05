@@ -20,7 +20,7 @@ func plannedRun(t *testing.T, m *ModelManager, p management.Plan) *engineRun {
 	if p.Model.Embedding {
 		overrides = embeddingOverrides(overrides)
 	}
-	run, _, ok := m.beginRun(context.Background(), p, overrides)
+	run, _, ok := m.beginRun(context.Background(), p, "", overrides)
 	if !ok {
 		t.Fatal("run not started")
 	}

@@ -33,7 +33,7 @@ Wichtig:
 - Alle Modellvariablen müssen auf einen Alias zeigen, den `GET /v1/models` liefert; andere Namen führen zu 404 `model_not_found`.
 - `NODE_EXTRA_CA_CERTS` ist nötig, solange das Zertifikat aus der Installations-CA stammt (Normalfall).
 - Der erste Aufruf kann auf CPU mehrere Minuten dauern (großer System-Prompt). `timeout_seconds` (Standard 900) muss dafür reichen.
-- `/v1/messages/count_tokens` liefert eine Schätzung nach Zeichenzahl (kein Tokenizer), kein 404. Unbekannte Felder auf `/v1/messages` werden verworfen und nur dem Namen nach im Audit vermerkt. Bild- und Dokumentblöcke werden abgelehnt. Qualität und Werkzeugnutzung hängen vom Modell ab.
+- `/v1/messages/count_tokens` liefert eine Schätzung nach Zeichenzahl (kein Tokenizer), kein 404. Unbekannte Felder auf `/v1/messages` werden verworfen und nur dem Namen nach im Audit vermerkt. Bildblöcke (Base64) gehen nur an Modelle mit Bildunterstützung (siehe „Bilder“), Dokumentblöcke werden abgelehnt. Qualität und Werkzeugnutzung hängen vom Modell ab.
 - Automatische Läufe (Batch) senden `X-Priority: background`; sie nutzen nur Kapazität, auf die niemand interaktiv wartet.
 
 ## API in Kürze
@@ -46,6 +46,15 @@ Wichtig:
 - `X-User-ID` ist **optional**: Wer mehrere Endnutzer hinter einem Schlüssel bedient, kann damit einen Unter-Benutzer benennen (1–128 Zeichen: Buchstaben, Ziffern, `._:-`). Im Audit steht dann `user_id` = Besitzer des Schlüssels und `sub_user` = der Header; die Warteschlange verteilt fair nach Unter-Benutzer. Ein gesetztes Feld `user` im Body muss dem Header entsprechen.
 - Jede Antwort enthält `X-Request-ID` zur Zuordnung im Audit. Fehlercodes: [FEHLERCODES.md](FEHLERCODES.md). Faire Warteschlange: 429 `model_busy` mit `Retry-After`, 503 `model_unavailable` ohne bereiten Server.
 - Weder Prompts noch Antworten werden gespeichert. Es gibt keine Kontingente je Schlüssel und keine Bild-Endpunkte. Fehler sind deutsch, nennen das fehlerhafte Feld in `param` und tragen einen stabilen `code` ([FEHLERCODES.md](FEHLERCODES.md)).
+
+## Bilder
+
+Gemma 4 versteht Bilder, wenn die Engine eine Projektor-Datei kennt. Die Datei (Name enthält `mmproj`, Endung `.gguf`) liegt im selben Ordner wie die Modelldatei, z. B. `mmproj-gemma-4-F16.gguf` neben `gemma-4-….gguf`; der Agent startet die Engine dann mit `--mmproj` und meldet die Fähigkeit „vision“. Die Datei wird nicht heruntergeladen und nicht per Hash geprüft; sie kommt vom Betreiber (Hugging-Face-Repository des Modells).
+
+- `/v1/chat/completions`: Inhaltsteile `{"type":"image_url","image_url":{"url":"data:image/png;base64,…"}}` (png, jpeg, webp, gif) in `user`-Nachrichten.
+- `/v1/messages`: Blöcke `{"type":"image","source":{"type":"base64","media_type":"image/png","data":"…"}}`.
+- Nur eingebettete Bilder: URLs ergeben 400, denn die Zentrale lädt nichts aus dem Netz. Die Größe begrenzt `max_body_bytes`.
+- Ohne bereiten Knoten mit Projektor antwortet die Zentrale mit 400 `model_has_no_vision`.
 
 ## Weitere Dokumentation
 
