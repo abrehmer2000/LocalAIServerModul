@@ -1,6 +1,7 @@
 'use strict';
 // E2E: one machine, one dashboard tab. "Diesen Rechner verwenden" enrolls the local agent without a
-// connection file or agent window, then a local GGUF answers through the gateway.
+// connection file or agent window, then a local GGUF answers through the gateway;
+// the one-click embedding companion is added and removed again.
 // Env: KI_BASIS_BIN (ki-basis binary), KI_ENGINE_BIN (llama-server), KI_TEST_MODEL (.gguf); optional E2E_TMP.
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -23,7 +24,8 @@ async function restartScene(browser, stack) {
   await stack.restartCentral();
   const page = await browser.newPage({ viewport: { width: 1400, height: 1200 } });
   await flows.login(page, stack);
-  const card = page.locator('.device-card', { hasText: 'dieser-rechner' });
+  // the revoked companion card is still listed, so match the heading exactly
+  const card = page.locator('.device-card').filter({ has: page.getByRole('heading', { name: 'dieser-rechner', exact: true }) });
   assert.match(await card.innerText(), /Version: local-[0-9a-f]{12}/);
   assert.doesNotMatch(await card.innerText(), /Verbindungsdatei/);
   const t0 = Date.now();
@@ -36,6 +38,68 @@ async function restartScene(browser, stack) {
   assert.ok(r.json().choices[0].message.content.length > 0);
   await page.screenshot({ path: path.join(stack.root, 'restart-card.png') });
   console.log(`ok - after restart one click, ready in ${Math.round((Date.now() - t0) / 1000)} s, model answers`);
+}
+
+// embeddingScene: the one-click RAG companion (slot 1 of the same agent). It must serve embeddings next to the chat
+// model, and removing it must leave chat working.
+async function embeddingScene(page, stack, model) {
+  const card = page.locator('.device-card', { hasText: 'dieser-rechner' }).first();
+  // The control appears with the next periodic refresh; filling it focuses it, which pauses further refreshes.
+  const pathInput = card.locator('input[aria-label="Pfad der Embedding-GGUF-Datei"]');
+  await pathInput.waitFor({ state: 'visible', timeout: 30000 });
+  await pathInput.fill(model);
+  await card.locator('button:has-text("Embedding-Modell hinzufügen")').click();
+  await page.locator('#setup-local-text').waitFor({ state: 'visible', timeout: 15000 }).catch(async (e) => {
+    console.error('embedding note:', await card.locator('[role=status]').allInnerTexts());
+    console.error('node:', await page.locator('#setup-node-name').innerText(), '|', await page.locator('#setup-progress').innerText());
+    console.error((await page.locator('#managed-devices').innerText()).slice(0, 1500));
+    console.error(require('node:fs').readFileSync(path.join(stack.root, 'central.log'), 'utf8').slice(-800));
+    await page.screenshot({ path: path.join(stack.root, 'embedding-fail.png') });
+    throw e;
+  });
+  await waitFor(async () => /SHA-256: [0-9a-f]{64}/.test(await page.locator('#setup-local-text').innerText()),
+    'embedding file hash', 60000);
+  await waitFor(async () => {
+    if (!(await page.locator('#setup-local-ack').isChecked())) {
+      await page.locator('label.check-label', { has: page.locator('#setup-local-ack') }).click();
+    }
+    return page.locator('#setup-local-ack').isChecked();
+  }, 'embedding file approval');
+  await waitFor(() => page.locator('#setup-start').isEnabled(), 'embedding start button');
+  await page.locator('#setup-start').click();
+  const ready = async () => (await flows.fetchModels(stack, stack.key)).models.includes('local-embedding-gguf');
+  await waitFor(ready, 'embedding model listed', 120000);
+  const card2 = page.locator('.device-card', { hasText: 'dieser-rechner-embedding' });
+  await waitFor(async () => {
+    await page.locator('#refresh-top').click();
+    return /Bereit/.test(await card2.innerText());
+  }, 'second node ready', 60000);
+  const embed = () => flows.gatewayJSON(stack, '/v1/embeddings', stack.key, {
+    model: 'local-embedding-gguf', input: 'Once upon a time',
+  }, flows.bearer);
+  const emb = await embed();
+  assert.equal(emb.status, 200, emb.text);
+  const vec = emb.json().data[0].embedding;
+  assert.ok(Array.isArray(vec) && vec.length > 0 && vec.some((v) => v !== 0), 'non-empty vector');
+  const ollama = await flows.gatewayJSON(stack, '/api/embed', stack.key, {
+    model: 'local-embedding-gguf', input: 'Once upon a time',
+  }, flows.bearer);
+  assert.equal(ollama.status, 200, ollama.text);
+  assert.ok(ollama.json().embeddings[0].length > 0, '/api/embed vector');
+  const chat = () => flows.gatewayJSON(stack, '/v1/chat/completions', stack.key, {
+    model: 'local-gguf', max_tokens: 8, messages: [{ role: 'user', content: 'Once upon a time' }],
+  }, flows.bearer);
+  await waitFor(async () => (await chat()).status === 200, 'chat answers next to the companion', 60000);
+  console.log(`ok - embedding companion ready, ${vec.length}-dim vector, /api/embed works, chat still answers`);
+
+  page.once('dialog', (d) => d.accept());
+  await card2.locator('button:has-text("Embedding-Modell entfernen")').click();
+  // /v1/models keeps listing the model of a registered node; what counts is that nobody can reach it any more.
+  await waitFor(async () => (await embed()).status !== 200, 'embedding node unreachable', 30000);
+  await page.locator('.device-card', { hasText: 'dieser-rechner-embedding' }).locator('text=/Zugang gesperrt/').waitFor({ timeout: 30000 });
+  // the chat engine restarts without the companion
+  await waitFor(async () => (await chat()).status === 200, 'chat answers after removal', 90000);
+  console.log('ok - companion removed, chat still answers');
 }
 
 async function main() {
@@ -91,6 +155,7 @@ async function main() {
     assert.equal(downloads.length, 0, 'no file download');
     assert.equal(browser.contexts()[0].pages().length, 1, 'no second tab');
     console.log(`ok - one tab, no file, ${clicks} clicks incl. start-agent and file approval`);
+    await embeddingScene(page, stack, model);
     await restartScene(browser, stack);
   } catch (e) {
     console.error(await page.locator('#enroll-result').innerText().catch(() => ''));
