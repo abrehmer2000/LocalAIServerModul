@@ -30,7 +30,9 @@ type Task struct {
 }
 
 // AllowedPath reports whether p is an endpoint an agent may serve.
-func AllowedPath(p string) bool { return p == "/v1/chat/completions" || p == "/v1/messages" }
+func AllowedPath(p string) bool {
+	return p == "/v1/chat/completions" || p == "/v1/messages" || p == "/v1/completions" || p == "/v1/embeddings"
+}
 
 // ValidAffinity accepts an empty key or at most 64 hex characters.
 func ValidAffinity(a string) bool {

@@ -142,6 +142,8 @@ func (r *Runner) Handler() http.Handler {
 	})
 	mux.Handle("POST /v1/chat/completions", serve)
 	mux.Handle("POST /v1/messages", serve)
+	mux.Handle("POST /v1/completions", serve)
+	mux.Handle("POST /v1/embeddings", serve)
 	return mux
 }
 

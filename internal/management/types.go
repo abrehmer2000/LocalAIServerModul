@@ -18,6 +18,8 @@ type Model struct {
 	Commit     string `json:"commit"`
 	SHA256     string `json:"sha256"`
 	Size       int64  `json:"size"`
+	// Embedding starts the engine in embeddings-only mode (llama-server --embeddings).
+	Embedding bool `json:"embedding,omitempty"`
 }
 
 // Plan tells an agent what to do with which model.

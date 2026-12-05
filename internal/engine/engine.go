@@ -33,6 +33,9 @@ type Profile struct {
 	// reusing KV chunks of shifted prompt prefixes. 0 = default 256; negative = disabled.
 	CacheReuse int
 
+	Embedding bool   // --embeddings: serve /v1/embeddings only
+	Pooling   string // --pooling for embeddings; "" = the model default
+
 	Device string // optional llama.cpp --device (e.g. "CUDA1") pinning the process to one GPU
 
 	// Informational, set by Auto; ignored by Args.
@@ -127,6 +130,13 @@ func Args(p Profile, model, alias, host, port string) []string {
 	}
 	if p.CPUMoE > 0 {
 		a = append(a, "--n-cpu-moe", strconv.Itoa(p.CPUMoE))
+	}
+	if p.Embedding {
+		a = append(a, "--embeddings")
+		if p.Pooling != "" {
+			a = append(a, "--pooling", p.Pooling)
+		}
+		return append(a, "--metrics")
 	}
 	return append(a, "--jinja", "--metrics")
 }
