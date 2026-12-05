@@ -32,6 +32,16 @@ func auditFieldName(k string) string {
 	return "invalid_name"
 }
 
+const maxIgnoredNames = 16
+
+// capIgnored keeps the audit line short when a client sends many unknown fields: the first names, then "+N".
+func capIgnored(names []string) []string {
+	if len(names) <= maxIgnoredNames {
+		return names
+	}
+	return append(names[:maxIgnoredNames:maxIgnoredNames], fmt.Sprintf("+%d", len(names)-maxIgnoredNames))
+}
+
 // fieldError names the offending request field; the name goes to the client as `param`.
 type fieldError struct {
 	param string
@@ -124,6 +134,7 @@ func parseChatBody(w http.ResponseWriter, r *http.Request, c config.Config) (v c
 		}
 	}
 	slices.Sort(ignored)
+	ignored = capIgnored(ignored)
 	if err = json.Unmarshal(body, &v); err != nil {
 		var te *json.UnmarshalTypeError
 		if errors.As(err, &te) && te.Field != "" {

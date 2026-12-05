@@ -77,7 +77,7 @@ func readJSONObject(w http.ResponseWriter, r *http.Request, c config.Config, kno
 		}
 	}
 	slices.Sort(ignored)
-	return body, ignored, nil
+	return body, capIgnored(ignored), nil
 }
 
 // decodeInto unmarshals body and names the field of a type error.

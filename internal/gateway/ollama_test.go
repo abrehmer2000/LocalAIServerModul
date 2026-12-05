@@ -22,6 +22,19 @@ func ollamaServer(t *testing.T) (url string, upstreamBody *atomic.Value) {
 			_, _ = io.WriteString(w, `{"model":"x","usage":{"prompt_tokens":4},"data":[{"embedding":[0.5,0.25],"index":0,"object":"embedding"}]}`)
 			return
 		}
+		if strings.Contains(string(b), `"tools"`) && strings.Contains(string(b), `"stream":true`) {
+			w.Header().Set("Content-Type", "text/event-stream")
+			_, _ = io.WriteString(w, "data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"c1\",\"function\":{\"name\":\"wetter\","+
+				"\"arguments\":\"{\\\"ort\\\":\"}}]}}]}\n\ndata: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"function\":"+
+				"{\"arguments\":\"\\\"Köln\\\"}\"}}]},\"finish_reason\":\"tool_calls\"}]}\n\ndata: [DONE]\n\n")
+			return
+		}
+		if strings.Contains(string(b), `"tools"`) {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = io.WriteString(w, `{"choices":[{"message":{"role":"assistant","content":null,"tool_calls":[{"id":"c1","type":"function",`+
+				`"function":{"name":"wetter","arguments":"{\"ort\":\"Köln\"}"}}]},"finish_reason":"tool_calls"}]}`)
+			return
+		}
 		if strings.Contains(string(b), `"stream":true`) {
 			w.Header().Set("Content-Type", "text/event-stream")
 			_, _ = io.WriteString(w, "data: {\"choices\":[{\"delta\":{\"content\":\"Hal\"}}]}\n\n"+
@@ -36,6 +49,7 @@ func ollamaServer(t *testing.T) (url string, upstreamBody *atomic.Value) {
 	t.Cleanup(up.Close)
 	en := node("e", up.URL)
 	en.Model = catalog.LocalEmbeddingAlias
+	en.Embedding = true
 	g, err := New(cfg(node("a", up.URL), en), &memoryAudit{})
 	if err != nil {
 		t.Fatal(err)
@@ -146,5 +160,93 @@ func TestOllamaImagesBecomeDataURIs(t *testing.T) {
 	body, _, err := ollamaBody("chat", []byte(`{"model":"m","messages":[{"role":"user","content":"was?","images":["`+png+`"]}]}`))
 	if err != nil || !strings.Contains(string(body), `"url":"data:image/png;base64,iVBOR`) {
 		t.Fatal(err, string(body))
+	}
+}
+
+const wetterTool = `"tools":[{"type":"function","function":{"name":"wetter","description":"d","parameters":{"type":"object"}}}]`
+
+func TestOllamaToolsNonStreaming(t *testing.T) {
+	url, up := ollamaServer(t)
+	status, body, _ := postJSON(url, "/api/chat", testKey, `{"model":"chat","stream":false,`+wetterTool+`,"messages":[`+
+		`{"role":"user","content":"Wetter?"},`+
+		`{"role":"assistant","content":"","tool_calls":[{"function":{"name":"wetter","arguments":{"ort":"Bonn"}}}]},`+
+		`{"role":"tool","tool_name":"wetter","content":"sonnig"}]}`)
+	if status != 200 || !strings.Contains(body, `"tool_calls":[{"function":{"name":"wetter","arguments":{"ort":"Köln"}}}]`) {
+		t.Fatal(status, body)
+	}
+	sent, _ := up.Load().(string)
+	for _, w := range []string{`"tool_call_id":"call_1_0"`, `"arguments":"{\"ort\":\"Bonn\"}"`, `"type":"function"`} {
+		if !strings.Contains(sent, w) {
+			t.Errorf("%s fehlt im Upstream %s", w, sent)
+		}
+	}
+}
+
+func TestOllamaToolsStreamingSendOneMessage(t *testing.T) {
+	url, _ := ollamaServer(t)
+	_, body, _ := postJSON(url, "/api/chat", testKey, `{"model":"chat",`+wetterTool+`,"messages":[{"role":"user","content":"Wetter?"}]}`)
+	lines := strings.Split(strings.TrimSpace(body), "\n")
+	if len(lines) != 2 || !strings.Contains(lines[0], `"arguments":{"ort":"Köln"}`) || !strings.Contains(lines[1], `"done":true`) {
+		t.Fatal(body)
+	}
+}
+
+func TestOllamaShowPsEmbeddingsAndRoot(t *testing.T) {
+	url, _ := ollamaServer(t)
+	status, body, _ := postJSON(url, "/api/show", testKey, `{"model":"chat"}`)
+	if status != 200 || !strings.Contains(body, `"capabilities":["completion"]`) || !strings.Contains(body, `"format":"gguf"`) {
+		t.Error(status, body)
+	}
+	_, body, _ = postJSON(url, "/api/show", testKey, `{"name":"local-embedding-gguf"}`)
+	if !strings.Contains(body, `"capabilities":["embedding"]`) {
+		t.Error(body)
+	}
+	if status, _, _ = postJSON(url, "/api/show", testKey, `{"model":"nope"}`); status != 404 {
+		t.Error(status)
+	}
+	if status, _, _ = postJSON(url, "/api/show", "", `{"model":"chat"}`); status != 401 {
+		t.Error("show ohne Schlüssel", status)
+	}
+	if status, body := ollamaGet(t, url, "/api/ps", testKey); status != 200 || !strings.Contains(body, `"expires_at":"2099`) {
+		t.Error(status, body)
+	}
+	if status, _ := ollamaGet(t, url, "/api/ps", ""); status != 401 {
+		t.Error("ps ohne Schlüssel", status)
+	}
+	if status, body, _ := postJSON(url, "/api/embeddings", testKey, `{"model":"local-embedding-gguf","prompt":"a"}`); status != 200 ||
+		!strings.Contains(body, `"embedding":[0.5,0.25]`) {
+		t.Error(status, body)
+	}
+	if status, body := ollamaGet(t, url, "/", ""); status != 200 || body != "Ollama is running" {
+		t.Error(status, body)
+	}
+	req, _ := http.NewRequest("GET", url+"/", nil)
+	req.Header.Set("Accept", "text/html")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if strings.Contains(string(b), "Ollama is running") {
+		t.Error("Browser bekommt das Dashboard")
+	}
+	head, _ := http.Head(url + "/")
+	if head.StatusCode != 200 {
+		t.Error(head.StatusCode)
+	}
+	head.Body.Close()
+}
+
+func TestCapIgnored(t *testing.T) {
+	var many []string
+	for range 20 {
+		many = append(many, "x")
+	}
+	if got := capIgnored(many); len(got) != 17 || got[16] != "+4" {
+		t.Error(got)
+	}
+	if got := capIgnored(many[:16]); len(got) != 16 {
+		t.Error(got)
 	}
 }

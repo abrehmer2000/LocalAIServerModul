@@ -6,13 +6,19 @@ Verhaltensänderungen seit Commit `84cc728` (Stand 01.12.2026). Das Umstellen ei
 
 - **LocalService darf den Agent-Dienst nicht mehr umkonfigurieren**: Die Dienst-ACL vergibt an LocalService nur noch Abfragen und Starten (kein `SERVICE_CHANGE_CONFIG`); sonst hätte die netzexponierte Zentrale `binPath` oder Konto ändern und SYSTEM werden können. Der Agent-Dienst steht fest auf automatischem Start; „Autostart“ ist die Datei `autostart.off` im Datenordner.
 
+## WP4: Ollama-Kompatibilität vervollständigt
+
+- **Neue Pfade**: `POST /api/show` (Details, `general.context_length`, `capabilities` `completion`/`vision`/`embedding`), `GET /api/ps` (bereite Modelle), `POST /api/embeddings` (alte Form mit `prompt`) sowie `GET`/`HEAD /` mit „Ollama is running“ ohne Schlüssel; Browser (`Accept: text/html`) sehen weiter das Dashboard.
+- **`tools` in `/api/chat`**: Werkzeugdefinitionen, `tool_calls` und Werkzeugergebnisse (`role: tool`) werden übersetzt; beim Streaming kommen die Aufrufe wie bei Ollama als eine Nachricht vor dem Abschluss.
+- **Audit**: `ignored_fields` nennt höchstens 16 Namen, der Rest steht als `+N`.
+
 ## WP5: Bilder (Vision)
 
 - **Bildeingabe**: `/v1/chat/completions` (`image_url` als `data:`-URI) und `/v1/messages` (`image`-Block mit Base64-Quelle) nehmen Bilder an; URLs ergeben 400, die Zentrale lädt nichts nach. Liegt neben der Modelldatei eine `mmproj`-GGUF, startet der Agent die Engine mit `--mmproj` und meldet `vision` im Report. Fehlt ein bereiter Knoten mit Projektor, antwortet die Zentrale mit 400 `model_has_no_vision`.
 
 ## Minimale Ollama-API
 
-- **`/api/chat`, `/api/generate`, `/api/embed`, `/api/tags`, `/api/version`**: Übersetzung auf den Chat- und Embedding-Pfad (Schlüssel, Warteschlange, Audit unverändert), Streaming als NDJSON. `images` werden wie Bild-Inhaltsteile behandelt, `tools` ergibt 400; andere `/api/*`-Pfade 404 „In KI-Basis über das Dashboard verwalten“.
+- **`/api/chat`, `/api/generate`, `/api/embed`, `/api/tags`, `/api/version`**: Übersetzung auf den Chat- und Embedding-Pfad (Schlüssel, Warteschlange, Audit unverändert), Streaming als NDJSON. `images` werden wie Bild-Inhaltsteile behandelt; andere `/api/*`-Pfade 404 „In KI-Basis über das Dashboard verwalten“.
 
 ## Loop 4: Tests mit echten Clients (Stand 05.12.2026)
 

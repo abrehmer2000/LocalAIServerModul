@@ -575,7 +575,7 @@ func (g *Gateway) messages(w http.ResponseWriter, r *http.Request) {
 		g.rejectWith(anthropicParamWriter(param), w, e, status, "invalid_request", msg)
 		return
 	}
-	e.Model, e.IgnoredFields = q.model, strings.Join(q.ignored, ",")
+	e.Model, e.IgnoredFields = q.model, strings.Join(capIgnored(q.ignored), ",")
 	if !g.pool.Has(q.model) {
 		g.rejectA(w, e, 404, "model_not_found", g.unknownModelMsg())
 		return

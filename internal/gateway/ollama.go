@@ -1,7 +1,7 @@
 package gateway
 
-// Minimal Ollama API (/api/chat, /api/generate, /api/embed, /api/tags, /api/version): each call is translated into the
-// OpenAI chat or embeddings handler, so keys, fair queue and audit are the same code path.
+// Minimal Ollama API (/api/chat, /api/generate, /api/embed, /api/embeddings, /api/tags, /api/show, /api/ps, /api/version):
+// each call is translated into the OpenAI chat or embeddings handler, so keys, fair queue and audit are the same code path.
 
 import (
 	"bytes"
@@ -9,6 +9,8 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"slices"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -21,9 +23,11 @@ const ollamaManageMsg = "In KI-Basis über das Dashboard verwalten"
 type ollamaRequest struct {
 	Model    string `json:"model"`
 	Messages []struct {
-		Role    string   `json:"role"`
-		Content string   `json:"content"`
-		Images  []string `json:"images"`
+		Role      string           `json:"role"`
+		Content   string           `json:"content"`
+		Images    []string         `json:"images"`
+		ToolName  string           `json:"tool_name"`
+		ToolCalls []ollamaToolCall `json:"tool_calls"`
 	} `json:"messages"`
 	Prompt  string          `json:"prompt"`
 	System  string          `json:"system"`
@@ -46,33 +50,70 @@ type ollamaRequest struct {
 	} `json:"options"`
 }
 
+// ollamaToolCall is a tool call in Ollama's shape: arguments are a JSON object, not a string.
+type ollamaToolCall struct {
+	Function struct {
+		Name      string          `json:"name"`
+		Arguments json.RawMessage `json:"arguments"`
+	} `json:"function"`
+}
+
+type openAIMessage struct {
+	Role       string `json:"role"`
+	Content    any    `json:"content"`
+	ToolCalls  []any  `json:"tool_calls,omitempty"`
+	ToolCallID string `json:"tool_call_id,omitempty"`
+}
+
+// ollamaMessages builds the OpenAI messages; for generate the prompt (and system text) become messages.
+func ollamaMessages(kind string, v *ollamaRequest) []openAIMessage {
+	var msgs []openAIMessage
+	if kind == "generate" {
+		if v.System != "" {
+			msgs = append(msgs, openAIMessage{Role: "system", Content: v.System})
+		}
+		msgs = append(msgs, openAIMessage{Role: "user", Content: ollamaContent(v.Prompt, v.Images)})
+	}
+	// Ollama tool results carry no id: pair each with the oldest unanswered call (preferring the same name).
+	type pending struct{ id, name string }
+	var open []pending
+	for _, m := range v.Messages {
+		out := openAIMessage{Role: m.Role, Content: ollamaContent(m.Content, m.Images)}
+		for _, c := range m.ToolCalls {
+			id := "call_" + strconv.Itoa(len(msgs)) + "_" + strconv.Itoa(len(out.ToolCalls))
+			args := string(c.Function.Arguments)
+			if !json.Valid(c.Function.Arguments) {
+				args = "{}"
+			}
+			open = append(open, pending{id, c.Function.Name})
+			out.ToolCalls = append(out.ToolCalls, map[string]any{"id": id, "type": "function",
+				"function": map[string]string{"name": c.Function.Name, "arguments": args}})
+		}
+		if m.Role == "tool" && len(open) > 0 {
+			i := max(slices.IndexFunc(open, func(p pending) bool { return p.name == m.ToolName }), 0)
+			out.ToolCallID = open[i].id
+			open = slices.Delete(open, i, i+1)
+		}
+		msgs = append(msgs, out)
+	}
+	return msgs
+}
+
 // ollamaBody translates an Ollama request into the OpenAI body for kind (chat, generate or embed).
 func ollamaBody(kind string, raw []byte) (body []byte, model string, err error) {
 	var v ollamaRequest
 	if err = json.Unmarshal(raw, &v); err != nil {
 		return nil, "", badField("body")
 	}
-	if kind == "embed" {
+	switch kind {
+	case "embed":
 		body, _ = marshalRaw(map[string]any{"model": v.Model, "input": v.Input})
 		return body, v.Model, nil
+	case "embeddings": // old form: one prompt
+		body, _ = marshalRaw(map[string]any{"model": v.Model, "input": v.Prompt})
+		return body, v.Model, nil
 	}
-	if t := strings.TrimSpace(string(v.Tools)); t != "" && t != "null" && t != "[]" {
-		return nil, "", &fieldError{param: "tools", msg: "Werkzeugaufrufe nur über /v1/chat/completions"}
-	}
-	type msg struct {
-		Role    string `json:"role"`
-		Content any    `json:"content"`
-	}
-	var msgs []msg
-	if kind == "generate" {
-		if v.System != "" {
-			msgs = append(msgs, msg{"system", v.System})
-		}
-		msgs = append(msgs, msg{"user", ollamaContent(v.Prompt, v.Images)})
-	}
-	for _, m := range v.Messages {
-		msgs = append(msgs, msg{m.Role, ollamaContent(m.Content, m.Images)})
-	}
+	msgs := ollamaMessages(kind, &v)
 	o := v.Options
 	req := map[string]any{"model": v.Model, "messages": msgs, "stream": v.Stream == nil || *v.Stream}
 	set := func(k string, p any, ok bool) {
@@ -80,6 +121,7 @@ func ollamaBody(kind string, raw []byte) (body []byte, model string, err error) 
 			req[k] = p
 		}
 	}
+	set("tools", v.Tools, len(v.Tools) > 0 && string(v.Tools) != "null" && string(v.Tools) != "[]")
 	set("temperature", o.Temperature, o.Temperature != nil)
 	set("top_p", o.TopP, o.TopP != nil)
 	set("top_k", o.TopK, o.TopK != nil)
@@ -129,6 +171,8 @@ type ollamaWriter struct {
 	reason      string
 	prompt      int
 	eval        int
+	calls       []ollamaToolCall // tool calls joined by index; streamed ones are sent once at the end
+	args        []*strings.Builder
 }
 
 func (o *ollamaWriter) Unwrap() http.ResponseWriter { return o.ResponseWriter }
@@ -186,6 +230,48 @@ func (o *ollamaWriter) ollamaLine(content string, done bool) error {
 	return o.line(m)
 }
 
+// toolCallLine sends the collected tool calls as one message, like Ollama does when streaming.
+func (o *ollamaWriter) toolCallLine() error {
+	if len(o.calls) == 0 {
+		return nil
+	}
+	o.fillArgs()
+	return o.line(map[string]any{"model": o.model, "created_at": time.Now().UTC().Format(time.RFC3339Nano), "done": false,
+		"message": map[string]any{"role": "assistant", "content": "", "tool_calls": o.calls}})
+}
+
+// fillArgs turns OpenAI's argument strings into the JSON objects Ollama sends.
+func (o *ollamaWriter) fillArgs() {
+	for i := range o.calls {
+		s := o.args[i].String()
+		o.calls[i].Function.Arguments = json.RawMessage("{}")
+		if json.Valid([]byte(s)) && strings.HasPrefix(strings.TrimSpace(s), "{") {
+			o.calls[i].Function.Arguments = json.RawMessage(s)
+		}
+	}
+}
+
+// openAIToolCall is one tool call (complete in a message, fragment in a stream delta).
+type openAIToolCall struct {
+	Index    int `json:"index"`
+	Function struct {
+		Name      string `json:"name"`
+		Arguments string `json:"arguments"`
+	} `json:"function"`
+}
+
+func (o *ollamaWriter) addToolFragment(c openAIToolCall) {
+	for len(o.calls) <= c.Index && c.Index < 64 {
+		o.calls = append(o.calls, ollamaToolCall{})
+		o.args = append(o.args, &strings.Builder{})
+	}
+	if c.Index >= len(o.calls) {
+		return
+	}
+	o.calls[c.Index].Function.Name += c.Function.Name
+	o.args[c.Index].WriteString(c.Function.Arguments)
+}
+
 func (o *ollamaWriter) line(v any) error {
 	b, _ := json.Marshal(v)
 	_, err := o.ResponseWriter.Write(append(b, '\n'))
@@ -198,9 +284,9 @@ type openAIAnswer struct {
 		Message string `json:"message"`
 	} `json:"error"`
 	Choices []struct {
-		Message      struct{ Content string } `json:"message"`
-		Delta        struct{ Content string } `json:"delta"`
-		FinishReason *string                  `json:"finish_reason"`
+		Message      answerPart `json:"message"`
+		Delta        answerPart `json:"delta"`
+		FinishReason *string    `json:"finish_reason"`
 	} `json:"choices"`
 	Usage *struct {
 		Prompt     int `json:"prompt_tokens"`
@@ -208,8 +294,16 @@ type openAIAnswer struct {
 	} `json:"usage"`
 }
 
+type answerPart struct {
+	Content   string           `json:"content"`
+	ToolCalls []openAIToolCall `json:"tool_calls"`
+}
+
 func (o *ollamaWriter) streamLine(data string) error {
 	if data == "[DONE]" {
+		if err := o.toolCallLine(); err != nil {
+			return err
+		}
 		return o.ollamaLine("", true)
 	}
 	var a openAIAnswer
@@ -224,6 +318,9 @@ func (o *ollamaWriter) streamLine(data string) error {
 	}
 	for _, c := range a.Choices {
 		o.setReason(c.FinishReason)
+		for _, t := range c.Delta.ToolCalls {
+			o.addToolFragment(t)
+		}
 		if c.Delta.Content != "" {
 			if err := o.ollamaLine(c.Delta.Content, false); err != nil {
 				return err
@@ -242,6 +339,34 @@ func (o *ollamaWriter) setReason(r *string) {
 	}
 }
 
+// embedAnswer translates an embeddings answer: all vectors for /api/embed, the first for the old /api/embeddings.
+func (o *ollamaWriter) embedAnswer(usage *struct {
+	Prompt     int `json:"prompt_tokens"`
+	Completion int `json:"completion_tokens"`
+}) map[string]any {
+	var d struct {
+		Data []struct {
+			Embedding json.RawMessage `json:"embedding"`
+		} `json:"data"`
+	}
+	_ = json.Unmarshal(o.buf.Bytes(), &d)
+	vecs := make([]json.RawMessage, 0, len(d.Data))
+	for _, e := range d.Data {
+		vecs = append(vecs, e.Embedding)
+	}
+	if o.kind == "embeddings" {
+		if len(vecs) == 0 {
+			return map[string]any{"embedding": json.RawMessage("[]")}
+		}
+		return map[string]any{"embedding": vecs[0]}
+	}
+	out := map[string]any{"model": o.model, "embeddings": vecs}
+	if usage != nil {
+		out["prompt_eval_count"] = usage.Prompt
+	}
+	return out
+}
+
 // finish writes the translated non-streaming answer or the error; streams are already complete.
 func (o *ollamaWriter) finish() {
 	if o.stream || o.status == 0 {
@@ -258,33 +383,29 @@ func (o *ollamaWriter) finish() {
 			msg = a.Error.Message
 		}
 		out = map[string]any{"error": msg}
-	case o.kind == "embed":
-		var d struct {
-			Data []struct {
-				Embedding json.RawMessage `json:"embedding"`
-			} `json:"data"`
-		}
-		_ = json.Unmarshal(o.buf.Bytes(), &d)
-		vecs := make([]json.RawMessage, 0, len(d.Data))
-		for _, e := range d.Data {
-			vecs = append(vecs, e.Embedding)
-		}
-		out = map[string]any{"model": o.model, "embeddings": vecs}
-		if a.Usage != nil {
-			out["prompt_eval_count"] = a.Usage.Prompt
-		}
+	case o.kind == "embed" || o.kind == "embeddings":
+		out = o.embedAnswer(a.Usage)
 	default:
 		text := ""
 		if len(a.Choices) > 0 {
 			text = a.Choices[0].Message.Content
 			o.setReason(a.Choices[0].FinishReason)
+			for i, t := range a.Choices[0].Message.ToolCalls {
+				t.Index = i
+				o.addToolFragment(t)
+			}
 		}
 		if a.Usage != nil {
 			o.prompt, o.eval = a.Usage.Prompt, a.Usage.Completion
 		}
 		out["model"], out["created_at"] = o.model, time.Now().UTC().Format(time.RFC3339Nano)
 		if o.kind == "chat" {
-			out["message"] = map[string]string{"role": "assistant", "content": text}
+			msg := map[string]any{"role": "assistant", "content": text}
+			if len(o.calls) > 0 {
+				o.fillArgs()
+				msg["tool_calls"] = o.calls
+			}
+			out["message"] = msg
 		} else {
 			out["response"] = text
 		}
@@ -294,10 +415,10 @@ func (o *ollamaWriter) finish() {
 	_ = json.NewEncoder(o.ResponseWriter).Encode(out)
 }
 
-// ollama serves one translated endpoint; kind is chat, generate or embed.
+// ollama serves one translated endpoint; kind is chat, generate, embed or embeddings (old single-prompt form).
 func (g *Gateway) ollama(kind string) http.HandlerFunc {
 	target, handler := "/v1/chat/completions", g.chat
-	if kind == "embed" {
+	if kind == "embed" || kind == "embeddings" {
 		target, handler = pathEmbeddings, g.embeddings
 	}
 	return g.track(func(w http.ResponseWriter, r *http.Request) {
@@ -348,7 +469,94 @@ func (g *Gateway) ollamaVersion(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+// ollamaModels authenticates and audits a model listing like /v1/models; false means an error was already sent.
+func (g *Gateway) ollamaModels(w http.ResponseWriter, r *http.Request) bool {
+	e, ok := g.identify(w, r)
+	if !ok {
+		return false
+	}
+	e.Type, e.Status = "models.listed", 200
+	if err := g.append(e); err != nil {
+		writeJSON(w, 503, map[string]string{"error": "Audit-Speicher nicht verfügbar"})
+		return false
+	}
+	return true
+}
+
+// ollamaShow answers POST /api/show with what clients use to pick features: context length and capabilities.
+func (g *Gateway) ollamaShow(w http.ResponseWriter, r *http.Request) {
+	var v struct{ Model, Name string }
+	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, g.cfg.MaxBodyBytes))
+	if !g.ollamaModels(w, r) {
+		return
+	}
+	if err == nil {
+		err = json.Unmarshal(body, &v)
+	}
+	if v.Model == "" {
+		v.Model = v.Name
+	}
+	if err != nil || !slices.Contains(g.pool.Models(), v.Model) {
+		writeJSON(w, 404, map[string]string{"error": "Modell nicht gefunden"})
+		return
+	}
+	caps := []string{"completion"}
+	switch {
+	case g.pool.IsEmbedding(v.Model):
+		caps = []string{"embedding"}
+	case g.pool.HasVision(v.Model):
+		caps = append(caps, "vision")
+	}
+	info := map[string]any{}
+	for _, s := range g.pool.Snapshot() { // per-slot context: the limit one request can use
+		if s.Model == v.Model && s.CtxPerSlot > 0 {
+			info["general.context_length"] = s.CtxPerSlot
+			break
+		}
+	}
+	writeJSON(w, 200, map[string]any{
+		"modelfile": "", "parameters": "", "template": "", "capabilities": caps, "model_info": info,
+		"details": map[string]any{"format": "gguf", "family": v.Model, "families": []string{v.Model}, "parameter_size": "",
+			"quantization_level": ""},
+	})
+}
+
+// ollamaPs lists the models that can answer now; they never expire from the client's point of view.
+func (g *Gateway) ollamaPs(w http.ResponseWriter, r *http.Request) {
+	if !g.ollamaModels(w, r) {
+		return
+	}
+	models := []map[string]any{}
+	seen := map[string]bool{}
+	for _, s := range g.pool.Snapshot() {
+		if (s.State == "ready" || s.State == "configured") && !seen[s.Model] {
+			seen[s.Model] = true
+			models = append(models, map[string]any{"name": s.Model, "model": s.Model, "size": 0, "digest": "",
+				"details": map[string]string{"format": "gguf"}, "expires_at": "2099-01-01T00:00:00Z", "size_vram": 0})
+		}
+	}
+	writeJSON(w, 200, map[string]any{"models": models})
+}
+
+// ollamaRoot answers the reachability probe of Ollama clients; browsers (Accept: text/html) still get the dashboard.
+// Neither answer contains data, so no key is needed.
+func ollamaRoot(dashboard http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if (r.Method == http.MethodGet || r.Method == http.MethodHead) && !strings.Contains(r.Header.Get("Accept"), "text/html") {
+			w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+			if r.Method == http.MethodGet {
+				_, _ = io.WriteString(w, "Ollama is running")
+			}
+			return
+		}
+		dashboard.ServeHTTP(w, r)
+	})
+}
+
 func (g *Gateway) ollamaRoutes(mux *http.ServeMux) {
+	mux.HandleFunc("POST /api/show", g.ollamaShow)
+	mux.HandleFunc("GET /api/ps", g.ollamaPs)
+	mux.HandleFunc("POST /api/embeddings", g.ollama("embeddings"))
 	mux.HandleFunc("GET /api/version", g.ollamaVersion)
 	mux.HandleFunc("GET /api/tags", g.ollamaTags)
 	mux.HandleFunc("POST /api/chat", g.ollama("chat"))
