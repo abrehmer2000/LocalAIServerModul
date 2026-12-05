@@ -165,7 +165,6 @@ function Test-Inference {
     Assert ($answer.Json.choices[0].message.content) "Antwort ohne Text: $($answer.Text)"
 }
 
-function Service-Text(
 function Show-Diagnostics {
     Write-Host "`n=== Diagnose"
     foreach ($log in $InstallLog, $UninstallLog) {

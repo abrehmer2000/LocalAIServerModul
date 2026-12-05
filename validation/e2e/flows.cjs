@@ -184,7 +184,7 @@ async function checkClientsSnippet(page, stack, key) {
 async function checkNetworkRelease(page) {
   await page.locator('#net-exposed').check();
   await page.locator('#net-hosts input').first().check();
-  await page.locator('#network-panel button[type=submit]').click();
+  await page.locator('#network-panel button[type=submit]').first().click();
   await page.waitForFunction(() => document.getElementById('net-note').textContent.trim() !== '', null, { timeout: 60000 });
   const note = await page.locator('#net-note').innerText();
   assert.match(note, /Gespeichert/, note);
