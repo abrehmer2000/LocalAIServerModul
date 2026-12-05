@@ -96,9 +96,7 @@ KB.register("nodes", (ctx) => {
   function offloadLabel(report) {
     if (!(report.total_layers > 0)) return "";
     const gpu = report.gpu_layers || 0;
-    return gpu > 0
-      ? " (" + gpu + "/" + report.total_layers + " Schichten auf GPU)"
-      : " (keine Schichten auf GPU)";
+    return " (" + gpu + "/" + report.total_layers + " Schichten auf GPU)";
   }
   const gpuChoices = new Map();
   const pendingActions = new Set();
@@ -157,6 +155,14 @@ KB.register("nodes", (ctx) => {
           "Engine: " + (report.engine_version || dash),
         ].join(" · ");
         row.append(detail);
+        // The engine runs but put nothing on the GPU: the node silently works on the CPU.
+        if (report.total_layers > 0 && !(report.gpu_layers > 0)) {
+          const warn = document.createElement("p");
+          warn.className = "scaling-hint";
+          warn.setAttribute("role", "alert");
+          warn.textContent = "läuft auf CPU – 0/" + report.total_layers + " Schichten auf GPU";
+          row.append(warn);
+        }
         byId("nodes").append(row);
       }
   }

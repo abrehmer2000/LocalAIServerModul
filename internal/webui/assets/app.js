@@ -284,8 +284,8 @@ window.KB = {
   }
   byId("disconnect-top").addEventListener("click", clear);
   byId("refresh-top").addEventListener("click", load);
-  // The periodic refresh rebuilds the admin cards; skip it while the user types in a field there.
-  const editing = () => document.activeElement?.matches?.("input:not([type=checkbox]):not([type=radio]), textarea") ?? false;
+  // The periodic refresh rebuilds the admin cards; skip it while the user types in or has focused a field there.
+  const editing = () => document.activeElement?.matches?.("input:not([type=checkbox]):not([type=radio]), textarea, select") ?? false;
   setInterval(() => {
     if (S.apiKey && !document.hidden && !editing()) void load();
   }, 10000);

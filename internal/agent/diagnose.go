@@ -41,13 +41,15 @@ type diagnostics struct {
 	line []byte
 	best int // index into diagRules; len(diagRules) = none
 
-	// onOffload is called once the engine has shown both "offloaded N/M layers to GPU" and a model buffer on a non-CPU
-	// device. The first line alone is not proof: llama.cpp prints it for CPU-only runs too.
+	// onOffload is called once at the end of the engine's startup with the layers it put on the GPU (0 when the
+	// log shows no GPU buffer: llama.cpp prints "offloaded N/M" for CPU-only runs too). It runs outside d.mu.
 	onOffload func(gpu, total int)
 	off       [2]int
 	haveOff   bool
 	gpuBuffer bool
-	fired     bool
+	// ready is set when the engine starts listening. From then on prompts can reach the engine, whose debug
+	// output may echo them, so nothing is matched any more (a prompt must not be able to stop restarts).
+	ready bool
 }
 
 // isGPUBuffer reports a lower-cased "load_tensors:   Vulkan0 model buffer size = ..." line of a non-CPU device.
@@ -80,39 +82,56 @@ func parseOffload(line string) (gpu, total int, ok bool) {
 // newDiagnostics returns a scanner with no match yet.
 func newDiagnostics() *diagnostics { return &diagnostics{best: len(diagRules)} }
 
-// Write scans p for diagnostic fragments and always reports it as fully consumed.
+// Write scans p for diagnostic fragments and always reports it as fully consumed. After startup it only drains.
 func (d *diagnostics) Write(p []byte) (int, error) {
 	d.mu.Lock()
-	defer d.mu.Unlock()
+	if d.ready {
+		d.mu.Unlock()
+		return len(p), nil
+	}
+	fire := false
 	for _, b := range p {
 		if b == '\n' {
-			d.scan()
+			fire = d.scan() || fire
+			if d.ready {
+				break
+			}
 			continue
 		}
 		if len(d.line) < diagMaxLine {
 			d.line = append(d.line, b)
 		}
 	}
+	gpu, total := d.off[0], d.off[1]
+	d.mu.Unlock()
+	if fire && d.onOffload != nil {
+		d.onOffload(gpu, total)
+	}
 	return len(p), nil
 }
 
-func (d *diagnostics) scan() {
+// scan examines one line; it returns true when startup just ended with a known layer count.
+func (d *diagnostics) scan() bool {
 	line := strings.ToLower(string(d.line))
 	d.line = d.line[:0]
 	if g, t, ok := parseOffload(line); ok {
 		d.off, d.haveOff = [2]int{g, t}, true
 	}
 	d.gpuBuffer = d.gpuBuffer || isGPUBuffer(line)
-	if d.onOffload != nil && d.haveOff && d.gpuBuffer && !d.fired {
-		d.fired = true
-		d.onOffload(d.off[0], d.off[1])
-	}
 	for i := 0; i < d.best; i++ {
 		if strings.Contains(line, diagRules[i].fragment) {
 			d.best = i
-			return
+			break
 		}
 	}
+	if strings.Contains(line, "listening on") {
+		d.ready = true
+		if d.haveOff && !d.gpuBuffer {
+			d.off[0] = 0
+		}
+		return d.haveOff
+	}
+	return false
 }
 
 // result returns the report code for the output seen so far and whether retrying is pointless.
@@ -120,7 +139,7 @@ func (d *diagnostics) scan() {
 func (d *diagnostics) result() (code string, deterministic bool) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	if len(d.line) > 0 {
+	if len(d.line) > 0 && !d.ready {
 		d.scan()
 	}
 	if d.best >= len(diagRules) {

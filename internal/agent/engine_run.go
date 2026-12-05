@@ -306,10 +306,12 @@ func (m *ModelManager) aggregate(run *engineRun, gen, planGPU string) {
 		}
 	}
 	m.report.Slots, m.report.CtxPerSlot, m.report.EngineVersion = slots, per, ver
+	// Per-instance values are not summed; the instance with the fewest GPU layers is the one worth showing.
 	m.report.GPULayers, m.report.TotalLayers = 0, 0
 	for _, l := range run.layers {
-		m.report.GPULayers += l[0]
-		m.report.TotalLayers += l[1]
+		if planGPU != "cpu" && l[1] > 0 && (m.report.TotalLayers == 0 || l[0] < m.report.GPULayers) {
+			m.report.GPULayers, m.report.TotalLayers = l[0], l[1]
+		}
 	}
 	if slots == 0 {
 		return
