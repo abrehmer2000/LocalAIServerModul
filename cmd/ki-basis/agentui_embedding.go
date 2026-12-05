@@ -1,8 +1,6 @@
 package main
 
 import (
-	"context"
-	"errors"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -11,52 +9,14 @@ import (
 	"localaiserver/internal/control"
 )
 
-// embeddingRAMReserve is what the chat engine leaves free for the embedding engine (small model, KV cache, buffers).
+// embeddingSlot is the companion's slot (engine port + 16, state in the embedding directory, see agent.SlotStatePath).
+const embeddingSlot = 1
+
+// embeddingRAMReserve is what the chat engine leaves free for the embedding engine until that has planned its real
+// footprint (small model, KV cache, buffers).
 const embeddingRAMReserve = 2 << 30
 
-// companion is the second enrolled node of this machine: it serves the embedding model next to the chat model,
-// so a single machine can run RAG. It has its own identity and engine port; the central sees it as another node.
-type companion struct {
-	cancel context.CancelFunc
-	done   chan struct{}
-	runner *agent.Runner
-}
-
-func (c *companion) stop() {
-	if c.cancel == nil {
-		return
-	}
-	c.cancel()
-	<-c.done
-	c.cancel = nil
-}
-
-func (a *localAgent) embeddingState() string { return filepath.Join(a.dir, "embedding", "agent.json") }
-
-// startEmbedding requires a.mu to be held and the chat runner to be started.
-func (a *localAgent) startEmbedding() error {
-	engineURL, err := agent.OffsetEngineURL(a.settings.Engine, agent.CompanionPortOffset)
-	if err != nil {
-		return err
-	}
-	r, err := agent.New(a.embeddingState(), engineURL)
-	if err != nil {
-		return err
-	}
-	state, err := agent.Load(a.embeddingState())
-	if err != nil || state.Identity.Node.Connection != "outbound" {
-		r.Close()
-		return errors.New("outbound_identity_required")
-	}
-	node := state.Identity.Node
-	r.Manager = agent.NewModelManager(a.settings.Models, a.settings.Binary, engineURL, node.UpstreamModel, node.Capacity,
-		agent.WithRuntimeDir(filepath.Join(a.dir, "runtimes")))
-	r.Manager.ExistingModel = a.settings.EmbeddingModel
-	ctx, cancel := context.WithCancel(a.ctx)
-	a.embed = companion{cancel: cancel, done: make(chan struct{}), runner: r}
-	go runOutbound(ctx, cancel, r, a.embed.done)
-	return nil
-}
+func (a *localAgent) embeddingState() string { return agent.SlotStatePath(a.dir, embeddingSlot) }
 
 type embeddingRequest struct {
 	Bundle control.Bundle `json:"bundle"`

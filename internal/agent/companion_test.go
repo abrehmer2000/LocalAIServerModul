@@ -48,7 +48,7 @@ func portOf(t *testing.T, raw string) string {
 func TestEmbeddingCompanionPlan(t *testing.T) {
 	hw := Hardware{RAMBytes: 16 * testGiB, PhysicalCores: 8, Backend: engine.BackendCPU}
 	chatURL := freeEngineURL(t)
-	embedURL, err := OffsetEngineURL(chatURL, CompanionPortOffset)
+	embedURL, err := OffsetEngineURL(chatURL, SlotPortStep)
 	if err != nil {
 		t.Fatal(err)
 	}

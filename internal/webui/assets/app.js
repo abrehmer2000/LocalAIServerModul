@@ -251,6 +251,8 @@ window.KB = {
       "Modellprozess konnte nicht dauerhaft gestartet werden. Laufzeit und Speicher prüfen.",
     external_engine_running:
       "Der Modellserver-Port ist bereits belegt. Vorhandenen Prozess zunächst lokal beenden.",
+    insufficient_memory_slot:
+      "Nicht genug Arbeitsspeicher für ein weiteres Modell auf diesem Server.",
     invalid_model: "Modellauftrag ungültig.",
     model_not_downloaded: "Modell ist noch nicht heruntergeladen.",
     download_stalled:

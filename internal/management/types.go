@@ -80,23 +80,24 @@ const VisionNoteFailed = "mmproj_failed"
 // Report.Error codes. They are fixed identifiers, never engine or download output, so the
 // dashboard can map each one to an operator action (see the error catalog in the docs).
 const (
-	ErrDownloadFailed        = "download_failed"
-	ErrDownloadStalled       = "download_stalled" // no progress for too long; the download is retried
-	ErrDiskFull              = "disk_full"
-	ErrHashMismatch          = "hash_mismatch"
-	ErrEngineMissing         = "engine_missing"
-	ErrEngineFailed          = "engine_failed"        // crashed repeatedly for an unrecognised reason
-	ErrEngineTooOld          = "engine_too_old"       // llama-server rejected a launch flag
-	ErrEngineOutOfMemory     = "engine_out_of_memory" // model or context did not fit into memory
-	ErrModelLoadFailed       = "model_load_failed"    // llama-server could not load the model file
-	ErrExternalEngineRunning = "external_engine_running"
-	ErrInvalidModel          = "invalid_model"
-	ErrModelNotDownloaded    = "model_not_downloaded"
-	ErrLocalInvalid          = "local_model_invalid"     // Report.LocalError: the chosen file is not a usable GGUF
-	ErrLocalUnreadable       = "local_model_unreadable"  // Report.LocalError: the chosen file cannot be read
-	ErrRuntimeUnsupported    = "runtime_unsupported"     // no official llama.cpp build for this platform/GPU
-	ErrRuntimeDownloadFailed = "runtime_download_failed" // runtime download or unpacking failed
-	ErrRuntimeHashMismatch   = "runtime_hash_mismatch"   // downloaded runtime does not match the pinned SHA-256
+	ErrDownloadFailed         = "download_failed"
+	ErrDownloadStalled        = "download_stalled" // no progress for too long; the download is retried
+	ErrDiskFull               = "disk_full"
+	ErrHashMismatch           = "hash_mismatch"
+	ErrEngineMissing          = "engine_missing"
+	ErrEngineFailed           = "engine_failed"        // crashed repeatedly for an unrecognised reason
+	ErrEngineTooOld           = "engine_too_old"       // llama-server rejected a launch flag
+	ErrEngineOutOfMemory      = "engine_out_of_memory" // model or context did not fit into memory
+	ErrModelLoadFailed        = "model_load_failed"    // llama-server could not load the model file
+	ErrExternalEngineRunning  = "external_engine_running"
+	ErrInsufficientMemorySlot = "insufficient_memory_slot" // another model slot of this server leaves too little memory
+	ErrInvalidModel           = "invalid_model"
+	ErrModelNotDownloaded     = "model_not_downloaded"
+	ErrLocalInvalid           = "local_model_invalid"     // Report.LocalError: the chosen file is not a usable GGUF
+	ErrLocalUnreadable        = "local_model_unreadable"  // Report.LocalError: the chosen file cannot be read
+	ErrRuntimeUnsupported     = "runtime_unsupported"     // no official llama.cpp build for this platform/GPU
+	ErrRuntimeDownloadFailed  = "runtime_download_failed" // runtime download or unpacking failed
+	ErrRuntimeHashMismatch    = "runtime_hash_mismatch"   // downloaded runtime does not match the pinned SHA-256
 )
 
 // AffinityHeader carries the conversation affinity hash (never content) from the gateway to

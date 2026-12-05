@@ -40,72 +40,51 @@ type localAgent struct {
 	token    string
 	cookie   string
 	runner   *agent.Runner
-	embed    companion // optional second node: the embedding model next to the chat model
+	host     *agent.SlotHost // the running slots: 0 = chat model, 1 = embedding companion
 	settings agentSettings
 	ctx      context.Context
 	stop     context.CancelFunc
-	cancel   context.CancelFunc
-	done     chan struct{}
 }
 
 // start requires a.mu to be held, or exclusive access during startup.
 func (a *localAgent) start() error {
-	state := filepath.Join(a.dir, "agent.json")
-	if _, err := os.Stat(state); os.IsNotExist(err) {
+	if _, err := os.Stat(agent.SlotStatePath(a.dir, 0)); os.IsNotExist(err) {
 		return nil
 	}
-	r, err := agent.New(state, a.settings.Engine)
-	if err != nil {
+	host := agent.NewSlotHost(a.dir, a.settings.Engine, a.settings.Binary, a.settings.Models)
+	specs := []agent.SlotSpec{{Index: 0, ExistingModel: a.settings.ExistingModel}}
+	if host.HasState(embeddingSlot) {
+		specs = append(specs, agent.SlotSpec{
+			Index: embeddingSlot, ExistingModel: a.settings.EmbeddingModel, Estimate: agent.MemClaim{RAM: embeddingRAMReserve},
+		})
+	}
+	if err := host.StartAll(a.ctx, specs); err != nil {
 		return err
 	}
-	s, err := agent.Load(state)
-	if err != nil {
-		return err
+	a.host = host
+	a.runner = host.Slot(0).Runner
+	return nil
+}
+
+// embedRunner is the companion's runner or nil.
+func (a *localAgent) embedRunner() *agent.Runner {
+	if a.host == nil {
+		return nil
 	}
-	if s.Identity.Node.Connection != "outbound" {
-		r.Close()
-		return errors.New("outbound_identity_required")
-	}
-	node := s.Identity.Node
-	_, embedErr := os.Stat(a.embeddingState())
-	reserved := uint64(0)
-	if embedErr == nil {
-		reserved = embeddingRAMReserve
-	}
-	r.Manager = agent.NewModelManager(a.settings.Models, a.settings.Binary, a.settings.Engine, node.UpstreamModel, node.Capacity,
-		agent.WithRuntimeDir(filepath.Join(a.dir, "runtimes")), agent.WithReservedRAM(reserved))
-	r.Manager.ExistingModel = a.settings.ExistingModel
-	ctx, cancel := context.WithCancel(a.ctx)
-	a.cancel = cancel
-	a.runner = r
-	a.done = make(chan struct{})
-	go runOutbound(ctx, cancel, r, a.done)
-	if embedErr == nil {
-		return a.startEmbedding()
+	if s := a.host.Slot(embeddingSlot); s != nil {
+		return s.Runner
 	}
 	return nil
 }
 
-func runOutbound(ctx context.Context, cancel context.CancelFunc, r *agent.Runner, done chan struct{}) {
-	defer close(done)
-	heartbeatDone := make(chan struct{})
-	go func() { defer close(heartbeatDone); r.RunHeartbeats(ctx, func(error) {}) }()
-	r.RunOutbound(ctx, func(error) {})
-	cancel()
-	<-heartbeatDone
-	r.Close()
-}
-
-// stopRunner waits for the outbound loop to finish; callers hold a.mu or have exclusive access.
+// stopRunner waits for all slots to finish; callers hold a.mu or have exclusive access.
 func (a *localAgent) stopRunner() {
-	a.embed.stop()
-	if a.cancel == nil {
+	if a.host == nil {
 		return
 	}
-	a.cancel()
-	<-a.done
+	a.host.StopAll()
+	a.host = nil
 	a.runner = nil
-	a.cancel = nil
 }
 
 type agentUIOptions struct {

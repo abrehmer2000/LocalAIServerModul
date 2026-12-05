@@ -26,6 +26,9 @@ func (m *ModelManager) startEngine(ctx context.Context, p management.Plan, path 
 		overrides = embeddingOverrides(overrides)
 	}
 	m.updateStarting(p)
+	if m.ledger != nil {
+		defer m.ledger.Release(m.slot) // an idle slot holds no planned memory
+	}
 	code := ""
 	for ctx.Err() == nil {
 		run, runCtx, ok := m.beginRun(ctx, p, path, overrides)
@@ -90,12 +93,15 @@ func (m *ModelManager) beginRun(
 ) (*engineRun, context.Context, bool) {
 	// The plan is made once per start and used for both the port check and the launch.
 	m.mu.Lock()
-	info := m.hw.Info()
-	if info.RAMBytes > m.reservedRAM {
-		info.RAMBytes -= m.reservedRAM
-	}
+	others := m.othersMemory()
+	info := withoutMemory(m.hw.Info(), others)
 	profs := engine.PlanInstances(info, p.Model.Size, overrides)
 	m.mu.Unlock()
+	claim := planFootprint(profs, p.Model.Size, overrides.Model, info)
+	if others != (MemClaim{}) && claim.exceeds(info) {
+		m.update(p.Generation, stateUpdate{State: management.StateError, Error: management.ErrInsufficientMemorySlot})
+		return nil, nil, false
+	}
 	for i := range profs {
 		profs[i].Embedding = p.Model.Embedding
 		if p.Model.Embedding {
@@ -115,6 +121,9 @@ func (m *ModelManager) beginRun(
 			m.update(p.Generation, stateUpdate{State: management.StateError, Error: management.ErrExternalEngineRunning})
 			return nil, nil, false
 		}
+	}
+	if m.ledger != nil {
+		m.ledger.Plan(m.slot, claim)
 	}
 	runCtx, stopRun := context.WithCancel(ctx)
 	run := &engineRun{
@@ -177,8 +186,8 @@ const (
 	embeddingSlots      = 2
 	embeddingCtxPerSlot = 8192
 	embeddingThreads    = 2
-	// CompanionPortOffset separates the engine ports of a second model on the same agent from the first one's (port + GPU index).
-	CompanionPortOffset = 16
+	// SlotPortStep separates the engine ports of the slots of one agent (slot k uses port + 16k + GPU index).
+	SlotPortStep = 16
 )
 
 // embeddingOverrides applies the embedding limits unless the operator's plan set slots or context itself.
