@@ -189,7 +189,8 @@ async function checkNetworkRelease(page) {
   const note = await page.locator('#net-note').innerText();
   assert.match(note, /Gespeichert/, note);
   // The result block is filled after the note, once the API listener has been rebound.
-  await page.waitForFunction(() => /Erreichbar unter/.test(document.getElementById('net-result').innerText), null, { timeout: 30000 });
+  await page.waitForFunction(() => /Erreichbar unter/.test(document.getElementById('net-result').innerText), null, { timeout: 30000 })
+    .catch(async (e) => { throw new Error(`${e.message}; net-note: ${note}; net-result: ${await page.locator('#net-result').innerText()}`); });
   const [download] = await Promise.all([
     page.waitForEvent('download'),
     page.getByRole('button', { name: 'CA-Zertifikat herunterladen' }).click(),

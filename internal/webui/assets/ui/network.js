@@ -25,6 +25,8 @@ KB.register("network", (ctx) => {
   const result = el("div", "", { id: "net-result" });
   const form = el("form");
   let caPem = "";
+  // A slow GET started before a save must not overwrite the saved view: only the newest answer renders.
+  let latest = 0;
   async function call(payload, path = "network") {
     const response = await fetch("/admin/settings/" + path, {
       method: payload ? "POST" : "GET",
@@ -84,9 +86,10 @@ KB.register("network", (ctx) => {
   }
   async function refresh() {
     const current = S.session;
+    const seq = ++latest;
     try {
       const view = await call();
-      if (current === S.session) render(view);
+      if (current === S.session && seq === latest) render(view);
     } catch (error) {
       if (current === S.session) note.textContent = error.message;
     }
@@ -96,7 +99,9 @@ KB.register("network", (ctx) => {
     apply.disabled = true;
     note.textContent = "";
     try {
-      render(await call({ exposed: exposed.checked, port: Number(port.value) || 0, hosts: selectedHosts() }));
+      const seq = ++latest;
+      const view = await call({ exposed: exposed.checked, port: Number(port.value) || 0, hosts: selectedHosts() });
+      if (seq === latest) render(view);
       note.textContent = "Gespeichert. Hinweis: Firewall des Rechners für den Port öffnen und das CA-Zertifikat auf Clients verteilen.";
     } catch (error) {
       note.textContent = error.message;
@@ -146,11 +151,13 @@ KB.register("network", (ctx) => {
         : "Der zugeordnete Schlüssel ist widerrufen: Anfragen werden mit 401 abgelehnt."
       : "";
   }
+  let latestOllama = 0;
   async function refreshOllama() {
     const current = S.session;
+    const seq = ++latestOllama;
     try {
       const view = await call(undefined, "ollama");
-      if (current === S.session) renderOllama(view);
+      if (current === S.session && seq === latestOllama) renderOllama(view);
     } catch (error) {
       if (current === S.session) ollamaNote.textContent = error.message;
     }
@@ -161,7 +168,9 @@ KB.register("network", (ctx) => {
     ollamaNote.textContent = "";
     const cidrs = ollamaNets.value.split(",").map((n) => n.trim()).filter(Boolean);
     try {
-      renderOllama(await call({ enabled: ollamaOn.checked, cidrs, key_id: ollamaKey.value }, "ollama"));
+      const seq = ++latestOllama;
+      const view = await call({ enabled: ollamaOn.checked, cidrs, key_id: ollamaKey.value }, "ollama");
+      if (seq === latestOllama) renderOllama(view);
     } catch (error) {
       ollamaNote.textContent = error.message;
     }
