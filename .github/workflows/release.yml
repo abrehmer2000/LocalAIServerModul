@@ -76,10 +76,7 @@ jobs:
       - name: Stage documents and build the GUI-subsystem executable
         shell: bash
         run: |
-          mkdir -p work/docs dist
-          python3 scripts/collect_licenses.py --output work/docs/THIRD-PARTY-NOTICES.txt
-          for d in $DOCS; do [ "$d" = THIRD-PARTY-NOTICES.txt ] || cp "$d" work/docs/; done
-          GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -ldflags="-H=windowsgui" -o work/ki-basis.exe ./cmd/ki-basis
+          bash scripts/build_windows_msi.sh stage
           if [ -n "$WINDOWS_SIGN_CERT" ]; then echo "SUFFIX=" >> "$GITHUB_ENV"; else echo "SUFFIX=-unsigned" >> "$GITHUB_ENV"; fi
       - name: Prepare signing certificate
         if: env.WINDOWS_SIGN_CERT != ''
@@ -101,9 +98,7 @@ jobs:
         shell: bash
         run: |
           version="${VERSION#v}"
-          wix build -arch x64 -d "Version=$version" -d Binary=work/ki-basis.exe -d DocsDir=work/docs \
-            -ext WixToolset.UI.wixext -ext WixToolset.Firewall.wixext \
-            packaging/windows/ki-basis.wxs -o "dist/KI-Basis-$version-windows-amd64${SUFFIX}.msi"
+          bash scripts/build_windows_msi.sh msi "$version" "dist/KI-Basis-$version-windows-amd64${SUFFIX}.msi"
       - name: Sign MSI
         if: env.WINDOWS_SIGN_CERT != ''
         shell: pwsh

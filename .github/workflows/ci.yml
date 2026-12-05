@@ -40,6 +40,30 @@ jobs:
           mkdir -p bin
           go build -o bin/ki-basis ./cmd/ki-basis
           python3 scripts/load_test.py --start-gateway bin/ki-basis --concurrency 1,32 --requests-per-level 40 --fail-on-error
+  windows-msi:
+    # Real install of the unsigned MSI as administrator on Windows: services, one-click agent start, autostart, uninstall.
+    if: github.event_name != 'schedule'
+    runs-on: windows-latest
+    timeout-minutes: 25
+    env:
+      DOCS: "README.md BETRIEB.md FEHLERCODES.md UPGRADE.md GLOSSAR.md THIRD-PARTY-NOTICES.txt"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.27.x'
+          cache: true
+      - name: Build MSI (as in release.yml)
+        shell: bash
+        run: |
+          bash scripts/build_windows_msi.sh stage
+          dotnet tool install --global wix --version 5.0.2
+          wix extension add --global WixToolset.UI.wixext/5.0.2
+          wix extension add --global WixToolset.Firewall.wixext/5.0.2
+          bash scripts/build_windows_msi.sh msi 0.0.0 dist/KI-Basis-0.0.0-windows-amd64-unsigned.msi
+      - name: Install, one-click agent, restart, uninstall
+        shell: pwsh
+        run: ./scripts/windows_msi_smoke.ps1 -Msi (Resolve-Path dist/KI-Basis-0.0.0-windows-amd64-unsigned.msi).Path
   e2e:
     env:
       # pinned for push/PR; the weekly run uses latest so new client fields surface early
