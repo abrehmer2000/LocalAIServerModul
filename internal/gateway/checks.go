@@ -10,10 +10,13 @@ import (
 	"strings"
 )
 
-// isEmbeddingModel reports whether alias is a catalog embedding model; unknown aliases count as chat models.
-func isEmbeddingModel(alias string) bool {
-	p, ok := catalog.Lookup(alias)
-	return ok && p.Embedding
+// isEmbeddingModel reports whether alias is a catalog embedding model or served by a node flagged as embedding;
+// unknown aliases count as chat models.
+func (g *Gateway) isEmbeddingModel(alias string) bool {
+	if p, ok := catalog.Lookup(alias); ok && p.Embedding {
+		return true
+	}
+	return g.pool.IsEmbedding(alias)
 }
 
 // requireJSON answers 415 unless the request carries a JSON Content-Type.
@@ -40,13 +43,13 @@ func (g *Gateway) checkModel(w http.ResponseWriter, e event.Event, model string,
 		g.reject(w, e, 404, "model_not_found", g.unknownModelMsg())
 		return false
 	}
-	switch isEmbeddingModel(model) {
+	switch g.isEmbeddingModel(model) {
 	case wantEmbedding:
 		return true
 	case true:
 		g.reject(w, e, 400, "model_is_embedding", "Embedding-Modell: nur über /v1/embeddings nutzbar; für Chat ein anderes Modell wählen")
 	default:
-		names := slices.DeleteFunc(g.pool.Models(), func(m string) bool { return !isEmbeddingModel(m) })
+		names := slices.DeleteFunc(g.pool.Models(), func(m string) bool { return !g.isEmbeddingModel(m) })
 		slices.Sort(names)
 		list := "derzeit ist kein Embedding-Modell bereit"
 		if len(names) > 0 {

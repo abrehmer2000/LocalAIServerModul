@@ -418,14 +418,15 @@ KB.register("setup", (ctx) => {
     return ["127.0.0.1", "localhost", "[::1]"].includes(location.hostname);
   }
   // Starts the agent of this computer and waits until the node reports; returns a message for the user.
-  async function startThisHostAgent(show) {
+  // The start call knows no node, so the caller names the one to wait for; another ready node must not end the wait.
+  async function startThisHostAgent(show, nodeId = S.setupNode) {
     const started = await localAgentRequest("/admin/local-agent/start");
     if (!started.ok) return localAgentErrors[started.code] || "Der Agent konnte nicht gestartet werden.";
     show("Agent wird gestartet …");
     for (let attempt = 0; attempt < 40; attempt++) {
       await new Promise((resolve) => setTimeout(resolve, 1500));
       await load();
-      if (S.latestOverview?.nodes?.some((n) => n.state === "ready")) return "";
+      if (S.latestOverview?.nodes?.some((n) => n.id === nodeId && n.state === "ready")) return "";
     }
     return "Der Agent hat sich noch nicht gemeldet. Bitte in einigen Sekunden erneut versuchen.";
   }

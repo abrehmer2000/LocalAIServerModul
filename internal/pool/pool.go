@@ -47,10 +47,11 @@ type Pool struct {
 	maxPerKey int
 	maxWait   time.Duration
 	aff       *affinityLRU
-	// revoked holds the IDs of keys dropped by DropKey; AcquireWait refuses them, which closes
-	// the race of a request authenticated before the revocation but queued after it. It needs
-	// no persistence: after a restart the key ring no longer knows a revoked key.
-	revoked map[string]struct{}
+	// revoked maps the IDs of keys dropped by DropKey to the drop time; AcquireWait refuses them, which
+	// closes the race of a request authenticated before the revocation but queued after it. Entries
+	// expire after revokedTTL (longer than any request lives before queueing) so the map stays bounded.
+	// It needs no persistence: after a restart the key ring no longer knows a revoked key.
+	revoked map[string]time.Time
 }
 
 // Fallback queue limits used only when SetQueueLimits is given zero values; the real
@@ -98,11 +99,14 @@ const (
 // grant, so raising a grant at runtime needs no new transport; the queue enforces the grant.
 const maxConnsPerNode = 128
 
+// revokedTTL bounds how long a dropped key stays refused; it exceeds the longest body read before queueing.
+const revokedTTL = time.Hour
+
 // New builds a Pool from the static node configs.
 func New(configs []config.Node) (*Pool, error) {
 	p := &Pool{
 		queues:   map[string]*modelQueue{},
-		revoked:  map[string]struct{}{},
+		revoked:  map[string]time.Time{},
 		maxQueue: fallbackMaxQueue,
 		maxWait:  fallbackMaxWait,
 		aff:      newAffinityLRU(affinityCapacity),
@@ -145,6 +149,18 @@ func (p *Pool) Has(model string) bool {
 	defer p.mu.Unlock()
 	for _, n := range p.nodes {
 		if n.Config.Model == model {
+			return true
+		}
+	}
+	return false
+}
+
+// IsEmbedding reports whether a node serving model is configured as embedding server.
+func (p *Pool) IsEmbedding(model string) bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	for _, n := range p.nodes {
+		if n.Config.Model == model && n.Config.Embedding {
 			return true
 		}
 	}

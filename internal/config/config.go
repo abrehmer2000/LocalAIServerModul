@@ -179,6 +179,7 @@ func validateKeys(keys []Key) error {
 func validateNodes(nodes []Node) error {
 	seen := map[string]bool{}
 	revisions := map[string]string{}
+	embedding := map[string]bool{}
 	for _, n := range nodes {
 		if err := validateNode(n); err != nil {
 			return err
@@ -191,6 +192,10 @@ func validateNodes(nodes []Node) error {
 			return errors.New("nodes for one model alias must use the same revision")
 		}
 		revisions[n.Model] = n.Revision
+		if e, ok := embedding[n.Model]; ok && e != n.Embedding {
+			return errors.New("nodes for one model alias must agree on embedding")
+		}
+		embedding[n.Model] = n.Embedding
 	}
 	return nil
 }

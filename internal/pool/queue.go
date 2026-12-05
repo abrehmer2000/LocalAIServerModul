@@ -338,7 +338,13 @@ func (p *Pool) failAllLocked(model string, q *modelQueue, err error) {
 func (p *Pool) DropKey(key string) int {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	p.revoked[key] = struct{}{}
+	now := time.Now()
+	for k, at := range p.revoked {
+		if now.Sub(at) > revokedTTL {
+			delete(p.revoked, k)
+		}
+	}
+	p.revoked[key] = now
 	n := 0
 	for model, q := range p.queues {
 		if q.perKey[key] == 0 {
@@ -462,7 +468,7 @@ func (p *Pool) AcquireWait(ctx context.Context, model string, req Request) (*Nod
 	}
 	allowed := p.authorizedSnapshot(model, "")
 	p.mu.Lock()
-	if _, gone := p.revoked[req.Key]; gone && req.Key != "" {
+	if at, gone := p.revoked[req.Key]; gone && req.Key != "" && time.Since(at) <= revokedTTL {
 		p.mu.Unlock()
 		return nil, nil, ErrKeyRevoked
 	}

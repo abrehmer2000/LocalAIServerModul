@@ -256,7 +256,7 @@ KB.register("nodes", (ctx) => {
         note.setAttribute("role", "status");
         start.addEventListener("click", async () => {
           start.disabled = true;
-          note.textContent = (await ctx.setup.startAgent((text) => (note.textContent = text))) || "";
+          note.textContent = (await ctx.setup.startAgent((text) => (note.textContent = text), device.id)) || "";
           start.disabled = false;
         });
         card.append(start, note);
