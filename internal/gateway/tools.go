@@ -20,8 +20,9 @@ func isNull(raw json.RawMessage) bool {
 	return len(t) == 0 || string(t) == "null"
 }
 
-// validateTextContent accepts a JSON string or an array of {type:"text",text} parts.
-func validateTextContent(raw json.RawMessage) error {
+// validateTextContent accepts a JSON string or an array of {type:"text",text} parts; with images non-nil it also
+// accepts image_url parts and sets *images.
+func validateTextContent(raw json.RawMessage, images *bool) error {
 	t := bytes.TrimSpace(raw)
 	if len(t) > 0 && t[0] == '"' {
 		var s string
@@ -39,7 +40,15 @@ func validateTextContent(raw json.RawMessage) error {
 		// the type is read first: image parts carry fields the strict decode below rejects
 		_ = json.Unmarshal(p, &part)
 		if part.Type == "image_url" || part.Type == "image" {
-			return &fieldError{param: fmt.Sprintf("content[%d]", j), msg: "Bilder werden noch nicht unterstützt"}
+			param := fmt.Sprintf("content[%d]", j)
+			if images == nil || part.Type == "image" {
+				return &fieldError{param: param, msg: "Bilder sind hier nicht erlaubt"}
+			}
+			if err := validImagePart(p); err != nil {
+				return &fieldError{param: param, msg: err.Error()}
+			}
+			*images = true
+			continue
 		}
 		d := json.NewDecoder(bytes.NewReader(p))
 		d.DisallowUnknownFields()
@@ -54,7 +63,7 @@ func validateTextContent(raw json.RawMessage) error {
 }
 
 // validateChatMessage checks one OpenAI chat message including tool roles.
-func validateChatMessage(raw json.RawMessage) error {
+func validateChatMessage(raw json.RawMessage, images *bool) error {
 	var m struct {
 		Role       string          `json:"role"`
 		Content    json.RawMessage `json:"content"`
@@ -79,7 +88,7 @@ func validateChatMessage(raw json.RawMessage) error {
 		if isNull(m.Content) {
 			return errors.New("tool content required")
 		}
-		return validateTextContent(m.Content)
+		return validateTextContent(m.Content, nil)
 	case "assistant":
 		if m.ToolCallID != "" {
 			return errors.New("invalid assistant message")
@@ -97,7 +106,10 @@ func validateChatMessage(raw json.RawMessage) error {
 	default:
 		return errors.New("unsupported message role")
 	}
-	return validateTextContent(m.Content)
+	if m.Role != "user" {
+		images = nil
+	}
+	return validateTextContent(m.Content, images)
 }
 
 func validateToolCalls(raw json.RawMessage) error {

@@ -223,6 +223,7 @@ func (g *Gateway) models(w http.ResponseWriter, r *http.Request) {
 }
 
 type chatRequest struct {
+	hasImages           bool              // set by validation; never marshalled
 	Model               string            `json:"model"`
 	Messages            []json.RawMessage `json:"messages"`
 	Stream              bool              `json:"stream,omitempty"`
@@ -318,7 +319,7 @@ func decodeRequest(w http.ResponseWriter, r *http.Request, c config.Config) (v c
 		return v, nil, &fieldError{param: "messages", msg: "Erwartet 1 bis 1024 Nachrichten"}
 	}
 	for i, raw := range v.Messages {
-		if err := validateChatMessage(raw); err != nil {
+		if err := validateChatMessage(raw, &v.hasImages); err != nil {
 			return v, nil, scopeField(err, fmt.Sprintf("messages[%d]", i))
 		}
 	}
@@ -378,6 +379,9 @@ func (g *Gateway) chat(w http.ResponseWriter, r *http.Request) {
 	e.Model = v.Model
 	e.IgnoredFields = strings.Join(ignored, ",")
 	if !g.checkUser(w, e, v.User) || !g.checkModel(w, e, v.Model, false) {
+		return
+	}
+	if v.hasImages && !g.checkVision(w, e, v.Model, false) {
 		return
 	}
 	// Do not disclose the customer identity to the inference engine.

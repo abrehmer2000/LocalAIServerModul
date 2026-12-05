@@ -2,6 +2,9 @@ package agent
 
 import (
 	"log/slog"
+	"os"
+	"path/filepath"
+	"strings"
 
 	"localaiserver/internal/engine"
 	"localaiserver/internal/gguf"
@@ -26,6 +29,26 @@ func embeddingPooling(path string) string {
 		return ""
 	}
 	return "mean"
+}
+
+// findMMProj returns a multimodal projector GGUF (file name contains "mmproj") next to the model, or "".
+// The operator places it there on purpose, so no hash is pinned.
+func findMMProj(modelPath string) string {
+	if modelPath == "" {
+		return ""
+	}
+	dir := filepath.Dir(modelPath)
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return ""
+	}
+	for _, e := range entries {
+		n := strings.ToLower(e.Name())
+		if !e.IsDir() && strings.Contains(n, "mmproj") && strings.HasSuffix(n, ".gguf") {
+			return filepath.Join(dir, e.Name())
+		}
+	}
+	return ""
 }
 
 func modelMetaFrom(md gguf.Metadata) *engine.ModelMeta {

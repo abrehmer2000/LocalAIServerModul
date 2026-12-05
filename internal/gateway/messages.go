@@ -141,6 +141,7 @@ func bearerOrAPIKey(r *http.Request) string {
 // Allowed keys per content block type; cache_control is accepted (and ignored by the engine).
 var anthropicBlockKeys = map[string][]string{
 	"text":        {"type", "text", "cache_control"},
+	"image":       {"type", "source", "cache_control"},
 	"tool_use":    {"type", "id", "name", "input", "cache_control"},
 	"tool_result": {"type", "tool_use_id", "content", "is_error", "cache_control"},
 	// Accepted in assistant messages only (Claude Code echoes them back on later turns) and
@@ -155,7 +156,7 @@ const maxContentDepth = 3
 var errEmptyAfterThinking = errors.New("message holds only thinking blocks")
 
 // validAnthropicContent validates a string or block array recursively. tool_result.content is
-// limited to text blocks; image/document blocks are rejected at every level.
+// limited to text blocks; image/document blocks are rejected there.
 func validAnthropicContent(raw json.RawMessage, allowed map[string]bool, depth int) error {
 	t := bytes.TrimSpace(raw)
 	if len(t) > 0 && t[0] == '"' {
@@ -177,7 +178,7 @@ func validAnthropicContent(raw json.RawMessage, allowed map[string]bool, depth i
 func validAnthropicBlock(b map[string]json.RawMessage, allowed map[string]bool, depth int) error {
 	var typ string
 	if json.Unmarshal(b["type"], &typ) != nil || !allowed[typ] {
-		return errors.New("unsupported content block type (only text, tool_use, tool_result)")
+		return errors.New("unsupported content block type (only text, image, tool_use, tool_result)")
 	}
 	for k := range b {
 		if !slices.Contains(anthropicBlockKeys[typ], k) {
@@ -198,6 +199,8 @@ func validBlockFields(typ string, b map[string]json.RawMessage, depth int) error
 		if json.Unmarshal(b["text"], &s) != nil {
 			return errors.New("text block needs string text")
 		}
+	case "image":
+		return validAnthropicImage(b)
 	case "thinking":
 		var s string
 		if json.Unmarshal(b["thinking"], &s) != nil {
@@ -257,6 +260,7 @@ type aBlock struct {
 	Thinking     *string         `json:"thinking,omitempty"`
 	Signature    *string         `json:"signature,omitempty"`
 	Data         *string         `json:"data,omitempty"`
+	Source       json.RawMessage `json:"source,omitempty"`
 }
 
 type aTool struct {
@@ -332,10 +336,11 @@ func nameOf(raw json.RawMessage) string {
 }
 
 type anthropicReq struct {
-	model   string
-	stream  bool
-	fields  map[string]json.RawMessage
-	ignored []string // dropped top-level field names for the audit, never values
+	model     string
+	stream    bool
+	fields    map[string]json.RawMessage
+	hasImages bool
+	ignored   []string // dropped top-level field names for the audit, never values
 }
 
 // decodeAnthropic parses and validates a /v1/messages body; errors are never echoed to clients.
@@ -415,6 +420,7 @@ func (q *anthropicReq) checkMessages() error {
 			return badField(fmt.Sprintf("messages[%d]", i))
 		}
 		m.Content = c
+		q.hasImages = q.hasImages || hasImageBlock(c)
 		kept = append(kept, m)
 	}
 	if len(kept) == 0 {
@@ -454,6 +460,9 @@ func rebuildMessage(m aMessage) (json.RawMessage, error) {
 		return nil, errors.New("role must be user or assistant")
 	}
 	allowed := map[string]bool{"text": true, "tool_use": true, "tool_result": true}
+	if m.Role == "user" {
+		allowed["image"] = true
+	}
 	if m.Role == "assistant" {
 		allowed["thinking"], allowed["redacted_thinking"] = true, true
 	}
@@ -569,6 +578,9 @@ func (g *Gateway) messages(w http.ResponseWriter, r *http.Request) {
 	e.Model, e.IgnoredFields = q.model, strings.Join(q.ignored, ",")
 	if !g.pool.Has(q.model) {
 		g.rejectA(w, e, 404, "model_not_found", g.unknownModelMsg())
+		return
+	}
+	if q.hasImages && !g.checkVision(w, e, q.model, true) {
 		return
 	}
 	g.forward(w, r, e, start, q.model, q.stream, func(upstream string) []byte {

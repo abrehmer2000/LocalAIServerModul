@@ -22,7 +22,7 @@ func TestChatErrorsAreGermanAndNameTheField(t *testing.T) {
 		{"json kaputt", "{\"model\":\n  \"chat\" SECRET", "invalid_request", "", "JSON nicht lesbar (Zeile 2,", 400},
 		{"json abgeschnitten", `{"model":`, "invalid_request", "", "JSON nicht lesbar", 400},
 		{"bild", msg(`[{"type":"text","text":"a"},{"type":"image_url","image_url":{"url":"X"}}]`) + `}`,
-			"invalid_request", "messages[0].content[1]", "Bilder werden noch nicht unterstützt", 400},
+			"invalid_request", "messages[0].content[1]", "lädt keine URLs", 400},
 		{"unbekanntes modell", `{"model":"nope","messages":[{"role":"user","content":"x"}]}`, "model_not_found", "", "bereit: chat", 404},
 	} {
 		t.Run(c.name, func(t *testing.T) {

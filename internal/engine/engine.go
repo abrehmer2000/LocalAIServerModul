@@ -33,6 +33,7 @@ type Profile struct {
 	// reusing KV chunks of shifted prompt prefixes. 0 = default 256; negative = disabled.
 	CacheReuse int
 
+	MMProj    string // --mmproj: multimodal projector file; enables image input
 	Embedding bool   // --embeddings: serve /v1/embeddings only
 	Pooling   string // --pooling for embeddings; "" = the model default
 
@@ -137,6 +138,9 @@ func Args(p Profile, model, alias, host, port string) []string {
 			a = append(a, "--pooling", p.Pooling)
 		}
 		return append(a, "--metrics")
+	}
+	if p.MMProj != "" {
+		a = append(a, "--mmproj", p.MMProj)
 	}
 	return append(a, "--jinja", "--metrics")
 }

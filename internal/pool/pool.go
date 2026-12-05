@@ -27,6 +27,7 @@ type Node struct {
 	leaseUntil  time.Time
 	authorized  func() Auth
 	ctxPerSlot  int     // 0 = unknown
+	vision      bool    // the node reported a multimodal projector
 	grant       int     // administrator-granted capacity of a dynamic node; 0 = no clamp
 	tps         float64 // EWMA of generation tokens/s; 0 = unknown
 	// Health of statically configured nodes: after unhealthyAfter consecutive failures the
@@ -161,6 +162,29 @@ func (p *Pool) IsEmbedding(model string) bool {
 	defer p.mu.Unlock()
 	for _, n := range p.nodes {
 		if n.Config.Model == model && n.Config.Embedding {
+			return true
+		}
+	}
+	return false
+}
+
+// SetVision records whether a dynamic node can take image input (its agent found a projector).
+func (p *Pool) SetVision(id string, vision bool) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	for _, n := range p.nodes {
+		if n.Config.ID == id {
+			n.vision = vision
+		}
+	}
+}
+
+// HasVision reports whether a ready node serving model can take image input.
+func (p *Pool) HasVision(model string) bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	for _, n := range p.nodes {
+		if n.Config.Model == model && n.vision && n.dynamic && n.ready && time.Now().Before(n.leaseUntil) {
 			return true
 		}
 	}

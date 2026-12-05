@@ -23,6 +23,7 @@ Zwei Gruppen: Fehler, die API-Clients vom Gateway erhalten, und Fehlercodes, die
 | 400 | `user_mismatch` | Chat, Completions: das Body-Feld `user` weicht vom gesetzten `X-User-ID` ab. | Feld `user` weglassen oder identisch setzen. |
 | 404 | `model_not_found` | Der Modellalias existiert nicht (weder statisch noch von einem Agenten). | Die Meldung nennt bis zu 10 bereite Modelle (nur für angemeldete Aufrufer); sonst `GET /v1/models` prüfen und Alias abgleichen. |
 | 400 | `model_not_embedding` | `/v1/embeddings` auf ein Modell, das kein Embedding-Modell ist. | Die Meldung nennt die bereiten Embedding-Modelle (z. B. `local-embedding-gguf`). |
+| 400 | `model_has_no_vision` | Bild in der Anfrage, aber kein bereiter Server dieses Modells hat eine Projektor-Datei. | Ein Modell mit `mmproj`-Datei neben der Modelldatei verwenden (README, Abschnitt Bilder); der Agent meldet dann „vision“. |
 | 400 | `model_is_embedding` | Chat oder Completions auf ein Embedding-Modell. | Ein Chat-Modell wählen; Embedding-Modelle nur über `/v1/embeddings`. |
 | 401 | `key_revoked` | Der Schlüssel wurde widerrufen, während die Anfrage in der Warteschlange wartete. Bereits laufende Antworten laufen zu Ende. | Neuen Schlüssel verwenden. Audit: `request.rejected`, Ergebnis `key_revoked`. |
 | 404 | `not_found` | Unbekannter Endpunkt. | Nur die dokumentierten Endpunkte verwenden. |

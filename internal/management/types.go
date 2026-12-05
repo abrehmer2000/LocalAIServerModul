@@ -57,6 +57,7 @@ type Report struct {
 	RAMBytes      uint64 `json:"ram_bytes,omitempty"`      // total system memory, 0 = unknown
 	Constrained   bool   `json:"constrained,omitempty"`    // memory is tight for this model; profile was reduced
 	Instances     int    `json:"instances,omitempty"`      // engine processes behind this node (e.g. one per GPU)
+	Vision        bool   `json:"vision,omitempty"`         // the engine runs with a multimodal projector (image input)
 
 	// The operator-chosen local GGUF file, measured on the agent; the central pins it only after operator approval.
 	LocalName    string `json:"local_name,omitempty"`    // base file name
