@@ -17,6 +17,17 @@ func TestAgentCommandDetaches(t *testing.T) {
 	}
 }
 
+func TestOrderAgentDirsWindows(t *testing.T) {
+	t.Parallel()
+	got := orderAgentDirs("windows", `C:\Users\u\AppData\Roaming`, true)
+	if got[0] != windowsAgentDir() || len(got) != 2 {
+		t.Fatalf("service order = %v", got)
+	}
+	if got = orderAgentDirs("windows", `C:\Users\u\AppData\Roaming`, false); len(got) != 1 || got[0] == windowsAgentDir() {
+		t.Fatalf("no-service order = %v", got)
+	}
+}
+
 func TestOrderAgentDirs(t *testing.T) {
 	t.Parallel()
 	got := orderAgentDirs("linux", "/home/u/.config", true)

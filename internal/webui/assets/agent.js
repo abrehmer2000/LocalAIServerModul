@@ -335,7 +335,7 @@
       try {
         await api("/setup/autostart", { enabled });
         $("autostart-result").textContent = enabled
-          ? "Autostart bei Benutzeranmeldung eingerichtet."
+          ? "Autostart eingerichtet."
           : "Autostart entfernt.";
       } catch (error) {
         $("autostart-result").textContent = error.message;

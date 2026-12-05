@@ -6,6 +6,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"time"
 )
 
@@ -31,6 +32,10 @@ func orderAgentDirs(goos, userConfig string, packaged bool) []string {
 		dirs = append(dirs, filepath.Join(userConfig, "KI-Basis", "agent"))
 	}
 	switch goos {
+	case "windows":
+		if packaged {
+			return append([]string{windowsAgentDir()}, dirs...)
+		}
 	case "linux":
 		if packaged {
 			return append([]string{packagedAgentDir}, dirs...)
@@ -42,8 +47,20 @@ func orderAgentDirs(goos, userConfig string, packaged bool) []string {
 	return dirs
 }
 
-// packagedService reports whether this process is the packaged systemd service, whose agent is a separate unit.
+// windowsAgentDir is the data folder of the MSI's agent service.
+func windowsAgentDir() string {
+	base := strings.TrimRight(os.Getenv("ProgramData"), `\`)
+	if base == "" {
+		base = `C:\ProgramData`
+	}
+	return base + `\KI-Basis\Agent`
+}
+
+// packagedService reports whether the agent is a separate installed service (systemd unit or Windows service).
 func packagedService() bool {
+	if runtime.GOOS == "windows" {
+		return windowsAgentServiceExists()
+	}
 	if runtime.GOOS != "linux" || os.Getenv("INVOCATION_ID") == "" {
 		return false
 	}
@@ -55,7 +72,7 @@ func packagedService() bool {
 	return false
 }
 
-// spawnAgent starts the agent of this host: the packaged unit under systemd, else a detached child.
+// spawnAgent starts the agent of this host: the installed service if there is one, else a detached child.
 func spawnAgent(dir string) error {
 	if os.Getenv(agentDirEnv) == "" && packagedService() {
 		return startPackagedAgent()
@@ -85,6 +102,9 @@ func agentCommand(exe, dir string, explicitDir bool) *exec.Cmd {
 
 // startPackagedAgent asks systemd (polkit rule for user ki-basis) to start the agent unit in its own cgroup.
 func startPackagedAgent() error {
+	if runtime.GOOS == "windows" {
+		return startWindowsAgentService()
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), systemctlTimeout)
 	defer cancel()
 	return exec.CommandContext(ctx, "systemctl", "start", packagedAgentUnit).Run()
