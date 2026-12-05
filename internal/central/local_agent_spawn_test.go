@@ -28,6 +28,18 @@ func TestOrderAgentDirsWindows(t *testing.T) {
 	}
 }
 
+func TestOrderAgentDirsDarwin(t *testing.T) {
+	t.Parallel()
+	user := "/Users/u/Library/Application Support"
+	got := orderAgentDirs("darwin", user, true)
+	if got[0] != macAgentDir || len(got) != 2 {
+		t.Fatalf("service order = %v", got)
+	}
+	if got = orderAgentDirs("darwin", user, false); got[0] == macAgentDir || got[len(got)-1] != macAgentDir {
+		t.Fatalf("user order = %v", got)
+	}
+}
+
 func TestOrderAgentDirs(t *testing.T) {
 	t.Parallel()
 	got := orderAgentDirs("linux", "/home/u/.config", true)
