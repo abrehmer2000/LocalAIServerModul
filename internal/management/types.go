@@ -59,6 +59,9 @@ type Report struct {
 	Instances     int    `json:"instances,omitempty"`      // engine processes behind this node (e.g. one per GPU)
 	Vision        bool   `json:"vision,omitempty"`         // the engine runs with a multimodal projector (image input)
 
+	// ReceivedAt is stamped by the central when the report arrives (Unix ms); it proves a heartbeat is fresh.
+	ReceivedAt int64 `json:"received_at,omitempty"`
+
 	// The operator-chosen local GGUF file, measured on the agent; the central pins it only after operator approval.
 	LocalName    string `json:"local_name,omitempty"`    // base file name
 	LocalSize    int64  `json:"local_size,omitempty"`    // bytes

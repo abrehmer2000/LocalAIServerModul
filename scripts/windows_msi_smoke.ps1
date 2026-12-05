@@ -1,8 +1,10 @@
 # Installs the MSI on a real Windows machine and walks the one-click path without a browser:
-# install -> "Diesen Rechner verwenden" (the dashboard's own routes) -> restart -> autostart off -> uninstall.
-# Needs administrator rights and PowerShell 7. Usage: windows_msi_smoke.ps1 -Msi dist\KI-Basis-0.0.0-windows-amd64-unsigned.msi
+# install -> boot-like start while unconnected -> "Diesen Rechner verwenden" (the dashboard's own routes) -> restart ->
+# autostart off -> on-demand start -> real inference through the gateway -> uninstall.
+# Needs administrator rights and PowerShell 7. Usage: windows_msi_smoke.ps1 -Msi <msi> [-Model <tiny .gguf>]
+# Without -Model the inference part is skipped (it downloads the llama.cpp runtime from the allowlist).
 #Requires -Version 7
-param([Parameter(Mandatory = $true)][string]$Msi)
+param([Parameter(Mandatory = $true)][string]$Msi, [string]$Model)
 $ErrorActionPreference = 'Stop'
 
 $Zentrale = 'KI-Basis-Zentrale'
@@ -13,6 +15,8 @@ $AgentDir = Join-Path $DataRoot 'Agent'
 $Dashboard = 'http://127.0.0.1:3000' # loopback dashboard port; it forwards /admin/ to the API like the browser does
 $Gateway = 'https://127.0.0.1:8443'  # must match the gateway certificate (issued for 127.0.0.1)
 $NodeId = 'ci-node'
+$ModelDir = Join-Path $env:ProgramData 'KI-Basis-CI' # outside the install folders, readable by the service account
+$CaThumbprint = $null
 $TestStart = Get-Date
 $InstallLog = Join-Path $env:TEMP 'ki-basis-install.log'
 $UninstallLog = Join-Path $env:TEMP 'ki-basis-uninstall.log'
@@ -71,6 +75,22 @@ function Invoke-AgentSetup([string]$Method, [string]$Path, $Body) {
     Invoke-Api $Method "$($session.url)$Path" @{ 'X-Setup-Token' = $session.token } $json
 }
 
+# Log position before a step, so Wait-LogLine only accepts lines written afterwards.
+function Get-LogEnd([string]$File) { if (Test-Path $File) { (Get-Item $File).Length } else { 0 } }
+
+# Text the log gained since $From; the service keeps the file open, so open it shared.
+function Read-LogSince([string]$File, [long]$From) {
+    $stream = [IO.File]::Open($File, 'Open', 'Read', 'ReadWrite,Delete')
+    try {
+        $null = $stream.Seek($From, 'Begin')
+        [IO.StreamReader]::new($stream).ReadToEnd()
+    } finally { $stream.Dispose() }
+}
+
+function Wait-LogLine([string]$File, [long]$From, [string]$Pattern, [string]$What, [int]$Seconds = 30) {
+    Wait-Until { (Read-LogSince $File $From) -match $Pattern } $What $Seconds | Out-Null
+}
+
 function Service-Text([string]$Verb, [string]$Name) { (& sc.exe $Verb $Name) -join "`n" }
 
 function Get-ServiceState([string]$Name) { (Get-Service $Name -ErrorAction SilentlyContinue).Status }
@@ -83,13 +103,69 @@ function Test-AgentConnected {
 
 # What a node-less heartbeat proves: the Zentrale only stores a report (with the agent's OS) after the agent's
 # mutual-TLS heartbeat arrived. No model is needed for that, so this is the honest "connected" condition here.
-function Test-NodeReported {
-    $r = Invoke-Admin 'GET' '/admin/overview' $null
-    if ($r.Status -ne 200) { return $false }
-    $device = $r.Json.devices | Where-Object { $_.id -eq $NodeId }
-    [bool]($device -and -not $device.revoked -and $device.report.os)
+function Get-Overview { $r = Invoke-Admin 'GET' '/admin/overview' $null; if ($r.Status -eq 200) { $r.Json } }
+
+function Get-NodeDevice { (Get-Overview).devices | Where-Object { $_.id -eq $NodeId -and -not $_.revoked } }
+
+# $After is the received_at (Unix ms) of an earlier report: only a heartbeat that arrived later counts as fresh.
+function Test-NodeReported([long]$After = 0) {
+    $device = Get-NodeDevice
+    [bool]($device -and $device.report.os -and [long]$device.report.received_at -gt $After)
 }
 
+function Assert-NoServiceFailures {
+    $failures = Get-WinEvent -FilterHashtable @{
+        LogName = 'System'; ProviderName = 'Service Control Manager'; Level = 1, 2; StartTime = $TestStart
+    } -ErrorAction SilentlyContinue | Where-Object { $_.Message -match 'KI-Basis' }
+    Assert (-not $failures) "Dienstfehler im Ereignisprotokoll:`n$($failures | ForEach-Object Message)"
+}
+
+# The service ended itself: stopped with exit code 0, which keeps the SCM from reporting an error.
+function Assert-CleanExit([string]$Name) {
+    $query = Service-Text 'queryex' $Name
+    Assert ($query -match 'STATE\s*:\s*1\s+STOPPED') "$Name ist nicht gestoppt:`n$query"
+    Assert ($query -match 'WIN32_EXIT_CODE\s*:\s*0\b') "Exit-Code des Dienstes $Name ist nicht 0:`n$query"
+    Assert ($query -match 'SERVICE_EXIT_CODE\s*:\s*0\b') "Dienst-Exit-Code von $Name ist nicht 0:`n$query"
+    Assert-NoServiceFailures
+}
+
+# The gateway certificate is signed by the installation CA; trust it machine-wide only for this run (removed in finally).
+function Trust-GatewayCa {
+    $file = Join-Path $ZentraleDir 'pki\ca.crt'
+    Assert (Test-Path $file) "CA-Zertifikat fehlt: $file"
+    $script:CaThumbprint = (Import-Certificate -FilePath $file -CertStoreLocation Cert:\LocalMachine\Root).Thumbprint
+}
+
+function Install-TestModel {
+    $null = New-Item -ItemType Directory -Force $ModelDir
+    $target = Join-Path $ModelDir 'test-model.gguf'
+    Copy-Item $Model $target -Force
+    # Must exist before the first service start: the agent reads settings.json only at startup. No binary is set,
+    # so the agent fetches the llama.cpp runtime from its allowlist.
+    $null = New-Item -ItemType Directory -Force $AgentDir
+    $settings = @{ engine = 'http://127.0.0.1:8082'; models = (Join-Path $AgentDir 'models'); existing_model = $target }
+    [IO.File]::WriteAllText((Join-Path $AgentDir 'settings.json'), ($settings | ConvertTo-Json -Compress), [Text.UTF8Encoding]::new($false))
+}
+
+# Real inference like the dashboard's setup: approve the agent's own file by SHA-256, start it, ask through the gateway.
+function Test-Inference {
+    $device = Wait-Until { $d = Get-NodeDevice; if ($d.report.local_sha256) { $d } } 'Agent meldet die SHA-256 der Modelldatei' 120
+    $plan = @{ action = 'start'; gpu = 'cpu'; approve_sha256 = $device.report.local_sha256 }
+    $start = Invoke-Admin 'POST' "/admin/nodes/$NodeId/action" $plan
+    Assert ($start.Status -eq 202) "Modell starten: HTTP $($start.Status) $($start.Text)"
+    # Runtime download (GitHub), checksum, engine start: generous limit.
+    Wait-Until { (Get-Overview).nodes | Where-Object { $_.id -eq $NodeId -and $_.state -eq 'ready' } } 'Knoten ist bereit' 900 | Out-Null
+    $key = (Invoke-Admin 'POST' '/admin/keys' @{ owner = 'ci-smoke' }).Json.key
+    Assert ($key -like 'kb_*') 'API-Schlüssel wurde nicht erzeugt'
+    Trust-GatewayCa
+    $chat = @{ model = 'local-gguf'; max_tokens = 8; messages = @(@{ role = 'user'; content = 'Once upon a time' }) }
+    $headers = @{ Authorization = "Bearer $key" }
+    $answer = Invoke-Api 'POST' "$Gateway/v1/chat/completions" $headers ($chat | ConvertTo-Json -Depth 5 -Compress)
+    Assert ($answer.Status -eq 200) "chat/completions: HTTP $($answer.Status) $($answer.Text)"
+    Assert ($answer.Json.choices[0].message.content) "Antwort ohne Text: $($answer.Text)"
+}
+
+function Service-Text(
 function Show-Diagnostics {
     Write-Host "`n=== Diagnose"
     foreach ($log in $InstallLog, $UninstallLog) {
@@ -129,11 +205,21 @@ try {
     $script:AdminKey = Read-AdminKey
     Assert ((Invoke-Admin 'GET' '/admin/overview' $null).Status -eq 200) 'Admin-Schlüssel wird von der Zentrale abgelehnt'
 
+    Step 'Start wie beim Boot, noch nicht verbunden: Dienst beendet sich sauber'
+    $agentLog = Join-Path $AgentDir 'service.log'
+    $logPos = Get-LogEnd $agentLog
+    & sc.exe start $Agent | Out-Null # no argument, like the machine boot; sc.exe's own result is not the verdict
+    Wait-LogLine $agentLog $logPos 'noch nicht verbunden' 'service.log enthält die Abbruchzeile (nicht verbunden)'
+    Wait-Until { (Get-ServiceState $Agent) -eq 'Stopped' } "$Agent beendet sich ohne Verbindung" 30
+    Assert-CleanExit $Agent
+
+    if ($Model) { Install-TestModel }
     Step '"Diesen Rechner verwenden": Agent-Dienst starten und anmelden'
     $start = Invoke-Admin 'POST' '/admin/local-agent/start' $null
     Assert ($start.Status -in 200, 202) "local-agent/start: HTTP $($start.Status) $($start.Text)"
     # Like the dashboard: retry the enrollment until the freshly started service answers.
     $enroll = @{ id = $NodeId; gateway = $Gateway; capacity = 1 }
+    if ($Model) { $enroll.model = 'local-gguf' }
     $result = Wait-Until {
         $r = Invoke-Admin 'POST' '/admin/local-agent' $enroll
         if ($r.Status -eq 409 -and $r.Text -match 'local_agent_unavailable') { return $false }
@@ -149,10 +235,14 @@ try {
 
     Step 'Neustart des Dienstes (Boot-Pfad mit agent.json)'
     # No start argument here, exactly like a machine boot: only a connected agent with autostart on may run.
-    Restart-Service $Agent -ErrorAction Stop
+    # The last report is noted only once the old process is gone, so a newer one must come from the new process.
+    Stop-Service $Agent -ErrorAction Stop
+    Wait-Until { (Get-ServiceState $Agent) -eq 'Stopped' } "$Agent gestoppt"
+    $lastReport = [long](Get-NodeDevice).report.received_at
+    Start-Service $Agent -ErrorAction Stop
     Wait-Until { (Get-ServiceState $Agent) -eq 'Running' } "$Agent läuft nach dem Neustart"
     Wait-Until { Test-AgentConnected } 'Agent ist nach dem Neustart verbunden' 60
-    Assert (Test-NodeReported) 'Zentrale kennt den Knoten nach dem Neustart nicht mehr'
+    Wait-Until { Test-NodeReported $lastReport } 'Zentrale erhält nach dem Neustart einen frischen Bericht des Knotens' 90
 
     Step 'Autostart aus, Neustart: Dienst beendet sich sauber'
     $off = Invoke-AgentSetup 'POST' '/setup/autostart' @{ enabled = $false }
@@ -160,28 +250,45 @@ try {
     Assert (Test-Path (Join-Path $AgentDir 'autostart.off')) 'autostart.off wurde nicht angelegt'
     Stop-Service $Agent -ErrorAction Stop
     Wait-Until { (Get-ServiceState $Agent) -eq 'Stopped' } "$Agent gestoppt"
+    $logPos = Get-LogEnd $agentLog
     # The service ends itself right after starting; sc.exe may report that as an error, so its result is ignored
-    # and the final state, exit code and event log decide.
+    # and the new log line, final state, exit code and event log decide.
     & sc.exe start $Agent | Out-Null
-    Start-Sleep -Seconds 5
+    Wait-LogLine $agentLog $logPos 'Autostart ist ausgeschaltet' 'service.log enthält die Autostart-aus-Zeile dieses Starts'
     Wait-Until { (Get-ServiceState $Agent) -eq 'Stopped' } "$Agent beendet sich bei ausgeschaltetem Autostart" 30
-    $query = Service-Text 'queryex' $Agent
-    Assert ($query -match 'WIN32_EXIT_CODE\s*:\s*0\b') "Exit-Code des Agent-Dienstes ist nicht 0:`n$query"
-    Assert ($query -match 'SERVICE_EXIT_CODE\s*:\s*0\b') "Dienst-Exit-Code ist nicht 0:`n$query"
-    $failures = Get-WinEvent -FilterHashtable @{
-        LogName = 'System'; ProviderName = 'Service Control Manager'; Level = 1, 2; StartTime = $TestStart
-    } -ErrorAction SilentlyContinue | Where-Object { $_.Message -match 'KI-Basis' }
-    Assert (-not $failures) "Dienstfehler im Ereignisprotokoll:`n$($failures | ForEach-Object Message)"
+    Assert-CleanExit $Agent
+
+    Step 'Starten trotz Autostart aus (Dashboard-Route, on-demand)'
+    $lastReport = [long](Get-NodeDevice).report.received_at
+    $demand = Invoke-Admin 'POST' '/admin/local-agent/start' $null
+    Assert ($demand.Status -in 200, 202) "local-agent/start: HTTP $($demand.Status) $($demand.Text)"
+    Wait-Until { (Get-ServiceState $Agent) -eq 'Running' } "$Agent läuft trotz autostart.off" 60
+    Wait-Until { Test-AgentConnected } 'Agent ist nach dem Start auf Anforderung verbunden' 60
+    Wait-Until { Test-NodeReported $lastReport } 'Zentrale erhält nach dem Start auf Anforderung einen frischen Bericht' 90
+    Assert (Test-Path (Join-Path $AgentDir 'autostart.off')) 'autostart.off darf durch den Start nicht verschwinden'
+
+    if ($Model) {
+        Step 'Echte Inferenz: eigene GGUF-Datei, Laufzeit-Download, Antwort über das Gateway'
+        Test-Inference
+    }
 
     Step 'Deinstallation (msiexec /x)'
     Run-Msiexec @('/x', "`"$Msi`"") $UninstallLog
     foreach ($name in $Zentrale, $Agent) {
         Wait-Until { $null -eq (Get-Service $name -ErrorAction SilentlyContinue) } "Dienst $name ist entfernt" 60
     }
-    Write-Host "`nOK: Installation, Ein-Klick-Anmeldung, Neustart, Autostart aus und Deinstallation haben funktioniert."
+    $leftover = { Get-Process 'ki-basis', 'llama-server' -ErrorAction SilentlyContinue }
+    Wait-Until { -not (& $leftover) } 'keine Prozesse ki-basis/llama-server mehr' 60
+    $rules = Get-NetFirewallRule -ErrorAction SilentlyContinue | Where-Object { $_.DisplayName -like '*KI-Basis*' }
+    Assert (-not $rules) "Firewall-Regeln nach der Deinstallation übrig: $($rules.DisplayName -join ', ')"
+    Write-Host "`nOK: Installation, Ein-Klick-Anmeldung, Neustart, Autostart aus, Inferenz und Deinstallation haben funktioniert."
 }
 catch {
     Write-Host $_
     Show-Diagnostics
     exit 1
+}
+finally {
+    if ($CaThumbprint) { Remove-Item "Cert:\LocalMachine\Root\$CaThumbprint" -ErrorAction SilentlyContinue }
+    Remove-Item $ModelDir -Recurse -Force -ErrorAction SilentlyContinue
 }
