@@ -1,9 +1,14 @@
 name: Checks
-on: [push, pull_request]
+on:
+  push:
+  pull_request:
+  schedule:
+    - cron: '17 4 * * 1'  # weekly: newest Claude Code CLI and OpenAI SDK against the gateway
 permissions:
   contents: read
 jobs:
   test:
+    if: github.event_name != 'schedule'
     strategy:
       matrix:
         os: [ubuntu-latest, windows-latest, macos-latest]
@@ -35,6 +40,10 @@ jobs:
           go build -o bin/ki-basis ./cmd/ki-basis
           python3 scripts/load_test.py --start-gateway bin/ki-basis --concurrency 1,32 --requests-per-level 40 --fail-on-error
   e2e:
+    env:
+      # pinned for push/PR; the weekly run uses latest so new client fields surface early
+      CLAUDE_CODE_VERSION: ${{ github.event_name == 'schedule' && 'latest' || '2.1.337' }}
+      OPENAI_SDK_SPEC: ${{ github.event_name == 'schedule' && 'openai' || 'openai==2.29.0' }}
     # Real central, agent and llama-server (pinned b12900 CPU runtime from internal/runtimes/allowlist.json) in Chromium.
     runs-on: ubuntu-latest
     timeout-minutes: 25
@@ -78,3 +87,11 @@ jobs:
           NODE_PATH="$RUNNER_TEMP/pw/node_modules" node validation/e2e/first_answer.cjs
           NODE_PATH="$RUNNER_TEMP/pw/node_modules" node validation/e2e/scale.cjs
           NODE_PATH="$RUNNER_TEMP/pw/node_modules" node validation/e2e/one_click.cjs
+      - name: Real clients (Claude Code CLI, OpenAI Python SDK)
+        run: |
+          npm install -g "@anthropic-ai/claude-code@$CLAUDE_CODE_VERSION"
+          pip install "$OPENAI_SDK_SPEC"
+          claude --version
+          NODE_PATH="$RUNNER_TEMP/pw/node_modules" node validation/e2e/clients.cjs
+      - name: No leftover agent processes
+        run: "! pgrep -f '[a]gent-ui --dir'"
