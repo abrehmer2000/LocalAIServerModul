@@ -86,13 +86,14 @@ func TestSlotGrantLimitsAndRevoke(t *testing.T) {
 func TestSlotGrantRejections(t *testing.T) {
 	f := adminFixture(t)
 	parent := f.enrollWithCapacity("par-4", 1)
-	for body, want := range map[string]int{
-		`{"model":"nope"}`:       400,
-		`{"model":"local-gguf"}`: 400, // a local model needs the file path on the machine
-		`{"model":"gemma-4-e2b","existing_model":"/x.gguf"}`: 400, // a catalog download has no local file
-		`{"model":"gemma-4-e2b","x":1}`:                      400,
+	// A local model needs the file path on the machine; a catalog download has no path; unknown fields are refused.
+	for _, body := range []string{
+		`{"model":"nope"}`,
+		`{"model":"local-gguf"}`,
+		`{"model":"gemma-4-e2b","existing_model":"/x.gguf"}`,
+		`{"model":"gemma-4-e2b","x":1}`,
 	} {
-		if status, _ := f.addModel("par-4", body); status != want {
+		if status, _ := f.addModel("par-4", body); status != 400 {
 			t.Fatalf("%s: %d", body, status)
 		}
 	}
