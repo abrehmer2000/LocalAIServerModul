@@ -154,8 +154,47 @@ func TestOllamaAuthAndRoutes(t *testing.T) {
 	if status, body := ollamaGet(t, url, "/api/tags", testKey); status != 200 || !strings.Contains(body, `"models"`) {
 		t.Error(status, body)
 	}
-	if status, body, _ := postJSON(url, "/api/pull", testKey, `{}`); status != 404 || !strings.Contains(body, "über das Dashboard verwalten") {
-		t.Error(status, body)
+}
+
+func TestOllamaModelManagement(t *testing.T) {
+	url, _ := ollamaServer(t)
+	for _, p := range []string{"pull", "delete", "create", "copy", "push"} {
+		if status, _, _ := postJSON(url, "/api/"+p, "", `kaputt`); status != 401 {
+			t.Error(p, "ohne Schlüssel", status)
+		}
+	}
+	status, body, _ := postJSON(url, "/api/pull", testKey, `{"model":"chat"}`)
+	if status != 200 || body != "{\"status\":\"pulling manifest\"}\n{\"status\":\"success\"}\n" {
+		t.Error("pull stream", status, body)
+	}
+	status, body, _ = postJSON(url, "/api/pull", testKey, `{"name":"chat","stream":false}`)
+	if status != 200 || strings.TrimSpace(body) != `{"status":"success"}` {
+		t.Error("pull ohne Stream", status, body)
+	}
+	if status, body, _ := postJSON(url, "/api/pull", testKey, `{"model":"x"}`); status != 404 ||
+		!strings.Contains(body, `Modell \"x\" ist nicht freigegeben. Modelle werden im KI-Basis-Dashboard installiert.`) {
+		t.Error("pull unbekannt", status, body)
+	}
+	if status, _, _ := postJSON(url, "/api/pull", testKey, `kaputt`); status != 400 {
+		t.Error("pull kaputt", status)
+	}
+	for _, p := range []string{"delete", "create", "copy", "push"} {
+		status, body, _ := postJSON(url, "/api/"+p, testKey, `{}`)
+		if status != 403 || !strings.Contains(body, "Modellverwaltung erfolgt im KI-Basis-Dashboard.") {
+			t.Error(p, status, body)
+		}
+	}
+}
+
+func TestOllamaModelTimestamp(t *testing.T) {
+	url, _ := ollamaServer(t)
+	_, body := ollamaGet(t, url, "/api/tags", testKey)
+	if strings.Contains(body, "1970") || !strings.Contains(body, `"modified_at":"20`) {
+		t.Error("tags", body)
+	}
+	status, body, _ := postJSON(url, "/api/show", testKey, `{"model":"chat"}`)
+	if status != 200 || !strings.Contains(body, `"modified_at":"20`) {
+		t.Error("show", status, body)
 	}
 }
 

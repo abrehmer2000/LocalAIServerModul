@@ -18,7 +18,7 @@ import (
 // Version is reported by GET /api/version; the release build may override it with -ldflags.
 var Version = "dev"
 
-const ollamaManageMsg = "In KI-Basis über das Dashboard verwalten"
+const ollamaManageMsg = "Modellverwaltung erfolgt im KI-Basis-Dashboard."
 
 type ollamaRequest struct {
 	Model    string `json:"model"`
@@ -460,10 +460,58 @@ func (g *Gateway) ollamaTags(w http.ResponseWriter, r *http.Request) {
 	models := []map[string]any{}
 	for _, m := range g.pool.Models() {
 		models = append(models, map[string]any{
-			"name": m, "model": m, "modified_at": "1970-01-01T00:00:00Z", "size": 0, "digest": "", "details": map[string]string{"format": "gguf"},
+			"name": m, "model": m, "modified_at": g.modelSince(m), "size": 0, "digest": "", "details": map[string]string{"format": "gguf"},
 		})
 	}
 	writeJSON(w, 200, map[string]any{"models": models})
+}
+
+// modelSince is the modified_at of a model: when this gateway first listed it. Heartbeats carry no file time or size
+// (size stays 0), and a fixed date keeps clients that sort or cache by date from showing 1970.
+func (g *Gateway) modelSince(m string) string {
+	t, _ := g.modelSeen.LoadOrStore(m, g.now().UTC())
+	return t.(time.Time).Format(time.RFC3339)
+}
+
+// ollamaManage answers Ollama's model management calls: pull succeeds for served models (nothing is downloaded),
+// everything else belongs to the dashboard.
+func (g *Gateway) ollamaManage(pull bool) http.HandlerFunc {
+	return g.track(func(w http.ResponseWriter, r *http.Request) {
+		e, ok := g.identify(w, r) // before the body, like the translated endpoints
+		if !ok {
+			return
+		}
+		if !pull {
+			writeJSON(w, 403, map[string]string{"error": ollamaManageMsg})
+			return
+		}
+		var v struct {
+			Model, Name string
+			Stream      *bool
+		}
+		body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, g.cfg.MaxBodyBytes))
+		if err == nil {
+			err = json.Unmarshal(body, &v)
+		}
+		if err != nil {
+			g.rejectBody(w, e, err)
+			return
+		}
+		if v.Model == "" {
+			v.Model = v.Name
+		}
+		if !slices.Contains(g.pool.Models(), v.Model) {
+			writeJSON(w, 404, map[string]string{
+				"error": "Modell \"" + v.Model + "\" ist nicht freigegeben. Modelle werden im KI-Basis-Dashboard installiert."})
+			return
+		}
+		if v.Stream != nil && !*v.Stream {
+			writeJSON(w, 200, map[string]string{"status": "success"})
+			return
+		}
+		w.Header().Set("Content-Type", "application/x-ndjson")
+		_, _ = io.WriteString(w, "{\"status\":\"pulling manifest\"}\n{\"status\":\"success\"}\n")
+	})
 }
 
 func (g *Gateway) ollamaVersion(w http.ResponseWriter, r *http.Request) {
@@ -519,6 +567,7 @@ func (g *Gateway) ollamaShow(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, 200, map[string]any{
 		"modelfile": "", "parameters": "", "template": "", "capabilities": caps, "model_info": info,
+		"modified_at": g.modelSince(v.Model),
 		"details": map[string]any{"format": "gguf", "family": v.Model, "families": []string{v.Model}, "parameter_size": "",
 			"quantization_level": ""},
 	})
@@ -566,7 +615,11 @@ func (g *Gateway) ollamaRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/chat", g.ollama("chat"))
 	mux.HandleFunc("POST /api/generate", g.ollama("generate"))
 	mux.HandleFunc("POST /api/embed", g.ollama("embed"))
+	mux.HandleFunc("POST /api/pull", g.ollamaManage(true))
+	for _, p := range []string{"delete", "create", "copy", "push"} {
+		mux.HandleFunc("/api/"+p, g.ollamaManage(false))
+	}
 	mux.HandleFunc("/api/", func(w http.ResponseWriter, _ *http.Request) {
-		writeJSON(w, 404, map[string]string{"error": ollamaManageMsg})
+		writeJSON(w, 404, map[string]string{"error": "Unbekannter Ollama-Endpunkt"})
 	})
 }

@@ -64,7 +64,8 @@ Werkzeuge, die nur Ollama sprechen, laufen gegen KI-Basis: `OLLAMA_HOST=https://
 - Unterstützt: `POST /api/chat` und `POST /api/generate` (streamend als NDJSON oder mit `stream: false`; `options` `temperature`, `top_p`, `top_k`, `min_p`, `num_predict`, `stop`, `seed`, `repeat_penalty`, `presence_penalty`, `frequency_penalty`; `format` `"json"` oder JSON-Schema), `POST /api/embed`, `POST /api/embeddings`, `GET /api/tags`, `POST /api/show`, `GET /api/ps`, `GET /api/version`.
 - `images` (Base64) gehen wie bei `/v1/chat/completions` an Modelle mit Bildfähigkeit (siehe „Bilder“), sonst 400 `model_has_no_vision`.
 - `tools` und `tool_calls` werden übersetzt; beim Streaming kommen die Aufrufe als eine Nachricht vor dem Abschluss.
-- Nicht unterstützt: Modellverwaltung (`pull`, `push`, `create`, `delete`, `copy` u. a.): 404 „In KI-Basis über das Dashboard verwalten“.
+- Modellverwaltung: `POST /api/pull` meldet für bereits bereitgestellte Modelle Erfolg (NDJSON `pulling manifest`, `success`, mit `stream: false` ein einzelnes `success`), lädt aber nichts; unbekannte Modelle ergeben 404 „nicht freigegeben“. `delete`, `create`, `copy`, `push`: 403 „Modellverwaltung erfolgt im KI-Basis-Dashboard.“
+- `/api/tags` und `/api/show` melden `size` 0 (Größe liegt der Zentrale nicht vor) und als `modified_at` den Zeitpunkt, zu dem die Zentrale das Modell erstmals auflistete.
 
 ## Weitere Dokumentation
 

@@ -33,7 +33,7 @@ Ollama-Clients setzen `OLLAMA_HOST=http://host:11434`. Bei KI-Basis gibt es den 
 | Claude Code | `ANTHROPIC_BASE_URL=https://<zentrale>:8443`, `ANTHROPIC_AUTH_TOKEN=<Schlüssel>` (Panel „Claude Code verbinden“) |
 | Embeddings (`/api/embed`) | `/api/embed` funktioniert direkt, oder `POST https://<zentrale>:8443/v1/embeddings` mit `model` und `input`; Embedding-GGUF-Datei als Begleitknoten einrichten |
 | Textfortsetzung (`/api/generate`) | `POST /v1/completions` mit `model` und `prompt` |
-| Werkzeuge, die nur die Ollama-Schnittstelle sprechen | `OLLAMA_HOST=https://<zentrale>:8443` plus Schlüssel als Bearer-Token (`/api/chat`, `generate`, `embed`, `embeddings`, `show`, `ps`, `tags`, `version`); Bilder wie in README „Bilder“; `tools` werden übersetzt; ohne Modellverwaltung (`pull` u. a.), das geht über das Dashboard |
+| Werkzeuge, die nur die Ollama-Schnittstelle sprechen | `OLLAMA_HOST=https://<zentrale>:8443` plus Schlüssel als Bearer-Token (`/api/chat`, `generate`, `embed`, `embeddings`, `show`, `ps`, `tags`, `version`); Bilder wie in README „Bilder“; `tools` werden übersetzt; `pull` meldet für bereitgestellte Modelle nur Erfolg, übrige Modellverwaltung (`delete`, `create` u. a.) ergibt 403, das geht über das Dashboard |
 
 Der Schlüssel ist Pflicht. Das TLS-Zertifikat stammt aus der Installations-CA: CA-Datei im Dashboard unter „Im Netzwerk freigeben“ herunterladen und im Client hinterlegen (`NODE_EXTRA_CA_CERTS`, `SSL_CERT_FILE`).
 

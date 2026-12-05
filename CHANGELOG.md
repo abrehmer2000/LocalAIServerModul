@@ -19,6 +19,10 @@ Verhaltensänderungen seit Commit `84cc728` (Stand 01.12.2026). Das Umstellen ei
 
 - **LocalService darf den Agent-Dienst nicht mehr umkonfigurieren**: Die Dienst-ACL vergibt an LocalService nur noch Abfragen und Starten (kein `SERVICE_CHANGE_CONFIG`); sonst hätte die netzexponierte Zentrale `binPath` oder Konto ändern und SYSTEM werden können. Der Agent-Dienst steht fest auf automatischem Start; „Autostart“ ist die Datei `autostart.off` im Datenordner.
 
+## Ollama: Modellverwaltung
+
+- **`/api/pull`** meldet für bereitgestellte Modelle Erfolg ohne Download (unbekannt: 404); **`delete`, `create`, `copy`, `push`**: 403 mit Hinweis aufs Dashboard. `/api/tags` und `/api/show` zeigen `modified_at` als erstes Auflisten statt 1970; `size` bleibt 0.
+
 ## WP4: Ollama-Kompatibilität vervollständigt
 
 - **Neue Pfade**: `POST /api/show` (Details, `general.context_length`, `capabilities` `completion`/`vision`/`embedding`), `GET /api/ps` (bereite Modelle), `POST /api/embeddings` (alte Form mit `prompt`) sowie `GET`/`HEAD /` mit „Ollama is running“ ohne Schlüssel; Browser (`Accept: text/html`) sehen weiter das Dashboard.
@@ -31,7 +35,7 @@ Verhaltensänderungen seit Commit `84cc728` (Stand 01.12.2026). Das Umstellen ei
 
 ## Minimale Ollama-API
 
-- **`/api/chat`, `/api/generate`, `/api/embed`, `/api/tags`, `/api/version`**: Übersetzung auf den Chat- und Embedding-Pfad (Schlüssel, Warteschlange, Audit unverändert), Streaming als NDJSON. `images` werden wie Bild-Inhaltsteile behandelt; andere `/api/*`-Pfade 404 „In KI-Basis über das Dashboard verwalten“.
+- **`/api/chat`, `/api/generate`, `/api/embed`, `/api/tags`, `/api/version`**: Übersetzung auf den Chat- und Embedding-Pfad (Schlüssel, Warteschlange, Audit unverändert), Streaming als NDJSON. `images` werden wie Bild-Inhaltsteile behandelt; andere `/api/*`-Pfade 404.
 
 ## Loop 4: Tests mit echten Clients (Stand 05.12.2026)
 
