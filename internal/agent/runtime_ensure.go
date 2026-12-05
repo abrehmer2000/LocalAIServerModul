@@ -9,6 +9,7 @@ import (
 	"runtime"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"localaiserver/internal/engine"
@@ -146,7 +147,9 @@ func (m *ModelManager) activateRuntime(ctx context.Context, gen string, entry ru
 	if err = os.WriteFile(filepath.Join(stage, markerFile), []byte(entry.SHA256+"\n"+filepath.ToSlash(rel)+"\n"), 0600); err != nil {
 		return "", err
 	}
-	// The chat and embedding managers share the directory: never delete a target another one has completed meanwhile.
+	// Never delete a target the other manager has completed meanwhile.
+	installMu.Lock()
+	defer installMu.Unlock()
 	if binary, ok := verifiedRuntime(target, entry); ok {
 		return binary, nil
 	}
@@ -162,6 +165,10 @@ func (m *ModelManager) activateRuntime(ctx context.Context, gen string, entry ru
 	m.pruneRuntimes(entry.ID)
 	return filepath.Join(target, rel), nil
 }
+
+// installMu serializes the check-then-replace step: the chat and embedding managers run in one process and share
+// runtimes/, and without it one could RemoveAll a target the other has just verified and returned.
+var installMu sync.Mutex
 
 // verifiedRuntime returns the binary of an earlier complete download of entry.
 func verifiedRuntime(target string, entry runtimes.Entry) (string, bool) {
