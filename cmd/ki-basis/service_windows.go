@@ -59,6 +59,9 @@ type windowsService struct{ opts serviceOptions }
 // Execute implements svc.Handler: it starts the role, then cancels it gracefully on stop or shutdown.
 func (w *windowsService) Execute(_ []string, requests <-chan svc.ChangeRequest, status chan<- svc.Status) (bool, uint32) {
 	status <- svc.Status{State: svc.StartPending}
+	if skipAgentStart(w.opts) {
+		return false, 0
+	}
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	done := make(chan error, 1)
@@ -108,7 +111,12 @@ func installService(o serviceOptions) error {
 	defer m.Disconnect()
 	name := serviceName(o.role)
 	if existing, openErr := m.OpenService(name); openErr == nil {
-		existing.Close()
+		defer existing.Close()
+		// An older install may still be on manual start; the start type is only ever set here, as SYSTEM.
+		if cfg, cerr := existing.Config(); cerr == nil && cfg.StartType != mgr.StartAutomatic {
+			cfg.StartType, cfg.DelayedAutoStart = mgr.StartAutomatic, true
+			_ = existing.UpdateConfig(cfg)
+		}
 		return startService(m, name, o.noStart)
 	}
 	args := []string{"service", "run", o.role, "--dir", o.dir, "--port", strconv.Itoa(o.uiPort), "--api-port", strconv.Itoa(o.apiPort)}

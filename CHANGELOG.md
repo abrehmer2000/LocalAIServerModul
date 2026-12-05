@@ -2,6 +2,10 @@
 
 Verhaltensänderungen seit Commit `84cc728` (Stand 01.12.2026). Das Umstellen einer bestehenden Installation beschreibt [UPGRADE.md](UPGRADE.md). Fehlerbedeutungen: [FEHLERCODES.md](FEHLERCODES.md). Begriffe: [GLOSSAR.md](GLOSSAR.md).
 
+## Sicherheitsfix: Rechteausweitung unter Windows
+
+- **LocalService darf den Agent-Dienst nicht mehr umkonfigurieren**: Die Dienst-ACL vergibt an LocalService nur noch Abfragen und Starten (kein `SERVICE_CHANGE_CONFIG`); sonst hätte die netzexponierte Zentrale `binPath` oder Konto ändern und SYSTEM werden können. Der Agent-Dienst steht fest auf automatischem Start; „Autostart“ ist die Datei `autostart.off` im Datenordner.
+
 ## WP5: Bilder (Vision)
 
 - **Bildeingabe**: `/v1/chat/completions` (`image_url` als `data:`-URI) und `/v1/messages` (`image`-Block mit Base64-Quelle) nehmen Bilder an; URLs ergeben 400, die Zentrale lädt nichts nach. Liegt neben der Modelldatei eine `mmproj`-GGUF, startet der Agent die Engine mit `--mmproj` und meldet `vision` im Report. Fehlt ein bereiter Knoten mit Projektor, antwortet die Zentrale mit 400 `model_has_no_vision`.
