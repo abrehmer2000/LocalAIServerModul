@@ -52,7 +52,8 @@ func TestOpenWebUIFixtures(t *testing.T) {
 				t.Fatalf("%d %s", code, out)
 			}
 			up := last()
-			for _, k := range []string{"reasoning_effort", "metadata", "store", "service_tier", "prompt_cache_key", "safety_identifier", "verbosity", "logprobs", "top_logprobs", "functions", "prediction", "modalities"} {
+			for _, k := range []string{"reasoning_effort", "metadata", "store", "service_tier", "prompt_cache_key",
+				"safety_identifier", "verbosity", "logprobs", "top_logprobs", "functions", "prediction", "modalities"} {
 				if _, ok := up[k]; ok {
 					t.Errorf("%s forwarded upstream", k)
 				}

@@ -56,7 +56,8 @@ func jsonFields[T any]() []string {
 	return out
 }
 
-// readJSONObject reads the size-limited body and rejects non-objects and trailing data; fields outside known are dropped and returned by name.
+// readJSONObject reads the size-limited body and rejects non-objects and trailing data;
+// fields outside known are dropped and returned by name.
 func readJSONObject(w http.ResponseWriter, r *http.Request, c config.Config, known []string) (body []byte, ignored []string, err error) {
 	body, err = io.ReadAll(http.MaxBytesReader(w, r.Body, c.MaxBodyBytes))
 	if err != nil {
