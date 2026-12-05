@@ -86,7 +86,8 @@ func (g *Gateway) Handler() http.Handler {
 	mux.HandleFunc("GET /v1/status", g.status)
 	mux.Handle("GET /admin/metrics", g.Admin(g.MetricsHandler()))
 	ui := webui.Handler()
-	for _, path := range []string{"/{$}", "/app.js", "/style.css", "/model-profile"} {
+	mux.Handle("/{$}", ollamaRoot(ui))
+	for _, path := range []string{"/app.js", "/style.css", "/model-profile"} {
 		mux.Handle(path, ui)
 	}
 	mux.Handle("GET /ui/", ui)

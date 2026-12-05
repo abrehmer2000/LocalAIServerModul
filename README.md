@@ -58,11 +58,12 @@ Gemma 4 versteht Bilder, wenn die Engine eine Projektor-Datei kennt. Die Datei (
 
 ## Ollama-kompatible Endpunkte
 
-Werkzeuge, die nur Ollama sprechen, laufen gegen KI-Basis: `OLLAMA_HOST=https://<zentrale>:8443` bzw. die Base-URL des Werkzeugs setzen und den API-Schlüssel als `Authorization: Bearer <Schlüssel>` hinterlegen (Schlüssel ist Pflicht, auch für `/api/tags` und `/api/version`). Die Aufrufe laufen über denselben Pfad wie `/v1/...` (Schlüssel, faire Warteschlange, Audit).
+Werkzeuge, die nur Ollama sprechen, laufen gegen KI-Basis: `OLLAMA_HOST=https://<zentrale>:8443` bzw. die Base-URL des Werkzeugs setzen und den API-Schlüssel als `Authorization: Bearer <Schlüssel>` hinterlegen (Schlüssel ist Pflicht, auch für `/api/tags`, `/api/show`, `/api/ps` und `/api/version`; nur `GET`/`HEAD /` antwortet ohne Schlüssel „Ollama is running“, Browser sehen dort das Dashboard). Die Aufrufe laufen über denselben Pfad wie `/v1/...` (Schlüssel, faire Warteschlange, Audit).
 
-- Unterstützt: `POST /api/chat` und `POST /api/generate` (streamend als NDJSON oder mit `stream: false`; `options` `temperature`, `top_p`, `top_k`, `min_p`, `num_predict`, `stop`, `seed`, `repeat_penalty`, `presence_penalty`, `frequency_penalty`; `format` `"json"` oder JSON-Schema), `POST /api/embed`, `GET /api/tags`, `GET /api/version`.
+- Unterstützt: `POST /api/chat` und `POST /api/generate` (streamend als NDJSON oder mit `stream: false`; `options` `temperature`, `top_p`, `top_k`, `min_p`, `num_predict`, `stop`, `seed`, `repeat_penalty`, `presence_penalty`, `frequency_penalty`; `format` `"json"` oder JSON-Schema), `POST /api/embed`, `POST /api/embeddings`, `GET /api/tags`, `POST /api/show`, `GET /api/ps`, `GET /api/version`.
 - `images` (Base64) gehen wie bei `/v1/chat/completions` an Modelle mit Bildfähigkeit (siehe „Bilder“), sonst 400 `model_has_no_vision`.
-- Nicht unterstützt: `tools` (400 mit Hinweis), Modellverwaltung (`pull`, `push`, `create`, `delete`, `show` u. a.): 404 „In KI-Basis über das Dashboard verwalten“.
+- `tools` und `tool_calls` werden übersetzt; beim Streaming kommen die Aufrufe als eine Nachricht vor dem Abschluss.
+- Nicht unterstützt: Modellverwaltung (`pull`, `push`, `create`, `delete`, `copy` u. a.): 404 „In KI-Basis über das Dashboard verwalten“.
 
 ## Weitere Dokumentation
 
