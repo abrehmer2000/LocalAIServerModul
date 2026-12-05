@@ -26,6 +26,7 @@ type central struct {
 	api       *apiRunner
 	uiHandler atomic.Pointer[http.Handler]
 	netMu     sync.Mutex // serializes network setting changes
+	agentLink *localAgentLink
 }
 
 // assemble builds the gateway, the control plane (only with a control CA) and the API mux.
@@ -38,7 +39,7 @@ func assemble(cfg config.Config, st *store.Store) (*central, error) {
 		g.Close()
 		return nil, fmt.Errorf("load key ring: %w", err)
 	}
-	c := &central{cfg: cfg, store: st, gw: g, handler: g.Handler()}
+	c := &central{cfg: cfg, store: st, gw: g, handler: g.Handler(), agentLink: newLocalAgentLink()}
 	if cfg.TLSCert != "" {
 		pair, err := tls.LoadX509KeyPair(cfg.TLSCert, cfg.TLSKey)
 		if err != nil {
@@ -63,6 +64,7 @@ func (c *central) apiMux() http.Handler {
 	admin := http.NewServeMux()
 	admin.Handle("/", c.ctl.AdminHandler())
 	c.registerSettingsRoutes(admin)
+	c.registerLocalAgentRoutes(admin)
 	mux := http.NewServeMux()
 	mux.Handle("/internal/", c.ctl.Handler())
 	mux.Handle("GET /admin/metrics", c.gw.Admin(c.gw.MetricsHandler()))

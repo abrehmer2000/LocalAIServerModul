@@ -133,7 +133,8 @@ KB.register("setup", (ctx) => {
     const field = byId("gateway-address");
     if (!view || S.addressTouched || S.setupNode) return;
     const urls = view.urls || [];
-    const local = byId("connection-kind").value === "local";
+    const kind = byId("connection-kind").value;
+    const local = kind === "local" || kind === "thishost";
     const pick = local ? urls.find(isLoopbackURL) || "https://127.0.0.1:" + view.port : urls.find((u) => !isLoopbackURL(u)) || "";
     field.value = pick;
     byId("loopback-ack").checked = local && !!pick;
@@ -141,8 +142,17 @@ KB.register("setup", (ctx) => {
   }
   function updateConnectionHelp() {
     const kind = byId("connection-kind").value;
+    const thisHost = kind === "thishost";
+    byId("enroll-intro").textContent = thisHost
+      ? "Die Zentrale meldet den Agenten dieses Rechners direkt an. Es ist keine Datei und kein zweites Fenster nötig."
+      : "Erstellen Sie eine einmalige Verbindungsdatei und öffnen Sie sie im Agent-Assistenten auf dem gewünschten Rechner. Dort werden Laufzeit und Verbindung geprüft.";
+    byId("enroll-button").textContent = thisHost ? "Diesen Rechner verbinden" : "Verbindungsdatei erstellen";
+    byId("enroll-file-note").hidden = thisHost;
+    byId("local-agent-start").hidden = true;
     byId("connection-help").textContent =
-      kind === "ssh"
+      thisHost
+        ? "Der Agent dieses Rechners wird automatisch angemeldet. Läuft er noch nicht, kann er im Anmeldeschritt gestartet werden."
+        : kind === "ssh"
         ? "Öffnen Sie den KI-Basis-Manager auf Ihrem Rechner und wählen Sie „Anderen Linux-Server über SSH einrichten“. Zugang und Laufzeitpaket werden dort ausgewählt; erstellen Sie die Verbindungsdatei hier im nächsten Schritt."
         : kind === "headless"
           ? "Cloud-VM oder eigener Linux-Server: Das Agent-Paket einmalig über SSH oder Cloud-init starten. Danach erfolgt die Einrichtung im Browser. Alternativ den SSH-Assistenten im KI-Basis-Manager verwenden."
@@ -155,7 +165,7 @@ KB.register("setup", (ctx) => {
         new URL(byId("gateway-address").value).hostname,
       );
     } catch {}
-    byId("loopback-confirm").hidden = !loopback;
+    byId("loopback-confirm").hidden = !loopback || thisHost;
   }
   // Approval of the agent's own GGUF file: required for local entries, optional fallback when Hugging Face is unreachable.
   function ensureLocalBox() {
@@ -367,6 +377,80 @@ KB.register("setup", (ctx) => {
         "Angaben geändert. Eine neue Verbindungsdatei erstellen.";
       if (S.setupStep === 2) byId("server-next").hidden = true;
     });
+  const localAgentErrors = {
+    local_agent_unavailable: "Auf diesem Rechner läuft kein Agent.",
+    local_agent_already_connected:
+      "Der Agent dieses Rechners ist bereits mit einer Zentrale verbunden. Zum Neuanmelden den Agent-Assistenten öffnen.",
+    local_agent_requires_loopback: "Diese Funktion geht nur direkt am Rechner der Zentrale.",
+    local_agent_enrollment_failed: "Der Agent hat die Anmeldung abgelehnt. Bitte erneut versuchen.",
+    local_agent_start_failed: "Der Agent konnte nicht gestartet werden. Bitte den Agent-Assistenten manuell öffnen.",
+    gateway_certificate_host_mismatch: "Die Adresse passt nicht zum Zertifikat der Zentrale.",
+    node_or_revision_conflict: "Servername bereits vorhanden oder Modellversion stimmt nicht mit vorhandenen Replikaten überein.",
+  };
+  // Posts to the local-agent endpoints; the error code decides between retry, start button and message.
+  async function localAgentRequest(path, body) {
+    const headers = { Authorization: "Bearer " + S.apiKey, "Content-Type": "application/json" };
+    if (S.userId) headers["X-User-ID"] = S.userId;
+    const response = await fetch(path, {
+      method: "POST",
+      headers,
+      body: JSON.stringify(body || {}),
+      cache: "no-store",
+      signal: AbortSignal.timeout(40000),
+    });
+    const data = await response.json().catch(() => ({}));
+    const code = typeof data.error === "string" ? data.error : data.error?.code;
+    return { ok: response.ok, code, data };
+  }
+  async function enrollThisHost() {
+    return localAgentRequest("/admin/local-agent", {
+      id: byId("server-name").value,
+      gateway: byId("gateway-address").value.replace(/\/$/, ""),
+      model: byId("server-model").value,
+      revision: byId("server-revision").value,
+      capacity: Number(byId("server-capacity").value),
+    });
+  }
+  async function connectThisHost() {
+    await applyLocalResult(await enrollThisHost());
+  }
+  async function applyLocalResult(result) {
+    if (result.code === "local_agent_unavailable") {
+      byId("local-agent-start").hidden = false;
+      byId("enroll-result").textContent =
+        "Auf diesem Rechner läuft kein Agent. Starten Sie ihn mit dem Knopf, oder öffnen Sie das Agent-Paket.";
+      return;
+    }
+    if (!result.ok) throw Error(localAgentErrors[result.code] || "Anmeldung fehlgeschlagen (Code " + (result.code || "unbekannt") + ").");
+    S.setupNode = result.data.node_id;
+    byId("setup-finish").hidden = true;
+    byId("setup-test-result").textContent = "";
+    byId("local-agent-start").hidden = true;
+    byId("enroll-result").textContent = "";
+    showServerStep(3);
+    if (S.latestOverview) updateSetup(S.latestOverview);
+  }
+  byId("local-agent-start").addEventListener("click", async () => {
+    const session = S.session;
+    byId("local-agent-start").disabled = true;
+    byId("enroll-result").textContent = "Agent wird gestartet …";
+    try {
+      const started = await localAgentRequest("/admin/local-agent/start");
+      if (!started.ok) throw Error(localAgentErrors[started.code] || "Der Agent konnte nicht gestartet werden.");
+      for (let attempt = 0; attempt < 20 && session === S.session; attempt++) {
+        await new Promise((resolve) => setTimeout(resolve, 1500));
+        const probe = await enrollThisHost();
+        if (probe.code === "local_agent_unavailable") continue;
+        if (session === S.session) await applyLocalResult(probe);
+        return;
+      }
+      byId("enroll-result").textContent = "Der Agent hat sich nicht gemeldet. Bitte erneut versuchen.";
+    } catch (error) {
+      byId("enroll-result").textContent = error.message;
+    } finally {
+      byId("local-agent-start").disabled = false;
+    }
+  });
   byId("enroll-server").noValidate = true;
   showServerStep(0);
   updateConnectionHelp();
@@ -377,6 +461,10 @@ KB.register("setup", (ctx) => {
     byId("enroll-button").disabled = true;
     try {
       if (S.setupStep !== 2) return;
+      if (byId("connection-kind").value === "thishost") {
+        await connectThisHost();
+        return;
+      }
       const bundle = await adminRequest("/admin/enroll", {
         id: byId("server-name").value,
         gateway: byId("gateway-address").value.replace(/\/$/, ""),

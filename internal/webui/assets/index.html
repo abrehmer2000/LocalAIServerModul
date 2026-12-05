@@ -194,6 +194,7 @@
               <h3>Welchen Rechner möchten Sie verbinden?</h3>
               <label for="connection-kind">Verbindungsweg</label>
               <select id="connection-kind">
+                <option value="thishost">Diesen Rechner verwenden</option>
                 <option value="ssh">Linux-Server über SSH einrichten</option>
                 <option value="agent">
                   Agent auf einem anderen Rechner öffnen
@@ -279,7 +280,7 @@
             <section data-server-step="2" hidden>
               <h3>Agent mit der Zentrale verbinden</h3>
               <p id="enroll-summary"></p>
-              <p>
+              <p id="enroll-intro">
                 Erstellen Sie eine einmalige Verbindungsdatei und öffnen Sie sie im
                 Agent-Assistenten auf dem gewünschten Rechner. Dort werden
                 Laufzeit und Verbindung geprüft.
@@ -287,11 +288,14 @@
               <button type="submit" id="enroll-button">
                 Verbindungsdatei erstellen
               </button>
+              <button type="button" class="secondary" id="local-agent-start" hidden>
+                Agent auf diesem Rechner starten
+              </button>
               <p id="enroll-result" role="status" aria-live="polite"></p>
               <a id="bundle-download" hidden download="connection.json"
                 >Verbindungsdatei herunterladen</a
               >
-              <p>
+              <p id="enroll-file-note">
                 Die Datei ist zehn Minuten gültig und enthält einen
                 vertraulichen Anmeldecode. Bei Ablauf hier eine neue Datei
                 erstellen.
