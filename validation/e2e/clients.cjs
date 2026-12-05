@@ -2,6 +2,8 @@
 // E2E: real client programs against the real stack: the installed `claude -p` (Claude Code) and the OpenAI Python SDK.
 // Every case prints "ok - " or "FAIL - <client>: <case>: <reason>"; the exit code is 1 if any case failed.
 // E2E_CLAUDE_BIN overrides the CLI; E2E_CLIENTS_STRICT=0 turns failures into warnings.
+// KI_TEST_MODEL needs >= 8k context for Claude Code's prompt; a tiny model can be patched with llama.cpp's
+// gguf_set_metadata.py (llama.context_length 32768).
 const fs = require('node:fs');
 const path = require('node:path');
 const { spawnSync } = require('node:child_process');
@@ -25,7 +27,7 @@ function runClaude(stack, key, model, prompt) {
     ANTHROPIC_BASE_URL: `https://127.0.0.1:${stack.ports.gateway}`,
     NODE_EXTRA_CA_CERTS: path.join(stack.root, 'central', 'pki', 'ca.crt'),
     ANTHROPIC_API_KEY: key, ANTHROPIC_MODEL: model, ANTHROPIC_SMALL_FAST_MODEL: model,
-    CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1', DISABLE_AUTOUPDATER: '1', DISABLE_TELEMETRY: '1',
+    CLAUDE_CODE_MAX_OUTPUT_TOKENS: '64', CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1', DISABLE_AUTOUPDATER: '1', DISABLE_TELEMETRY: '1',
   };
   return spawnSync(claudeBin(), ['-p', prompt, '--model', model, '--output-format', 'json'],
     { env: childEnv, encoding: 'utf8', timeout: 180000, cwd: home });
@@ -36,6 +38,8 @@ function judgeClaude(r) {
   const out = `${r.stdout || ''}\n${r.stderr || ''}`;
   if (r.error) return [false, `cannot run claude: ${r.error.message}`];
   if (/context_too_large/.test(out)) return [true, 'context_too_large (accepted for a tiny model)'];
+  // A tiny model never emits a stop token; hitting the output cap still proves a full round trip.
+  if (/output token maximum/.test(out)) return [true, 'answer received (output cap reached)'];
   if (/invalid_request|Unbekanntes Feld|Ungültiger Wert|API Error: 4\d\d/.test(out)) return [false, out.trim().slice(-300)];
   return r.status === 0 ? [true, 'answer received'] : [false, `exit ${r.status}: ${out.trim().slice(-300)}`];
 }
