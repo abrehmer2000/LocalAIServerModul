@@ -122,6 +122,7 @@ jobs:
           NODE_PATH="$RUNNER_TEMP/pw/node_modules" node validation/e2e/first_answer.cjs
           NODE_PATH="$RUNNER_TEMP/pw/node_modules" node validation/e2e/scale.cjs
           NODE_PATH="$RUNNER_TEMP/pw/node_modules" node validation/e2e/one_click.cjs
+          NODE_PATH="$RUNNER_TEMP/pw/node_modules" node validation/e2e/multi_model.cjs
       - name: Real clients (Claude Code CLI, OpenAI Python SDK)
         run: |
           npm install -g "@anthropic-ai/claude-code@$CLAUDE_CODE_VERSION"
