@@ -141,6 +141,7 @@ func (s *Service) add(n config.Node) error {
 func (s *Service) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /internal/join", s.join)
+	mux.HandleFunc("POST /internal/join/check", s.joinCheck)
 	mux.HandleFunc("POST /internal/heartbeat", s.heartbeat)
 	mux.HandleFunc("POST /internal/renew", s.renew)
 	mux.HandleFunc("POST /internal/agent-events", s.agentEvent)

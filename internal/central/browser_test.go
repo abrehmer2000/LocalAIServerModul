@@ -9,7 +9,7 @@ import (
 
 func TestBrowserHandlerMessagesPointsToAPIPort(t *testing.T) {
 	t.Parallel()
-	h, err := BrowserHandler("http://127.0.0.1:1", "", true)
+	h, err := BrowserHandler("http://127.0.0.1:9443", "", true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -21,7 +21,7 @@ func TestBrowserHandlerMessagesPointsToAPIPort(t *testing.T) {
 		if rec.Code != http.StatusMethodNotAllowed {
 			t.Fatalf("%s: status %d", path, rec.Code)
 		}
-		if !strings.Contains(rec.Body.String(), "API-Port verwenden: https://192.0.2.2:8443") {
+		if !strings.Contains(rec.Body.String(), "API-Port verwenden: https://192.0.2.2:9443") {
 			t.Fatalf("%s: body %q", path, rec.Body.String())
 		}
 	}
