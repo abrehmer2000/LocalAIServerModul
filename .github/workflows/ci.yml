@@ -10,6 +10,7 @@ jobs:
   test:
     if: github.event_name != 'schedule'
     strategy:
+      fail-fast: false
       matrix:
         os: [ubuntu-latest, windows-latest, macos-latest]
     runs-on: ${{ matrix.os }}
@@ -73,7 +74,7 @@ jobs:
           mkdir -p "$RUNNER_TEMP/e2e/runtime"
           tar -xzf "$RUNNER_TEMP/e2e/runtime.tar.gz" -C "$RUNNER_TEMP/e2e/runtime"
           pip install numpy==2.5.4 gguf==0.19.0
-          python3 scripts/prepare_test_model.py --output "$RUNNER_TEMP/e2e/tinystories15M.gguf"
+          python3 scripts/prepare_test_model.py --context-length 32768 --output "$RUNNER_TEMP/e2e/tinystories15M.gguf"
           echo "KI_BASIS_BIN=$RUNNER_TEMP/e2e/ki-basis" >> "$GITHUB_ENV"
           echo "KI_ENGINE_BIN=$(find "$RUNNER_TEMP/e2e/runtime" -name llama-server -type f | head -1)" >> "$GITHUB_ENV"
           echo "KI_TEST_MODEL=$RUNNER_TEMP/e2e/tinystories15M.gguf" >> "$GITHUB_ENV"

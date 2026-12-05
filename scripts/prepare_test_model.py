@@ -10,6 +10,8 @@ import numpy as np
 import gguf
 parser=argparse.ArgumentParser(description=__doc__)
 parser.add_argument('--output', type=Path, required=True)
+# Claude Code's prompt alone is ~4k tokens; the trained 256 would reject it before any compatibility check.
+parser.add_argument('--context-length', type=int, default=0)
 args=parser.parse_args()
 url='https://github.com/yeokm1/dosllam2/releases/download/v0.2/dosllam2-v0.2.zip'
 with urllib.request.urlopen(url,timeout=120) as response:
@@ -28,7 +30,7 @@ print('Model',dim,hidden,layers,heads,kvheads,vocab,context)
 weights=np.frombuffer(raw,dtype='<f4',offset=28);offset=0
 writer=gguf.GGUFWriter(str(args.output),'llama')
 writer.add_name('Karpathy TinyStories 15M (integration fixture)')
-writer.add_context_length(context);writer.add_embedding_length(dim);writer.add_block_count(layers)
+writer.add_context_length(args.context_length or context);writer.add_embedding_length(dim);writer.add_block_count(layers)
 writer.add_feed_forward_length(hidden);writer.add_head_count(heads);writer.add_head_count_kv(kvheads)
 writer.add_rope_dimension_count(head_dim);writer.add_layer_norm_rms_eps(1e-5)
 writer.add_file_type(gguf.LlamaFileType.ALL_F32)

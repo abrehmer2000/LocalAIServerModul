@@ -65,6 +65,12 @@ func (f *netFixture) post(t *testing.T, host string, port int, body string) (int
 }
 
 func TestNetworkExposureReissuesCertificateAndRebinds(t *testing.T) {
+	// macOS routes only 127.0.0.1 on loopback by default; the second address is the point of the test.
+	if ln, err := net.Listen("tcp", "127.0.0.2:0"); err != nil {
+		t.Skip("127.0.0.2 not available:", err)
+	} else {
+		ln.Close()
+	}
 	f := startManaged(t)
 	waitFor(t, "api", func() bool { return statusOK(f.client, "https://127.0.0.1:"+strconv.Itoa(f.api)+"/healthz") })
 	status, view := f.post(t, "127.0.0.1", f.api, `{"exposed":true,"hosts":["127.0.0.2"," Example.LAN "]}`)
