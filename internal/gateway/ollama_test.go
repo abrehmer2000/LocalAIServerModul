@@ -1,13 +1,17 @@
 package gateway
 
 import (
+	"bufio"
+	"fmt"
 	"io"
 	"localaiserver/internal/catalog"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 )
 
 // ollamaServer starts a gateway over a fake engine; the returned pointer holds the last chat body the engine got.
@@ -191,6 +195,28 @@ func TestOllamaToolsStreamingSendOneMessage(t *testing.T) {
 	}
 }
 
+// The client announces a large body but never sends it: only a server that checks the key first can answer.
+func TestOllamaBodyIsNotReadWithoutKey(t *testing.T) {
+	url, _ := ollamaServer(t)
+	for _, path := range []string{"/api/chat", "/api/generate", "/api/embed", "/api/embeddings", "/api/show"} {
+		conn, err := net.Dial("tcp", strings.TrimPrefix(url, "http://"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = conn.SetDeadline(time.Now().Add(3 * time.Second))
+		fmt.Fprintf(conn, "POST %s HTTP/1.1\r\nHost: x\r\nContent-Length: 1000000\r\n\r\n", path)
+		resp, err := http.ReadResponse(bufio.NewReader(conn), nil)
+		if err != nil {
+			t.Fatal(path, err)
+		}
+		resp.Body.Close()
+		conn.Close()
+		if resp.StatusCode != 401 {
+			t.Error(path, resp.StatusCode)
+		}
+	}
+}
+
 func TestOllamaShowPsEmbeddingsAndRoot(t *testing.T) {
 	url, _ := ollamaServer(t)
 	status, body, _ := postJSON(url, "/api/show", testKey, `{"model":"chat"}`)
@@ -219,6 +245,11 @@ func TestOllamaShowPsEmbeddingsAndRoot(t *testing.T) {
 	}
 	if status, body := ollamaGet(t, url, "/", ""); status != 200 || body != "Ollama is running" {
 		t.Error(status, body)
+	}
+	if resp, err := http.Get(url + "/"); err != nil || resp.Header.Get("Vary") != "Accept" {
+		t.Error("Vary: Accept fehlt", err)
+	} else {
+		resp.Body.Close()
 	}
 	req, _ := http.NewRequest("GET", url+"/", nil)
 	req.Header.Set("Accept", "text/html")

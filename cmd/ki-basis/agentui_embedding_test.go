@@ -29,6 +29,9 @@ func TestDisconnectEmbeddingRemovesCompanion(t *testing.T) {
 	if code := call(); code != http.StatusOK {
 		t.Fatalf("disconnect: %d", code)
 	}
+	if a.settings.EmbeddingModel != "" {
+		t.Fatalf("embedding model kept: %q", a.settings.EmbeddingModel)
+	}
 	if _, err := os.Stat(filepath.Join(dir, "embedding")); !os.IsNotExist(err) {
 		t.Fatalf("embedding directory still there: %v", err)
 	}

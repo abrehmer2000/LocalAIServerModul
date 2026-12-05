@@ -105,7 +105,7 @@ func (a *localAgent) setupEmbedding(w http.ResponseWriter, r *http.Request) {
 }
 
 // disconnectEmbedding removes the companion: its identity is deleted and the chat engine restarts without the RAM reserve.
-// Revoking the node in the central is a separate admin step.
+// The answer carries the companion's node id so the central can revoke it.
 func (a *localAgent) disconnectEmbedding(w http.ResponseWriter, r *http.Request) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -113,20 +113,29 @@ func (a *localAgent) disconnectEmbedding(w http.ResponseWriter, r *http.Request)
 		writeLocalJSON(w, 409, map[string]string{"error": "embedding_not_connected"})
 		return
 	}
+	state, loadErr := agent.Load(a.embeddingState())
 	if err := a.auditSettingsChange(r.Context()); err != nil {
 		writeAPIError(w, err)
 		return
 	}
 	a.stopRunner()
-	if os.RemoveAll(filepath.Dir(a.embeddingState())) != nil {
-		writeLocalJSON(w, 500, map[string]string{"error": "storage_failed"})
-		return
-	}
+	removeErr := os.RemoveAll(filepath.Dir(a.embeddingState()))
 	settings := a.settings
-	settings.EmbeddingModel = ""
-	if err := a.persistAndStart(settings); err != nil {
-		writeAPIError(w, err)
-		return
+	if removeErr == nil {
+		settings.EmbeddingModel = ""
 	}
-	writeLocalJSON(w, 200, map[string]bool{"disconnected": true})
+	// The chat engine must run again even if the companion's files could not be removed.
+	startErr := a.persistAndStart(settings)
+	switch {
+	case removeErr != nil:
+		writeLocalJSON(w, 500, map[string]string{"error": "storage_failed"})
+	case startErr != nil:
+		writeAPIError(w, startErr)
+	default:
+		nodeID := ""
+		if loadErr == nil {
+			nodeID = state.Identity.Node.ID
+		}
+		writeLocalJSON(w, 200, map[string]any{"disconnected": true, "node_id": nodeID})
+	}
 }

@@ -227,7 +227,7 @@ func (c *central) enrollLocalEmbedding(w http.ResponseWriter, r *http.Request) {
 	c.handOver(w, r, session, rec, path)
 }
 
-// disconnectLocalEmbedding makes the agent of this host drop the embedding companion; the dashboard then revokes the node.
+// disconnectLocalEmbedding makes the agent of this host drop the embedding companion and revokes its node.
 func (c *central) disconnectLocalEmbedding(w http.ResponseWriter, r *http.Request) {
 	if c.ctl == nil || !requireLoopbackPeer(w, r) {
 		return
@@ -243,11 +243,32 @@ func (c *central) disconnectLocalEmbedding(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	defer res.Body.Close()
-	if res.StatusCode != http.StatusOK {
+	var answer struct {
+		NodeID string `json:"node_id"`
+	}
+	if res.StatusCode != http.StatusOK || json.NewDecoder(io.LimitReader(res.Body, 1<<16)).Decode(&answer) != nil {
 		writeError(w, http.StatusBadGateway, "local_agent_disconnect_failed")
 		return
 	}
+	if answer.NodeID != "" && !c.revokeNode(r, answer.NodeID) {
+		writeError(w, http.StatusBadGateway, "local_agent_revoke_failed")
+		return
+	}
 	writeJSON(w, http.StatusOK, map[string]bool{"disconnected": true})
+}
+
+// revokeNode runs the control plane's own revocation so a removed companion leaves no active node behind;
+// a node that is unknown or already revoked (409) is as good as revoked.
+func (c *central) revokeNode(r *http.Request, id string) bool {
+	req := r.Clone(r.Context())
+	req.Method = http.MethodPost
+	req.URL = &url.URL{Path: "/admin/nodes/" + url.PathEscape(id) + "/revoke"}
+	req.RequestURI = req.URL.Path
+	req.Body = http.NoBody
+	req.ContentLength = 0
+	rec := &captured{header: http.Header{}, status: http.StatusOK}
+	c.ctl.AdminHandler().ServeHTTP(rec, req)
+	return rec.status == http.StatusOK || rec.status == http.StatusConflict
 }
 
 func (c *central) handOver(w http.ResponseWriter, r *http.Request, s agentSession, rec *captured, embeddingModel string) {

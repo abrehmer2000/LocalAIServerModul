@@ -3,6 +3,7 @@ package central
 import (
 	"bytes"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -50,6 +51,7 @@ func (f *fakeAgent) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusCreated)
 	case "/setup/embedding/disconnect":
 		f.removed = true
+		_, _ = io.WriteString(w, `{"disconnected":true,"node_id":"this-pc-embedding"}`)
 	default:
 		http.NotFound(w, r)
 	}

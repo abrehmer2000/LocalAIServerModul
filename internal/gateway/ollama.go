@@ -424,16 +424,19 @@ func (g *Gateway) ollama(kind string) http.HandlerFunc {
 	return g.track(func(w http.ResponseWriter, r *http.Request) {
 		ow := &ollamaWriter{ResponseWriter: w, kind: kind}
 		defer ow.finish()
+		// The key is checked before the body is read, so unauthenticated clients cannot make us buffer it.
+		e, ok := g.identify(ow, r)
+		if !ok {
+			return
+		}
+		g.met.endpoints.Delete(e.RequestID) // the inner handler identifies again and registers its own id
 		raw, err := io.ReadAll(http.MaxBytesReader(ow, r.Body, g.cfg.MaxBodyBytes))
 		var body []byte
 		if err == nil {
 			body, ow.model, err = ollamaBody(kind, raw)
 		}
 		if err != nil {
-			e, ok := g.identify(ow, r) // a bad body must not be answered before the key is checked
-			if ok {
-				g.rejectBody(ow, e, err)
-			}
+			g.rejectBody(ow, e, err)
 			return
 		}
 		r2, _ := http.NewRequestWithContext(r.Context(), http.MethodPost, target, bytes.NewReader(body))
@@ -486,10 +489,10 @@ func (g *Gateway) ollamaModels(w http.ResponseWriter, r *http.Request) bool {
 // ollamaShow answers POST /api/show with what clients use to pick features: context length and capabilities.
 func (g *Gateway) ollamaShow(w http.ResponseWriter, r *http.Request) {
 	var v struct{ Model, Name string }
-	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, g.cfg.MaxBodyBytes))
 	if !g.ollamaModels(w, r) {
 		return
 	}
+	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, g.cfg.MaxBodyBytes))
 	if err == nil {
 		err = json.Unmarshal(body, &v)
 	}
@@ -542,6 +545,7 @@ func (g *Gateway) ollamaPs(w http.ResponseWriter, r *http.Request) {
 // Neither answer contains data, so no key is needed.
 func ollamaRoot(dashboard http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Add("Vary", "Accept") // the same URL answers differently by Accept, caches must not mix them
 		if (r.Method == http.MethodGet || r.Method == http.MethodHead) && !strings.Contains(r.Header.Get("Accept"), "text/html") {
 			w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 			if r.Method == http.MethodGet {

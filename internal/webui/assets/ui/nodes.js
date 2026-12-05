@@ -254,7 +254,6 @@ KB.register("nodes", (ctx) => {
       try {
         const result = await ctx.setup.localAgentRequest("/admin/local-agent/embedding/disconnect", {});
         if (!result.ok) throw Error(embeddingErrors[result.code] || "Embedding-Modell konnte nicht entfernt werden.");
-        await adminRequest("/admin/nodes/" + encodeURIComponent(device.id) + "/revoke", {});
         void load();
       } catch (e) {
         note.textContent = e.message;
@@ -266,6 +265,7 @@ KB.register("nodes", (ctx) => {
   }
   const embeddingErrors = {
     local_agent_disconnect_failed: "Der Agent konnte das Embedding-Modell nicht entfernen.",
+    local_agent_revoke_failed: "Das Embedding-Modell wurde entfernt, der Knoten aber nicht widerrufen. Bitte manuell widerrufen.",
     embedding_model_required: "Bitte den Pfad der Embedding-GGUF-Datei eintragen.",
     local_agent_unavailable: "Auf diesem Rechner läuft kein Agent.",
     local_agent_not_connected: "Der Agent dieses Rechners ist noch nicht verbunden.",
