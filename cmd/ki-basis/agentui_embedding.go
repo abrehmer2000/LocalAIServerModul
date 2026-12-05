@@ -60,7 +60,7 @@ func (a *localAgent) startEmbedding() error {
 
 type embeddingRequest struct {
 	Bundle control.Bundle `json:"bundle"`
-	// Model is the path of the operator's embedding GGUF; empty when the catalog entry downloads its own file.
+	// Model is the path of the operator's embedding GGUF; the central always requires it.
 	Model string `json:"model,omitempty"`
 }
 
@@ -102,4 +102,31 @@ func (a *localAgent) setupEmbedding(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeLocalJSON(w, 201, map[string]bool{"connected": true})
+}
+
+// disconnectEmbedding removes the companion: its identity is deleted and the chat engine restarts without the RAM reserve.
+// Revoking the node in the central is a separate admin step.
+func (a *localAgent) disconnectEmbedding(w http.ResponseWriter, r *http.Request) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if _, err := os.Stat(a.embeddingState()); err != nil {
+		writeLocalJSON(w, 409, map[string]string{"error": "embedding_not_connected"})
+		return
+	}
+	if err := a.auditSettingsChange(r.Context()); err != nil {
+		writeAPIError(w, err)
+		return
+	}
+	a.stopRunner()
+	if os.RemoveAll(filepath.Dir(a.embeddingState())) != nil {
+		writeLocalJSON(w, 500, map[string]string{"error": "storage_failed"})
+		return
+	}
+	settings := a.settings
+	settings.EmbeddingModel = ""
+	if err := a.persistAndStart(settings); err != nil {
+		writeAPIError(w, err)
+		return
+	}
+	writeLocalJSON(w, 200, map[string]bool{"disconnected": true})
 }

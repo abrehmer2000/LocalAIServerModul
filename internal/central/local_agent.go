@@ -163,6 +163,7 @@ func (c *central) registerLocalAgentRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /admin/local-agent", c.enrollLocalAgent)
 	mux.HandleFunc("POST /admin/local-agent/start", c.startLocalAgent)
 	mux.HandleFunc("POST /admin/local-agent/embedding", c.enrollLocalEmbedding)
+	mux.HandleFunc("POST /admin/local-agent/embedding/disconnect", c.disconnectLocalEmbedding)
 }
 
 // enrollLocalAgent issues a normal enrollment and hands it to the agent of this host.
@@ -224,6 +225,29 @@ func (c *central) enrollLocalEmbedding(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	c.handOver(w, r, session, rec, path)
+}
+
+// disconnectLocalEmbedding makes the agent of this host drop the embedding companion; the dashboard then revokes the node.
+func (c *central) disconnectLocalEmbedding(w http.ResponseWriter, r *http.Request) {
+	if c.ctl == nil || !requireLoopbackPeer(w, r) {
+		return
+	}
+	session, err := c.agentLink.find(r.Context())
+	if err != nil {
+		writeError(w, http.StatusConflict, "local_agent_unavailable")
+		return
+	}
+	res, err := c.agentLink.call(r.Context(), session, http.MethodPost, "/setup/embedding/disconnect", []byte("{}"))
+	if err != nil {
+		writeError(w, http.StatusBadGateway, "local_agent_disconnect_failed")
+		return
+	}
+	defer res.Body.Close()
+	if res.StatusCode != http.StatusOK {
+		writeError(w, http.StatusBadGateway, "local_agent_disconnect_failed")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]bool{"disconnected": true})
 }
 
 func (c *central) handOver(w http.ResponseWriter, r *http.Request, s agentSession, rec *captured, embeddingModel string) {

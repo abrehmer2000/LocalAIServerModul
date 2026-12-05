@@ -98,11 +98,10 @@ func (m *ModelManager) beginRun(
 	m.mu.Unlock()
 	for i := range profs {
 		profs[i].Embedding = p.Model.Embedding
-		if !p.Model.Embedding {
-			profs[i].MMProj = findMMProj(path)
-		}
 		if p.Model.Embedding {
 			profs[i].Threads = min(profs[i].Threads, embeddingThreads)
+		} else {
+			profs[i].MMProj = findMMProj(path)
 		}
 	}
 	// Our own previous instances are already stopped; a check racing with their socket teardown is retried once.

@@ -31,9 +31,9 @@ Ollama-Clients setzen `OLLAMA_HOST=http://host:11434`. Bei KI-Basis gibt es den 
 |---|---|
 | OpenAI-kompatible Werkzeuge (Open WebUI, SDKs, IDE-Plugins mit „OpenAI-kompatibel“) | `OPENAI_BASE_URL=https://<zentrale>:8443/v1`, `OPENAI_API_KEY=<Schlüssel>` |
 | Claude Code | `ANTHROPIC_BASE_URL=https://<zentrale>:8443`, `ANTHROPIC_AUTH_TOKEN=<Schlüssel>` (Panel „Claude Code verbinden“) |
-| Embeddings (`/api/embed`) | `POST https://<zentrale>:8443/v1/embeddings` mit `model` und `input`; Embedding-GGUF-Datei als „Eigene Embedding-GGUF-Datei“ einrichten |
+| Embeddings (`/api/embed`) | `/api/embed` funktioniert direkt, oder `POST https://<zentrale>:8443/v1/embeddings` mit `model` und `input`; Embedding-GGUF-Datei als Begleitknoten einrichten |
 | Textfortsetzung (`/api/generate`) | `POST /v1/completions` mit `model` und `prompt` |
-| Werkzeuge, die nur die Ollama-Schnittstelle sprechen | `OLLAMA_HOST=https://<zentrale>:8443` plus Schlüssel als Bearer-Token; Bilder wie in README „Bilder“; ohne `tools` und Modellverwaltung (`pull` u. a.), das geht über das Dashboard |
+| Werkzeuge, die nur die Ollama-Schnittstelle sprechen | `OLLAMA_HOST=https://<zentrale>:8443` plus Schlüssel als Bearer-Token (`/api/chat`, `generate`, `embed`, `tags`, `version`); Bilder wie in README „Bilder“; ohne `tools` und Modellverwaltung (`pull` u. a.), das geht über das Dashboard |
 
 Der Schlüssel ist Pflicht. Das TLS-Zertifikat stammt aus der Installations-CA: CA-Datei im Dashboard unter „Im Netzwerk freigeben“ herunterladen und im Client hinterlegen (`NODE_EXTRA_CA_CERTS`, `SSL_CERT_FILE`).
 
@@ -43,9 +43,9 @@ Dass Claude Code und das OpenAI-Python-SDK gegen KI-Basis laufen, prüft das E2E
 
 - **Ein Modell pro Server, mehrere Server pro Alias.** Gleichzeitige Anfragen teilen sich Slots; ist alles belegt, wartet die Anfrage in der Warteschlange oder erhält 429 `model_busy`.
 - **Kein automatisches Nachladen.** Modelle laufen, solange der Server läuft; es gibt kein „Modell bei Bedarf laden und entladen“.
-- **Embeddings und Completions** gibt es unter `/v1/embeddings` und `/v1/completions`; ein Server bedient ein Modell, also braucht ein Embedding-Modell einen eigenen Server.
+- **Embeddings und Completions** gibt es unter `/v1/embeddings` und `/v1/completions` (sowie `/api/embed`). Ein Server bedient ein Modell; ein Embedding-Modell läuft deshalb als Begleitknoten auf demselben Rechner („Embedding-Modell hinzufügen“ auf der Serverkarte, entfernbar dort oder im Agentenfenster).
 - **Kein `ollama run` im Terminal**, kein Modell-Hub zum Teilen eigener Modelle. Der Downloadkatalog ist eine feste Allowlist.
-- **Strenge Eingabeprüfung.** Unbekannte Felder führen zu 400; die Fehlermeldung und `param` nennen das Feld ([FEHLERCODES.md](../FEHLERCODES.md)).
+- **Eingabeprüfung.** Unbekannte Felder auf der obersten Ebene werden verworfen und nur dem Namen nach im Audit vermerkt; ungültige Werte, `messages`, `tools` und `response_format` ergeben 400, Meldung und `param` nennen das Feld ([FEHLERCODES.md](../FEHLERCODES.md)).
 - **Audit.** Metadaten je Anfrage (Zeit, Schlüsselbesitzer, Modell, Tokenzahlen, Ergebnis), keine Inhalte.
 
 ## Wann KI-Basis, wann Ollama
@@ -59,7 +59,7 @@ Dass Claude Code und das OpenAI-Python-SDK gegen KI-Basis laufen, prüft das E2E
 | Nachvollziehbarkeit ohne Inhalte, geprüfte Modelldatei | KI-Basis (Audit mit `model_sha256`, Revision `local-<sha12>` bei eigenen Dateien) |
 | Claude Code gegen lokale Modelle | KI-Basis (`/v1/messages`) |
 | Modelle bei Bedarf laden und entladen, viele Modelle auf einem Rechner | Ollama |
-| Werkzeuge, die nur die Ollama-Schnittstelle sprechen | Ollama |
+| Werkzeuge, die `tools` oder Modellverwaltung der Ollama-Schnittstelle brauchen | Ollama |
 | Eigenen Modell-Hub, `ollama run` im Terminal | Ollama |
 
 ## Vorgehen

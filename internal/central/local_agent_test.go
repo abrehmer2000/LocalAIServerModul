@@ -23,6 +23,7 @@ type fakeAgent struct {
 	connected bool
 	bundle    map[string]any
 	embedding map[string]any
+	removed   bool
 }
 
 func (f *fakeAgent) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -47,6 +48,8 @@ func (f *fakeAgent) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		_ = json.NewDecoder(r.Body).Decode(&in)
 		f.embedding = in
 		w.WriteHeader(http.StatusCreated)
+	case "/setup/embedding/disconnect":
+		f.removed = true
 	default:
 		http.NotFound(w, r)
 	}
@@ -147,6 +150,15 @@ func TestLocalAgentEnrollmentIsSingleUseAndAudited(t *testing.T) {
 	agent.mu.Unlock()
 	if gotModel != "/models/embed.gguf" {
 		t.Fatalf("agent got embedding model %q", gotModel)
+	}
+	if code, text := postBody("/admin/local-agent/embedding/disconnect", "{}"); code != http.StatusOK {
+		t.Fatalf("embedding disconnect: %d %s", code, text)
+	}
+	agent.mu.Lock()
+	removed := agent.removed
+	agent.mu.Unlock()
+	if !removed {
+		t.Fatal("agent was not asked to drop the embedding node")
 	}
 	stop()
 	if err := <-done; err != nil {

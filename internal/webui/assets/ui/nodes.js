@@ -238,7 +238,34 @@ KB.register("nodes", (ctx) => {
     wrap.append(path, add, note);
     return wrap;
   }
+  // Removes the embedding companion: the agent drops it and restarts the chat engine, then its node access is revoked.
+  function embeddingRemoveControl(device) {
+    const wrap = document.createElement("div");
+    wrap.className = "launch-field";
+    const remove = document.createElement("button");
+    remove.type = "button";
+    remove.className = "secondary danger";
+    remove.textContent = "Embedding-Modell entfernen";
+    const note = document.createElement("small");
+    note.setAttribute("role", "status");
+    remove.addEventListener("click", async () => {
+      if (!confirm("Embedding-Modell " + device.id + " entfernen? Die Dokumentensuche (RAG) funktioniert dann nicht mehr.")) return;
+      remove.disabled = true;
+      try {
+        const result = await ctx.setup.localAgentRequest("/admin/local-agent/embedding/disconnect", {});
+        if (!result.ok) throw Error(embeddingErrors[result.code] || "Embedding-Modell konnte nicht entfernt werden.");
+        await adminRequest("/admin/nodes/" + encodeURIComponent(device.id) + "/revoke", {});
+        void load();
+      } catch (e) {
+        note.textContent = e.message;
+        remove.disabled = false;
+      }
+    });
+    wrap.append(remove, note);
+    return wrap;
+  }
   const embeddingErrors = {
+    local_agent_disconnect_failed: "Der Agent konnte das Embedding-Modell nicht entfernen.",
     embedding_model_required: "Bitte den Pfad der Embedding-GGUF-Datei eintragen.",
     local_agent_unavailable: "Auf diesem Rechner läuft kein Agent.",
     local_agent_not_connected: "Der Agent dieses Rechners ist noch nicht verbunden.",
@@ -314,6 +341,8 @@ KB.register("nodes", (ctx) => {
         !data.devices.some((d) => d.model === "local-embedding-gguf" && !d.revoked)
       )
         card.append(embeddingControl(device));
+      if (!device.revoked && device.model === "local-embedding-gguf" && ctx.setup.isThisHost(device.id))
+        card.append(embeddingRemoveControl(device));
       if (waiting && !(ctx.setup.isThisHost(device.id) && !report.os)) {
         const resume = document.createElement("button");
         resume.type = "button";

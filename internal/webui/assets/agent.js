@@ -137,6 +137,18 @@
       $("embedding-add").disabled = false;
     }
   });
+  $("embedding-remove-button").addEventListener("click", async () => {
+    if (!confirm("Embedding-Modell von diesem Rechner entfernen? Die Dokumentensuche (RAG) funktioniert dann nicht mehr.")) return;
+    $("embedding-remove-button").disabled = true;
+    try {
+      await api("/setup/embedding/disconnect", {});
+      await status();
+    } catch (error) {
+      $("embedding-status").textContent = error.message;
+    } finally {
+      $("embedding-remove-button").disabled = false;
+    }
+  });
   async function status() {
     try {
       const s = await api("/setup/status");
@@ -189,6 +201,7 @@
       $("operation-panel").hidden = !connected;
       $("embedding-panel").hidden = !connected;
       $("embedding-form").hidden = Boolean(s.embedding);
+      $("embedding-remove").hidden = !s.embedding;
       $("embedding-status").textContent = s.embedding
         ? "Embedding-Knoten " + s.embedding.node_id + ": " + (embeddingStates[s.embedding.report?.state] || "startet")
         : "";
