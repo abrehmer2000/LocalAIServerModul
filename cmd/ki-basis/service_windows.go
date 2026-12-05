@@ -57,9 +57,9 @@ func openServiceLog(dir string) func() {
 type windowsService struct{ opts serviceOptions }
 
 // Execute implements svc.Handler: it starts the role, then cancels it gracefully on stop or shutdown.
-func (w *windowsService) Execute(_ []string, requests <-chan svc.ChangeRequest, status chan<- svc.Status) (bool, uint32) {
+func (w *windowsService) Execute(args []string, requests <-chan svc.ChangeRequest, status chan<- svc.Status) (bool, uint32) {
 	status <- svc.Status{State: svc.StartPending}
-	if skipAgentStart(w.opts) {
+	if shouldSkipServiceStart(args, w.opts) {
 		return false, 0
 	}
 	ctx, cancel := context.WithCancel(context.Background())
@@ -147,7 +147,7 @@ func startService(m *mgr.Mgr, name string, noStart bool) error {
 		return err
 	}
 	defer s.Close()
-	if err = s.Start(); err != nil {
+	if err = s.Start(onDemandStartArg); err != nil {
 		return fmt.Errorf("start service: %w", err)
 	}
 	return nil

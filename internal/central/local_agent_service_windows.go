@@ -11,6 +11,9 @@ import (
 
 const agentServiceName = "KI-Basis-Agent"
 
+// onDemandStartArg tells the agent service this start is deliberate (see cmd/ki-basis/autostart_flag.go).
+const onDemandStartArg = "on-demand"
+
 // openAgentService asks only for the rights it needs: LocalService may not open the whole service manager.
 func openAgentService(access uint32) (*mgr.Service, error) {
 	scm, err := windows.OpenSCManager(nil, nil, windows.SC_MANAGER_CONNECT)
@@ -46,7 +49,7 @@ func startWindowsAgentService() error {
 		return err
 	}
 	defer s.Close()
-	if err = s.Start(); err != nil && !errors.Is(err, windows.ERROR_SERVICE_ALREADY_RUNNING) {
+	if err = s.Start(onDemandStartArg); err != nil && !errors.Is(err, windows.ERROR_SERVICE_ALREADY_RUNNING) {
 		return err
 	}
 	return nil

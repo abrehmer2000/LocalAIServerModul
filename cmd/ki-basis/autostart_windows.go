@@ -21,7 +21,11 @@ func configureAutostart(_, dir string, enabled bool) error {
 	if err = setAutostartFlag(dir, enabled); err != nil || !enabled {
 		return err
 	}
-	if err = windows.StartService(h, 0, nil); err != nil && !errors.Is(err, windows.ERROR_SERVICE_ALREADY_RUNNING) {
+	arg, err := windows.UTF16PtrFromString(onDemandStartArg)
+	if err != nil {
+		return err
+	}
+	if err = windows.StartService(h, 1, &arg); err != nil && !errors.Is(err, windows.ERROR_SERVICE_ALREADY_RUNNING) {
 		return err
 	}
 	return nil

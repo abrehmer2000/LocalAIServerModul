@@ -2,6 +2,10 @@
 
 Verhaltensänderungen seit Commit `84cc728` (Stand 01.12.2026). Das Umstellen einer bestehenden Installation beschreibt [UPGRADE.md](UPGRADE.md). Fehlerbedeutungen: [FEHLERCODES.md](FEHLERCODES.md). Begriffe: [GLOSSAR.md](GLOSSAR.md).
 
+## Windows: „Diesen Rechner verwenden“ funktioniert wieder
+
+- **Gezielter Dienststart**: Dashboard-Aktionen starten den Agent-Dienst mit dem Argument `on-demand`; nur der Rechnerstart beendet den Dienst bei fehlender `agent.json` oder gesetztem `autostart.off` sofort. Zuvor entstand beim ersten Verbinden keine Agent-UI-Sitzung.
+
 ## Sicherheitsfix: Rechteausweitung unter Windows
 
 - **LocalService darf den Agent-Dienst nicht mehr umkonfigurieren**: Die Dienst-ACL vergibt an LocalService nur noch Abfragen und Starten (kein `SERVICE_CHANGE_CONFIG`); sonst hätte die netzexponierte Zentrale `binPath` oder Konto ändern und SYSTEM werden können. Der Agent-Dienst steht fest auf automatischem Start; „Autostart“ ist die Datei `autostart.off` im Datenordner.

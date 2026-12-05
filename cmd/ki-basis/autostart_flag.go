@@ -51,3 +51,17 @@ func skipAgentStart(o serviceOptions) bool {
 	}
 	return true
 }
+
+// onDemandStartArg marks a deliberate start (dashboard "Diesen Rechner verwenden" or "Starten"); only the machine
+// boot starts the service without it, so only the boot honours "not connected" and "autostart off".
+const onDemandStartArg = "on-demand"
+
+// shouldSkipServiceStart decides for the service start; args are the SCM start arguments (args[0] is the service name).
+func shouldSkipServiceStart(args []string, o serviceOptions) bool {
+	for _, a := range args[min(1, len(args)):] {
+		if a == onDemandStartArg {
+			return false
+		}
+	}
+	return skipAgentStart(o)
+}
