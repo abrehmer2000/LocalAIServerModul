@@ -54,6 +54,7 @@ func configureAutostart(executable, dir string, enabled bool) error {
 		}
 		// without linger the user unit starts only at login, which is no autostart after a reboot
 		if err = enableLinger(runCommand, currentUserName()); err != nil {
+			_ = exec.Command("systemctl", "--user", "disable", "ki-basis-agent.service").Run() // keep display and state equal
 			return err
 		}
 	} else {

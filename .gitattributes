@@ -1,0 +1,4 @@
+# Generated/packaged text must stay LF on Windows checkouts (byte-compared by tests).
+packaging/linux/* text eol=lf
+packaging/macos/** text eol=lf
+*.go text eol=lf

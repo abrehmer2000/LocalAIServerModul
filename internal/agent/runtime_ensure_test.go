@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -162,5 +163,29 @@ func TestPruneRuntimesKeepsActiveAndNewest(t *testing.T) {
 	}
 	if len(got) != 2 || !got["active"] || !got["old3"] {
 		t.Fatalf("kept %v", got)
+	}
+}
+
+func TestActivateRuntimeConcurrentKeepsCompletedTarget(t *testing.T) {
+	f := newRuntimeFixture(t, nil, "")
+	const workers = 4
+	paths := make([]string, workers)
+	errs := make([]error, workers)
+	var wg sync.WaitGroup
+	for i := range workers {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			paths[i], errs[i] = f.m.activateRuntime(context.Background(), "g", f.entry)
+		}()
+	}
+	wg.Wait()
+	for i := range workers {
+		if errs[i] != nil {
+			t.Fatalf("worker %d: %v", i, errs[i])
+		}
+		if _, err := os.Stat(paths[i]); err != nil {
+			t.Fatalf("worker %d: runtime missing: %v", i, err)
+		}
 	}
 }

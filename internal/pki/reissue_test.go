@@ -3,6 +3,7 @@ package pki
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 )
 
@@ -30,7 +31,7 @@ func TestReissueGatewayKeepsCAAndUnionsHosts(t *testing.T) {
 		}
 	}
 	info, err := os.Stat(filepath.Join(dir, "gateway.key"))
-	if err != nil || info.Mode().Perm() != 0600 {
+	if err != nil || (runtime.GOOS != "windows" && info.Mode().Perm() != 0600) { // Windows has no POSIX modes
 		t.Fatalf("key mode %v %v", info, err)
 	}
 }
