@@ -133,6 +133,10 @@ func (s *Service) revokeKey(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.refreshRing(r, id)
+	// After the ring refresh, so no new waiter of this key can be admitted; running requests finish.
+	if s.pool != nil {
+		s.pool.DropKey(id)
+	}
 	respond(w, 200, map[string]string{"id": id, "status": "revoked"})
 }
 

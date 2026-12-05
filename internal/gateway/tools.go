@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"regexp"
 )
 
@@ -30,18 +31,20 @@ func validateTextContent(raw json.RawMessage) error {
 	if json.Unmarshal(t, &parts) != nil {
 		return errors.New("content must be string or array of text parts")
 	}
-	for _, p := range parts {
+	for j, p := range parts {
 		var part struct {
 			Type string `json:"type"`
 			Text string `json:"text"`
+		}
+		// the type is read first: image parts carry fields the strict decode below rejects
+		_ = json.Unmarshal(p, &part)
+		if part.Type == "image_url" || part.Type == "image" {
+			return &fieldError{param: fmt.Sprintf("content[%d]", j), msg: "Bilder werden noch nicht unterstützt"}
 		}
 		d := json.NewDecoder(bytes.NewReader(p))
 		d.DisallowUnknownFields()
 		if d.Decode(&part) != nil {
 			return errors.New("invalid content part")
-		}
-		if part.Type == "image_url" || part.Type == "image" {
-			return errors.New("image content parts are not supported")
 		}
 		if part.Type != "text" {
 			return errors.New("only text content parts supported")

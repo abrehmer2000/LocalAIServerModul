@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"localaiserver/internal/config"
 	"net/http"
@@ -44,10 +45,44 @@ func badField(param string) error {
 // paramOf returns a client-safe field name from err, or "" when err names none.
 func paramOf(err error) (param, msg string) {
 	var fe *fieldError
+	if errors.As(err, &fe) && fe.param == "" {
+		return "", fe.msg
+	}
 	if errors.As(err, &fe) && paramNameRE.MatchString(fe.param) {
 		return fe.param, fe.msg + ": " + fe.param
 	}
+	var se *json.SyntaxError
+	var tooLarge *http.MaxBytesError
+	switch {
+	case errors.As(err, &tooLarge):
+		return "", "Anfrage zu groß"
+	case errors.As(err, &se):
+		return "", fmt.Sprintf("JSON nicht lesbar (Byte %d)", se.Offset)
+	case errors.Is(err, io.ErrUnexpectedEOF), errors.Is(err, io.EOF):
+		return "", "JSON nicht lesbar (Eingabe endet unerwartet)"
+	}
 	return "", genericInvalid
+}
+
+// scopeField prefixes the param of a fieldError with its enclosing path.
+func scopeField(err error, prefix string) error {
+	var fe *fieldError
+	if errors.As(err, &fe) && strings.HasPrefix(fe.param, "content[") {
+		return &fieldError{param: prefix + "." + fe.param, msg: fe.msg}
+	}
+	return err
+}
+
+// jsonSyntaxError describes where body stops being JSON, without echoing any of it.
+func jsonSyntaxError(body []byte, err error) error {
+	var se *json.SyntaxError
+	off := int64(len(body))
+	if errors.As(err, &se) {
+		off = min(se.Offset, off)
+	}
+	line := 1 + bytes.Count(body[:off], []byte("\n"))
+	col := int(off) - bytes.LastIndexByte(body[:off], '\n')
+	return &fieldError{msg: fmt.Sprintf("JSON nicht lesbar (Zeile %d, Spalte %d)", line, col)}
 }
 
 // chatJSONFields lists the JSON names of the chatRequest struct.
@@ -71,11 +106,14 @@ func parseChatBody(w http.ResponseWriter, r *http.Request, c config.Config) (v c
 	}
 	var top map[string]json.RawMessage
 	d := json.NewDecoder(bytes.NewReader(body))
-	if err = d.Decode(&top); err != nil || top == nil {
-		return v, nil, errors.New("object required")
+	if err = d.Decode(&top); err != nil {
+		return v, nil, jsonSyntaxError(body, err)
+	}
+	if top == nil {
+		return v, nil, &fieldError{msg: "JSON-Objekt erwartet"}
 	}
 	if d.Decode(new(any)) != io.EOF {
-		return v, nil, errors.New("trailing JSON")
+		return v, nil, &fieldError{msg: "Nach dem JSON-Objekt folgen weitere Daten"}
 	}
 	known, drop := chatJSONFields(), ignoredChatFields()
 	for k := range top {

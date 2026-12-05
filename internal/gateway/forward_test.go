@@ -221,7 +221,7 @@ func TestMessagesStreamAbortIsAuditedFailed(t *testing.T) {
 		io.WriteString(w, "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"id\":\"m\",\"usage\":{}}}\n\n")
 	})
 	code, body := post(t, url, "/v1/messages", msgReq+`,"stream":true}`)
-	if code != 200 || !strings.Contains(body, "Inference stream interrupted") {
+	if code != 200 || !strings.Contains(body, "Inferenz-Stream unterbrochen") {
 		t.Fatal(code, body)
 	}
 	a.mu.Lock()

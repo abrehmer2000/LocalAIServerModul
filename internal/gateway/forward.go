@@ -23,7 +23,7 @@ import (
 )
 
 const (
-	genericInvalid = "Invalid, unsupported or oversized request; see API documentation"
+	genericInvalid = "Ungültige, nicht unterstützte oder zu große Anfrage; siehe API-Dokumentation"
 
 	maxUpstreamBody        = 16 << 20 // largest non-streaming upstream response accepted
 	maxSSEEvent            = 1 << 20  // largest single SSE event accepted from upstream
@@ -65,7 +65,7 @@ func (g *Gateway) chatDialect() dialect {
 			out, err := normalize([]byte(data), model, e)
 			return "", string(out), false, err
 		},
-		streamErr: "data: {\"error\":{\"message\":\"Inference stream interrupted\",\"type\":\"gateway_error\",\"code\":" +
+		streamErr: "data: {\"error\":{\"message\":\"Inferenz-Stream unterbrochen\",\"type\":\"gateway_error\",\"code\":" +
 			"\"stream_interrupted\"}}\n\n",
 	}
 }
@@ -248,17 +248,19 @@ func upstreamHeaders(n *pool.Node, affinity string) http.Header {
 func acquireFailure(err error) (status int, code, msg, retryAfter string) {
 	switch {
 	case errors.Is(err, pool.ErrQueueFull), errors.Is(err, pool.ErrWaitTimeout):
-		return 429, "model_busy", "No model capacity available; retry later", retryAfterBusy
+		return 429, "model_busy", "Keine Modellkapazität frei; später erneut versuchen", retryAfterBusy
 	case errors.Is(err, pool.ErrContextTooLarge):
-		return 400, "context_too_large", "Prompt exceeds the context size of every available server", ""
+		return 400, "context_too_large", "Der Prompt überschreitet die Kontextgröße aller verfügbaren Server", ""
 	case errors.Is(err, pool.ErrUnavailable):
-		return 503, "model_unavailable", "Model currently unavailable; retry later", retryAfterUnavailable
+		return 503, "model_unavailable", "Modell derzeit nicht verfügbar; später erneut versuchen", retryAfterUnavailable
 	case errors.Is(err, errShuttingDown):
-		return 503, "shutting_down", "Gateway is shutting down; retry later", retryAfterShutdown
+		return 503, "shutting_down", "Gateway wird beendet; später erneut versuchen", retryAfterShutdown
+	case errors.Is(err, pool.ErrKeyRevoked):
+		return 401, "key_revoked", "API-Schlüssel wurde widerrufen", ""
 	case errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
-		return 499, "client_cancelled", "Client cancelled request", ""
+		return 499, "client_cancelled", "Anfrage vom Client abgebrochen", ""
 	}
-	return 503, "internal_error", "Internal error; retry later", retryAfterUnavailable
+	return 503, "internal_error", "Interner Fehler; später erneut versuchen", retryAfterUnavailable
 }
 
 // contextOverflow reports whether an upstream 400/413 body says the prompt did not fit the
@@ -290,7 +292,7 @@ func (g *Gateway) forward(w http.ResponseWriter, r *http.Request, e event.Event,
 	e.Type = "inference.accepted"
 	if err = g.append(e); err != nil {
 		slog.Error("accepted audit write failed", "request_id", e.RequestID, "err", err)
-		d.writeErr(w, 503, "audit_unavailable", "Audit storage unavailable")
+		d.writeErr(w, 503, "audit_unavailable", "Audit-Speicher nicht verfügbar")
 		return
 	}
 	e.Type = "inference.failed"
@@ -362,7 +364,7 @@ func (g *Gateway) sendUpstream(
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(upBody))
 	if err != nil {
-		d.writeErr(w, 500, "internal_error", "Cannot construct upstream request")
+		d.writeErr(w, 500, "internal_error", "Upstream-Anfrage konnte nicht erstellt werden")
 		return nil, faultNone, false
 	}
 	req.Header.Set("Content-Type", "application/json")
@@ -394,12 +396,12 @@ func (g *Gateway) failSend(ctx context.Context, w http.ResponseWriter, err error
 	case isCapacityError(err):
 		e.Status, e.Outcome = 429, "tunnel_capacity" // local saturation: neutral for the node
 		w.Header().Set("Retry-After", retryAfterBusy)
-		d.writeErr(w, 429, "model_busy", "No model capacity available; retry later")
+		d.writeErr(w, 429, "model_busy", "Keine Modellkapazität frei; später erneut versuchen")
 		return faultNone
 	default:
 		fault = faultTransport
 	}
-	d.writeErr(w, e.Status, e.Outcome, "Inference unavailable")
+	d.writeErr(w, e.Status, e.Outcome, "Inferenz nicht verfügbar")
 	return fault
 }
 
@@ -422,7 +424,7 @@ func (g *Gateway) handleResponse(
 	}
 	data, err := io.ReadAll(io.LimitReader(resp.Body, maxUpstreamBody+1))
 	if err != nil || len(data) > maxUpstreamBody {
-		d.writeErr(w, 502, "invalid_upstream", "Invalid inference response")
+		d.writeErr(w, 502, "invalid_upstream", "Ungültige Antwort der Inferenz")
 		if err != nil && ctx.Err() == nil {
 			return faultTransport
 		}
@@ -433,7 +435,7 @@ func (g *Gateway) handleResponse(
 	}
 	data, err = d.normalize(data, model, e)
 	if err != nil {
-		d.writeErr(w, 502, "invalid_upstream", "Invalid inference response")
+		d.writeErr(w, 502, "invalid_upstream", "Ungültige Antwort der Inferenz")
 		return faultServer
 	}
 	e.Type = "inference.completed"
@@ -458,7 +460,8 @@ func (g *Gateway) rejectUpstream(w http.ResponseWriter, resp *http.Response, e *
 		e.Status = 400
 		if contextOverflow(b) {
 			e.Outcome = "upstream_context_too_large"
-			d.writeErr(w, 400, "context_too_large", "Prompt is too long: it exceeds the context window of the inference engine")
+			// the English prefix stays: Claude Code matches "prompt is too long" to compact
+			d.writeErr(w, 400, "context_too_large", "Prompt is too long: er überschreitet das Kontextfenster der Inferenz-Engine")
 		} else {
 			e.Outcome = "upstream_invalid_request"
 			d.writeErr(w, 400, "invalid_request", genericInvalid)
@@ -466,7 +469,7 @@ func (g *Gateway) rejectUpstream(w http.ResponseWriter, resp *http.Response, e *
 		return faultNone
 	}
 	e.Outcome = "upstream_rejected"
-	d.writeErr(w, 502, e.Outcome, "Inference engine rejected request")
+	d.writeErr(w, 502, e.Outcome, "Die Inferenz-Engine hat die Anfrage abgelehnt")
 	if resp.StatusCode >= 500 {
 		return faultServer
 	}

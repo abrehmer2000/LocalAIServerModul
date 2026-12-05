@@ -38,6 +38,8 @@ var (
 	ErrUnavailable = errors.New("model has no available replica")
 	// ErrContextTooLarge means the prompt exceeds the per-slot context of every replica.
 	ErrContextTooLarge = errors.New("prompt exceeds the context size of every replica")
+	// ErrKeyRevoked fails a queued request whose API key was revoked while it waited.
+	ErrKeyRevoked = errors.New("api key revoked")
 )
 
 type waiter struct {
@@ -328,6 +330,29 @@ func (p *Pool) failAllLocked(model string, q *modelQueue, err error) {
 		close(w.ready)
 	}
 	p.armLocked(model, q)
+}
+
+// DropKey fails every queued waiter of key with ErrKeyRevoked and returns how many it failed.
+// Granted requests are untouched: they hold a slot and finish on their own.
+func (p *Pool) DropKey(key string) int {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	n := 0
+	for model, q := range p.queues {
+		if q.perKey[key] == 0 {
+			continue
+		}
+		for _, w := range q.scanLocked() {
+			if w.req.Key == key {
+				q.remove(w)
+				w.err = ErrKeyRevoked
+				close(w.ready)
+				n++
+			}
+		}
+		p.armLocked(model, q)
+	}
+	return n
 }
 
 // dispatch hands free slots to queued waiters.
