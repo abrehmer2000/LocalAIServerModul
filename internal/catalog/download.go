@@ -97,7 +97,7 @@ func Resolve(ctx context.Context, client *http.Client, alias string) (management
 	if !ok {
 		return management.Model{}, errors.New("model_not_in_catalog")
 	}
-	m := management.Model{ID: p.Alias, Repository: p.Repository, Filename: p.Filename}
+	m := management.Model{ID: p.Alias, Repository: p.Repository, Filename: p.Filename, Embedding: p.Embedding}
 	url := "https://huggingface.co/api/models/" + m.Repository + "?blobs=true"
 	if p.Commit != "" {
 		// Pinned: ask for exactly that revision, never the moving head.

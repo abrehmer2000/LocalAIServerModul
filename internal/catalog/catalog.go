@@ -36,6 +36,8 @@ const (
 	LocalAlias = "local-gguf"
 	// LocalRepository is the placeholder repository of locally supplied models; nothing is ever fetched from it.
 	LocalRepository = "local/gguf"
+	// LocalEmbeddingAlias is the operator-provided embedding GGUF; no built-in embedding model has a verifiable pin.
+	LocalEmbeddingAlias = "local-embedding-gguf"
 )
 
 // Profile is one downloadable model with its hardware requirements.
@@ -56,6 +58,8 @@ type Profile struct {
 	SHA256 string `json:"sha256,omitempty"`
 	// Local marks the entry that takes its file from the agent instead of Hugging Face; built-in only.
 	Local bool `json:"local,omitempty"`
+	// Embedding marks a model served for /v1/embeddings only; the engine then runs with --embeddings.
+	Embedding bool `json:"embedding,omitempty"`
 }
 
 // builtin is the Gemma 4 family in Google's official QAT Q4_0 GGUF repositories.
@@ -93,6 +97,9 @@ var builtin = []Profile{{
 	// No download: the agent reports the hash of its own file and the operator approves it.
 	Name: "Eigene GGUF-Datei", Alias: LocalAlias, Class: ClassStandard, Repository: LocalRepository,
 	Quantization: "GGUF", Source: "local", License: "Betreiber", Local: true,
+}, {
+	Name: "Eigene Embedding-GGUF-Datei", Alias: LocalEmbeddingAlias, Class: ClassStandard, Repository: LocalRepository,
+	Quantization: "GGUF", Source: "local", License: "Betreiber", Local: true, Embedding: true,
 }}
 
 var (

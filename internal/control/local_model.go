@@ -31,7 +31,7 @@ func localCandidate(p catalog.Profile, r management.Report) (m management.Model,
 	}
 	m = management.Model{
 		ID: p.Alias, Repository: p.Repository, Filename: name, Commit: catalog.LocalCommit(r.LocalSHA256),
-		SHA256: r.LocalSHA256, Size: r.LocalSize,
+		SHA256: r.LocalSHA256, Size: r.LocalSize, Embedding: p.Embedding,
 	}
 	return m, catalog.ValidModel(m)
 }

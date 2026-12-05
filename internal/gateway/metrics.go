@@ -88,6 +88,10 @@ func endpointLabel(path string) string {
 		return "chat"
 	case "/v1/messages":
 		return "messages"
+	case "/v1/completions":
+		return "completions"
+	case "/v1/embeddings":
+		return "embeddings"
 	}
 	return ""
 }

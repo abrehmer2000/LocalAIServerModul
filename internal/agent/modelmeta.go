@@ -19,6 +19,15 @@ func loadModelMeta(path string) *engine.ModelMeta {
 	return modelMetaFrom(md)
 }
 
+// embeddingPooling returns the --pooling value an embedding model needs: llama-server refuses to serve
+// /v1/embeddings without pooling, so a file that declares none gets mean pooling; otherwise "" keeps its default.
+func embeddingPooling(path string) string {
+	if md, err := gguf.ReadFile(path); err == nil && md.PoolingType > 0 {
+		return ""
+	}
+	return "mean"
+}
+
 func modelMetaFrom(md gguf.Metadata) *engine.ModelMeta {
 	if _, _, ok := md.HeadDims(); !ok {
 		slog.Warn("model has no attention metadata; using fixed engine sizing", "architecture", md.Architecture)

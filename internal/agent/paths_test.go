@@ -67,7 +67,7 @@ func TestOutboundTaskReachesMessagesEndpoint(t *testing.T) {
 	if p := a.seen(); len(p) != 1 || p[0] != "/v1/messages" {
 		t.Fatal(p)
 	}
-	if _, err := r.forwardTask(context.Background(), tunnel.Task{Path: "/v1/embeddings"}); err == nil {
+	if _, err := r.forwardTask(context.Background(), tunnel.Task{Path: "/v1/files"}); err == nil {
 		t.Fatal("disallowed path accepted")
 	}
 	if _, err := r.forwardTask(context.Background(), tunnel.Task{Path: "/v1/messages", Affinity: "zz"}); err == nil {
@@ -141,7 +141,7 @@ func TestInboundMessagesEndpoint(t *testing.T) {
 		t.Fatal("headers leaked", a.auth)
 	}
 	rec = httptest.NewRecorder()
-	h.ServeHTTP(rec, httptest.NewRequest("POST", "/v1/embeddings", strings.NewReader("{}")))
+	h.ServeHTTP(rec, httptest.NewRequest("POST", "/v1/files", strings.NewReader("{}")))
 	if rec.Code != 404 {
 		t.Fatal(rec.Code)
 	}

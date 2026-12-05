@@ -48,6 +48,7 @@ type Metadata struct {
 	HeadCountKV     int
 	KeyLength       int // attention.key_length (head dimension of keys)
 	ValueLength     int // attention.value_length
+	PoolingType     int // <arch>.pooling_type: 1 mean, 2 cls, 3 last, 4 rank; 0 = absent or none
 
 	// Per-layer KV head counts when the file stores them as an array (rare, e.g. hybrid models).
 	headCountKVLayers []int
@@ -279,6 +280,9 @@ func buildMetadata(arch string, ints map[string]int, arrays map[string][]int) Me
 		md.headCountKVLayers = a
 	}
 	md.sanitize()
+	if p := get("pooling_type"); p >= 1 && p <= 4 {
+		md.PoolingType = p
+	}
 	return md
 }
 
@@ -354,7 +358,7 @@ func (r *reader) array(key, arch string, kept map[string][]int, budget *int) {
 // wanted reports whether a key holds one of the numeric attributes we keep.
 func wanted(key string) bool {
 	for _, s := range []string{".block_count", ".embedding_length", ".context_length", ".attention.head_count",
-		".attention.head_count_kv", ".attention.key_length", ".attention.value_length"} {
+		".attention.head_count_kv", ".attention.key_length", ".attention.value_length", ".pooling_type"} {
 		if strings.HasSuffix(key, s) {
 			return true
 		}

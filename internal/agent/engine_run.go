@@ -87,6 +87,9 @@ func (m *ModelManager) beginRun(ctx context.Context, p management.Plan, override
 	m.mu.Lock()
 	profs := engine.PlanInstances(m.hw.Info(), p.Model.Size, overrides)
 	m.mu.Unlock()
+	for i := range profs {
+		profs[i].Embedding = p.Model.Embedding
+	}
 	// Our own previous instances are already stopped; a check racing with their socket teardown is retried once.
 	if portInUse(m.engine, len(profs)) {
 		select {
@@ -168,10 +171,14 @@ func (m *ModelManager) runInstance(runCtx context.Context, p management.Plan, pa
 	base, _ := url.Parse(m.engine)
 	u := instanceURL(base, i)
 	var stopProps context.CancelFunc
+	prof := run.profiles[i]
+	if prof.Embedding {
+		prof.Pooling = embeddingPooling(path)
+	}
 	s := supervisor{
 		binary: m.binary,
 		keys:   &m.keys, hostport: u.Host,
-		args:   engine.Args(run.profiles[i], path, m.alias, u.Hostname(), u.Port()),
+		args:   engine.Args(prof, path, m.alias, u.Hostname(), u.Port()),
 		policy: m.policy,
 		log:    slog.With("instance", i),
 		onStart: func() {

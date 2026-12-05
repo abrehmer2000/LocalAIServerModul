@@ -49,7 +49,7 @@ func TestTaskPreservesPathAndAffinity(t *testing.T) {
 func TestDisallowedPathAndAffinityRejected(t *testing.T) {
 	b := New()
 	defer b.Close()
-	if _, err := roundTrip(t, b, "n", "/v1/embeddings", ""); err == nil {
+	if _, err := roundTrip(t, b, "n", "/v1/files", ""); err == nil {
 		t.Fatal("path accepted")
 	}
 	if _, err := roundTrip(t, b, "n", "/v1/messages", "not-hex"); err == nil {
