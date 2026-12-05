@@ -22,6 +22,9 @@ func (m *ModelManager) startEngine(ctx context.Context, p management.Plan, path 
 	overrides := engine.Overrides{
 		Slots: p.Slots, CtxPerSlot: p.CtxPerSlot, MaxSlots: m.capacityLimit(), ForceCPU: p.GPU == "cpu", Model: loadModelMeta(path),
 	}
+	if p.Model.Embedding {
+		overrides = embeddingOverrides(overrides)
+	}
 	m.updateStarting(p)
 	code := ""
 	for ctx.Err() == nil {
@@ -85,10 +88,17 @@ func (m *ModelManager) failEngine(p management.Plan, code string) {
 func (m *ModelManager) beginRun(ctx context.Context, p management.Plan, overrides engine.Overrides) (*engineRun, context.Context, bool) {
 	// The plan is made once per start and used for both the port check and the launch.
 	m.mu.Lock()
-	profs := engine.PlanInstances(m.hw.Info(), p.Model.Size, overrides)
+	info := m.hw.Info()
+	if info.RAMBytes > m.reservedRAM {
+		info.RAMBytes -= m.reservedRAM
+	}
+	profs := engine.PlanInstances(info, p.Model.Size, overrides)
 	m.mu.Unlock()
 	for i := range profs {
 		profs[i].Embedding = p.Model.Embedding
+		if p.Model.Embedding {
+			profs[i].Threads = min(profs[i].Threads, embeddingThreads)
+		}
 	}
 	// Our own previous instances are already stopped; a check racing with their socket teardown is retried once.
 	if portInUse(m.engine, len(profs)) {
@@ -154,6 +164,44 @@ func portInUse(engineURL string, n int) bool {
 		}
 	}
 	return false
+}
+
+// Limits of an embedding engine. It often shares the machine with a chat engine, so it stays small:
+// CPU only (the GPU belongs to the chat model), few threads, and a context that fits typical RAG chunks.
+const (
+	embeddingSlots      = 2
+	embeddingCtxPerSlot = 8192
+	embeddingThreads    = 2
+	// CompanionPortOffset separates the engine ports of a second model on the same agent from the first one's (port + GPU index).
+	CompanionPortOffset = 16
+)
+
+// embeddingOverrides applies the embedding limits unless the operator's plan set slots or context itself.
+func embeddingOverrides(o engine.Overrides) engine.Overrides {
+	o.ForceCPU = true
+	if o.Slots == 0 {
+		o.Slots = embeddingSlots
+		if o.MaxSlots > 0 {
+			o.Slots = min(o.Slots, o.MaxSlots)
+		}
+	}
+	if o.CtxPerSlot == 0 {
+		o.CtxPerSlot = embeddingCtxPerSlot
+		// A context beyond what the model was trained for only wastes memory.
+		if o.Model != nil && o.Model.TrainCtx > 0 {
+			o.CtxPerSlot = min(o.CtxPerSlot, o.Model.TrainCtx)
+		}
+	}
+	return o
+}
+
+// OffsetEngineURL returns the loopback engine URL whose port is n above that of raw.
+func OffsetEngineURL(raw string, n int) (string, error) {
+	base, err := url.Parse(raw)
+	if err != nil {
+		return "", err
+	}
+	return instanceURL(base, n).String(), nil
 }
 
 // instanceURL returns the loopback URL of instance i: the configured engine port plus i.
