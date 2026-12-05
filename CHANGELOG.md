@@ -2,6 +2,11 @@
 
 Verhaltensänderungen seit Commit `84cc728` (Stand 01.12.2026). Das Umstellen einer bestehenden Installation beschreibt [UPGRADE.md](UPGRADE.md). Fehlerbedeutungen: [FEHLERCODES.md](FEHLERCODES.md). Begriffe: [GLOSSAR.md](GLOSSAR.md).
 
+## Loop 4: Tests mit echten Clients (Stand 05.12.2026)
+
+- **Echte Clients im E2E** (`validation/e2e/clients.cjs`, `clients_openai.py`, CI-Job `e2e`): die installierte `claude -p` (CLI 2.1.337, leere Umgebung) und das OpenAI-Python-SDK (`chat.completions`, `completions`, `embeddings` ohne `encoding_format`) laufen gegen die echte Zentrale. Erwartet wird eine Antwort oder 400 `context_too_large`, nie `invalid_request`; jeder Fehlschlag nennt Client, Fall und Grund. Ein wöchentlicher geplanter Lauf (montags) nimmt die neueste CLI und das neueste SDK, damit neue Client-Felder früh auffallen.
+- **E2E-Aufräumen**: `one_click.cjs` beendet den Agenten mit `pkill -f -- …` (vorher wurde `--dir` als Option gelesen und Agent-Prozesse blieben bestehen); der CI-Job prüft zum Schluss, dass kein `agent-ui`-Prozess übrig ist.
+
 ## Loop 3: Ein Klick, Embeddings, präzise Fehler (Stand 05.12.2026)
 
 - **„Diesen Rechner verwenden“**: Auf demselben Rechner genügt ein Dashboard-Tab ohne Verbindungsdatei und ohne Agentenfenster; die Zentrale meldet den lokalen Agenten an und startet ihn bei Bedarf. Der erste Server braucht 8 Klicks einschließlich Datei-Freigabe (E2E `validation/e2e/one_click.cjs`).

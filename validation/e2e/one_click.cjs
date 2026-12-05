@@ -73,7 +73,7 @@ async function main() {
     await browser.close();
     await stack.stop();
     // the agent was started by the central, not by the harness
-    spawnSync('pkill', ['-f', `--dir ${path.join(stack.root, 'agent')}`]);
+    spawnSync('pkill', ['-f', '--', `--dir ${path.join(stack.root, 'agent')}`]);
   }
 }
 

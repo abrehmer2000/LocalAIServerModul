@@ -37,6 +37,8 @@ Ollama-Clients setzen `OLLAMA_HOST=http://host:11434`. Bei KI-Basis gibt es den 
 
 Der Schlüssel ist Pflicht. Das TLS-Zertifikat stammt aus der Installations-CA: CA-Datei im Dashboard unter „Im Netzwerk freigeben“ herunterladen und im Client hinterlegen (`NODE_EXTRA_CA_CERTS`, `SSL_CERT_FILE`).
 
+Dass Claude Code und das OpenAI-Python-SDK gegen KI-Basis laufen, prüft das E2E `validation/e2e/clients.cjs` mit den echten Programmen; ein wöchentlicher CI-Lauf nimmt jeweils die neuesten Versionen.
+
 ## Was anders ist
 
 - **Ein Modell pro Server, mehrere Server pro Alias.** Gleichzeitige Anfragen teilen sich Slots; ist alles belegt, wartet die Anfrage in der Warteschlange oder erhält 429 `model_busy`.
