@@ -52,7 +52,9 @@ func TestStarvedImageWaiterKeepsTextNodeFree(t *testing.T) {
 	}
 	p.mu.Unlock()
 	// The reserved image waiter can only use "seeing"; a text request must still get "plain".
-	n, textRel, err := p.AcquireWait(context.Background(), "d", Request{Key: "txt"})
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second) // must be served at once, not after a timeout
+	defer cancel()
+	n, textRel, err := p.AcquireWait(ctx, "d", Request{Key: "txt"})
 	if err != nil || n.Config.ID != "plain" {
 		t.Fatalf("text request: node %v err %v", n, err)
 	}
