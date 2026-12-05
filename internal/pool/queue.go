@@ -333,10 +333,12 @@ func (p *Pool) failAllLocked(model string, q *modelQueue, err error) {
 }
 
 // DropKey fails every queued waiter of key with ErrKeyRevoked and returns how many it failed.
-// Granted requests are untouched: they hold a slot and finish on their own.
+// Granted requests are untouched: they hold a slot and finish on their own. The key is also
+// remembered, so a request authenticated earlier but not yet queued fails in AcquireWait.
 func (p *Pool) DropKey(key string) int {
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	p.revoked[key] = struct{}{}
 	n := 0
 	for model, q := range p.queues {
 		if q.perKey[key] == 0 {
@@ -460,6 +462,10 @@ func (p *Pool) AcquireWait(ctx context.Context, model string, req Request) (*Nod
 	}
 	allowed := p.authorizedSnapshot(model, "")
 	p.mu.Lock()
+	if _, gone := p.revoked[req.Key]; gone && req.Key != "" {
+		p.mu.Unlock()
+		return nil, nil, ErrKeyRevoked
+	}
 	q := p.queues[model]
 	if q == nil {
 		q = &modelQueue{}

@@ -47,6 +47,10 @@ type Pool struct {
 	maxPerKey int
 	maxWait   time.Duration
 	aff       *affinityLRU
+	// revoked holds the IDs of keys dropped by DropKey; AcquireWait refuses them, which closes
+	// the race of a request authenticated before the revocation but queued after it. It needs
+	// no persistence: after a restart the key ring no longer knows a revoked key.
+	revoked map[string]struct{}
 }
 
 // Fallback queue limits used only when SetQueueLimits is given zero values; the real
@@ -96,7 +100,13 @@ const maxConnsPerNode = 128
 
 // New builds a Pool from the static node configs.
 func New(configs []config.Node) (*Pool, error) {
-	p := &Pool{queues: map[string]*modelQueue{}, maxQueue: fallbackMaxQueue, maxWait: fallbackMaxWait, aff: newAffinityLRU(affinityCapacity)}
+	p := &Pool{
+		queues:   map[string]*modelQueue{},
+		revoked:  map[string]struct{}{},
+		maxQueue: fallbackMaxQueue,
+		maxWait:  fallbackMaxWait,
+		aff:      newAffinityLRU(affinityCapacity),
+	}
 	for _, c := range configs {
 		tlsConfig := &tls.Config{MinVersion: tls.VersionTLS12}
 		if c.CAFile != "" {
