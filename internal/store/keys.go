@@ -89,7 +89,7 @@ func (s *Store) RevokeKey(ctx context.Context, id, actor string) error {
 
 // Keys returns every stored key, revoked ones included, oldest first.
 func (s *Store) Keys(ctx context.Context) ([]apikey.Record, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT id,sha256,owner,admin,created,revoked FROM api_keys ORDER BY created, id`)
+	rows, err := s.db.QueryContext(ctx, `SELECT id,sha256,owner,admin,created,revoked FROM api_keys ORDER BY created, rowid`)
 	if err != nil {
 		return nil, err
 	}

@@ -33,7 +33,8 @@ func TestKeysImportOnceCreateRevokeAndAudit(t *testing.T) {
 		t.Fatalf("second revoke: %v", err)
 	}
 	keys, _ := s.Keys(ctx)
-	if len(keys) != 2 || !keys[0].Revoked || keys[1].Revoked {
+	// Same-second keys list in insertion order: the imported key first.
+	if len(keys) != 2 || keys[0].ID != "local-preview" || keys[0].Revoked || !keys[1].Revoked {
 		t.Fatalf("keys %+v", keys)
 	}
 	var types []string
