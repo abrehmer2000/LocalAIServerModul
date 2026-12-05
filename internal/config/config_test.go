@@ -32,3 +32,15 @@ func TestTransportValidation(t *testing.T) {
 		}
 	}
 }
+
+func TestEmbeddingFlagMustAgreePerAlias(t *testing.T) {
+	n := func(id string, emb bool) Node {
+		return Node{ID: id, URL: "http://127.0.0.1:1", Model: "emb", UpstreamModel: "m", Revision: "r", Capacity: 1, Embedding: emb}
+	}
+	if err := validateNodes([]Node{n("a", true), n("b", true)}); err != nil {
+		t.Fatal(err)
+	}
+	if err := validateNodes([]Node{n("a", true), n("b", false)}); err == nil {
+		t.Fatal("mixed embedding flags accepted")
+	}
+}

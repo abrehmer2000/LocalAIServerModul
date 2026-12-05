@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"time"
 )
 
 func TestAcquireAfterDropKeyIsRevoked(t *testing.T) {
@@ -23,4 +24,28 @@ func TestAcquireAfterDropKeyIsRevoked(t *testing.T) {
 		t.Fatal(err)
 	}
 	rel(OutcomeOK)
+}
+
+func TestRevokedKeysExpire(t *testing.T) {
+	p := newQ(t, 2, 4)
+	p.DropKey("old")
+	p.mu.Lock()
+	p.revoked["old"] = time.Now().Add(-2 * revokedTTL)
+	p.mu.Unlock()
+	if _, rel, err := p.AcquireWait(context.Background(), "m", Request{Key: "old"}); err != nil {
+		t.Fatalf("expired revocation still refuses: %v", err)
+	} else {
+		rel(OutcomeOK)
+	}
+	p.DropKey("new")
+	p.mu.Lock()
+	_, oldKept := p.revoked["old"]
+	_, newKept := p.revoked["new"]
+	p.mu.Unlock()
+	if oldKept || !newKept {
+		t.Fatalf("revoked after prune: old=%v new=%v", oldKept, newKept)
+	}
+	if _, _, err := p.AcquireWait(context.Background(), "m", Request{Key: "new"}); !errors.Is(err, ErrKeyRevoked) {
+		t.Fatalf("err = %v, want ErrKeyRevoked", err)
+	}
 }

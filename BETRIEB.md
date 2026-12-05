@@ -315,7 +315,7 @@ cp examples/config-agents.json config.local.json            # Hash eintragen, li
 ./ki-basis serve --config config.local.json
 ```
 
-`--host` muss der Name sein, den die Clients verwenden. Ein Listener außerhalb von Loopback verlangt TLS. Die Konfiguration darf keine unbekannten Schlüssel enthalten. In diesem Betrieb lassen sich Schlüssel nur über die Datei ändern (und sind im Dashboard schreibgeschützt), und das Netzwerk-Panel antwortet `managed_by_config_file`. Statische Modellserver tragen Sie unter `nodes` ein (`id`, `url`, `model`, `upstream_model`, `revision`, `capacity`; für andere Rechner HTTPS, optional `ca_file`, `key_env`); Gateway-Schlüssel werden nie an die Engine weitergereicht.
+`--host` muss der Name sein, den die Clients verwenden. Ein Listener außerhalb von Loopback verlangt TLS. Die Konfiguration darf keine unbekannten Schlüssel enthalten. In diesem Betrieb lassen sich Schlüssel nur über die Datei ändern (und sind im Dashboard schreibgeschützt), und das Netzwerk-Panel antwortet `managed_by_config_file`. Statische Modellserver tragen Sie unter `nodes` ein (`id`, `url`, `model`, `upstream_model`, `revision`, `capacity`; für andere Rechner HTTPS, optional `ca_file`, `key_env`, `"embedding": true` für einen Embedding-Server mit beliebigem Alias); Gateway-Schlüssel werden nie an die Engine weitergereicht.
 
 Sinnvolle Grenzwerte für Claude Code (Standardwerte): `"timeout_seconds": 900`, `"max_body_bytes": 8388608`, `"max_output_tokens": 32768`. Warteschlange: `queue_max` (Standard 256), `queue_max_per_key` (Standard `min(queue_max, max(4, queue_max/2))`), `queue_wait_seconds` (Standard `min(120, timeout_seconds)`).
 

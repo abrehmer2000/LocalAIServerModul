@@ -36,6 +36,8 @@ type NodeDescriptor struct {
 	Capacity      int    `json:"capacity"`
 	CAFile        string `json:"ca_file,omitempty"`
 	KeyEnv        string `json:"key_env,omitempty"`
+	// Embedding marks a static node as embedding server, so its alias need not be the catalog one.
+	Embedding bool `json:"embedding,omitempty"`
 }
 
 // Heartbeat is the periodic node message: readiness plus an optional status report.
