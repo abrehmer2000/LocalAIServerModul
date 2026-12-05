@@ -55,7 +55,7 @@
       </Component>
     </ComponentGroup>
 
-    <Feature Id="Core" Title="KI-Basis" Level="1" Absent="disallow" AllowAdvertise="no">
+    <Feature Id="Core" Title="KI-Basis" Level="1" AllowAbsent="no" AllowAdvertise="no">
       <ComponentGroupRef Id="CoreFiles" />
       <ComponentGroupRef Id="DocFiles" />
       <ComponentGroupRef Id="MenuShortcuts" />
