@@ -76,7 +76,7 @@ func (g *Gateway) embeddings(w http.ResponseWriter, r *http.Request) {
 		return normalizeEmbeddings(data, model, e, base64Out)
 	}
 	model := v.Model
-	g.forward(w, r, e, start, model, false, func(upstream string) []byte {
+	g.forward(w, r, e, start, model, false, false, func(upstream string) []byte {
 		v.Model = upstream
 		body, _ := marshalRaw(v)
 		return body

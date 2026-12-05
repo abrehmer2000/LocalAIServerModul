@@ -4,6 +4,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 
 	"localaiserver/internal/engine"
@@ -19,7 +20,11 @@ func loadModelMeta(path string) *engine.ModelMeta {
 		slog.Warn("model metadata unreadable; using fixed engine sizing", "error", err)
 		return nil
 	}
-	return modelMetaFrom(md)
+	meta := modelMetaFrom(md)
+	if meta != nil {
+		meta.ProjBytes = projectorBytes(path)
+	}
+	return meta
 }
 
 // embeddingPooling returns the --pooling value an embedding model needs: llama-server refuses to serve
@@ -31,10 +36,22 @@ func embeddingPooling(path string) string {
 	return "mean"
 }
 
-// findMMProj returns a multimodal projector GGUF (file name contains "mmproj") next to the model, or "".
-// The operator places it there on purpose, so no hash is pinned.
+// catalogName matches the "<sha256>.gguf" names of catalog models, which all share one folder.
+var catalogName = regexp.MustCompile(`^[0-9a-f]{64}$`)
+
+// findMMProj returns the multimodal projector of the model, or "". Catalog models share one folder, so the
+// projector must be named "<model>.mmproj.gguf" next to the model file. A model with an own name may instead
+// rely on a single mmproj file in its folder; with several it gets none, since any pick could be wrong.
+// The operator places the file on purpose, so no hash is pinned.
 func findMMProj(modelPath string) string {
 	if modelPath == "" {
+		return ""
+	}
+	stem := strings.TrimSuffix(modelPath, filepath.Ext(modelPath))
+	if exact := stem + ".mmproj.gguf"; fileExists(exact) {
+		return exact
+	}
+	if catalogName.MatchString(filepath.Base(stem)) {
 		return ""
 	}
 	dir := filepath.Dir(modelPath)
@@ -42,13 +59,34 @@ func findMMProj(modelPath string) string {
 	if err != nil {
 		return ""
 	}
+	var found []string
 	for _, e := range entries {
 		n := strings.ToLower(e.Name())
 		if !e.IsDir() && strings.Contains(n, "mmproj") && strings.HasSuffix(n, ".gguf") {
-			return filepath.Join(dir, e.Name())
+			found = append(found, e.Name())
 		}
 	}
+	if len(found) > 1 {
+		slog.Warn("several mmproj files next to the model; none used (name it <model>.mmproj.gguf)", "dir", dir, "count", len(found))
+		return ""
+	}
+	if len(found) == 1 {
+		return filepath.Join(dir, found[0])
+	}
 	return ""
+}
+
+func fileExists(path string) bool {
+	info, err := os.Stat(path)
+	return err == nil && !info.IsDir()
+}
+
+// projectorBytes is the size of the model's projector file; the engine holds it in memory besides the model.
+func projectorBytes(modelPath string) int64 {
+	if info, err := os.Stat(findMMProj(modelPath)); err == nil {
+		return info.Size()
+	}
+	return 0
 }
 
 func modelMetaFrom(md gguf.Metadata) *engine.ModelMeta {

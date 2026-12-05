@@ -295,7 +295,7 @@ func (p *Pool) candidatesLocked(model, id string, allowed map[*Node]Auth, req Re
 		if id != "" {
 			matches = n.Config.ID == id
 		}
-		if matches && n.usableLocked(now, allowed) && n.fits(req.PromptTokens) && !excl[n] {
+		if matches && n.usableLocked(now, allowed) && n.fits(req.PromptTokens) && (!req.NeedVision || n.vision) && !excl[n] {
 			cands = append(cands, j)
 		}
 	}

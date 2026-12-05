@@ -118,6 +118,7 @@ func (g *Gateway) acquire(
 	e event.Event,
 	tokens int,
 	affinity string,
+	vision bool,
 ) (*pool.Node, func(pool.Outcome), error) {
 	if g.shutCtx.Err() != nil {
 		return nil, nil, errShuttingDown
@@ -137,6 +138,7 @@ func (g *Gateway) acquire(
 		Class:        class,
 		Affinity:     affinity,
 		PromptTokens: tokens, // conservative text-only estimate, see analyze
+		NeedVision:   vision,
 	})
 	g.observeQueueWait(model, time.Since(arrived))
 	if err != nil && r.Context().Err() == nil && g.shutCtx.Err() != nil && errors.Is(err, context.Canceled) {
@@ -251,6 +253,8 @@ func acquireFailure(err error) (status int, code, msg, retryAfter string) {
 		return 429, "model_busy", "Keine Modellkapazität frei; später erneut versuchen", retryAfterBusy
 	case errors.Is(err, pool.ErrContextTooLarge):
 		return 400, "context_too_large", "Der Prompt überschreitet die Kontextgröße aller verfügbaren Server", ""
+	case errors.Is(err, pool.ErrNoVision):
+		return 400, "model_has_no_vision", noVisionMsg, ""
 	case errors.Is(err, pool.ErrUnavailable):
 		return 503, "model_unavailable", "Modell derzeit nicht verfügbar; später erneut versuchen", retryAfterUnavailable
 	case errors.Is(err, errShuttingDown):
@@ -275,11 +279,11 @@ func contextOverflow(body []byte) bool {
 	return false
 }
 
-func (g *Gateway) forward(w http.ResponseWriter, r *http.Request, e event.Event, start time.Time, model string, stream bool,
+func (g *Gateway) forward(w http.ResponseWriter, r *http.Request, e event.Event, start time.Time, model string, stream, vision bool,
 	build func(upstreamModel string) []byte, d dialect) {
 	body := build(model)
 	affinity, tokens := analyze(model, fairnessKey(e), body)
-	n, release, err := g.acquire(r, model, e, tokens, affinity)
+	n, release, err := g.acquire(r, model, e, tokens, affinity, vision)
 	if err != nil {
 		g.rejectAcquire(w, e, d, err)
 		return
