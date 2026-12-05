@@ -24,9 +24,11 @@ import (
 
 type agentSettings struct {
 	ExistingModel string `json:"existing_model,omitempty"`
-	Engine        string `json:"engine"`
-	Binary        string `json:"binary"`
-	Models        string `json:"models"`
+	// EmbeddingModel is the operator's embedding GGUF of the companion node (see startEmbedding).
+	EmbeddingModel string `json:"embedding_model,omitempty"`
+	Engine         string `json:"engine"`
+	Binary         string `json:"binary"`
+	Models         string `json:"models"`
 }
 
 type localAgent struct {
@@ -38,6 +40,7 @@ type localAgent struct {
 	token    string
 	cookie   string
 	runner   *agent.Runner
+	embed    companion // optional second node: the embedding model next to the chat model
 	settings agentSettings
 	ctx      context.Context
 	stop     context.CancelFunc
@@ -64,14 +67,22 @@ func (a *localAgent) start() error {
 		return errors.New("outbound_identity_required")
 	}
 	node := s.Identity.Node
+	_, embedErr := os.Stat(a.embeddingState())
+	reserved := uint64(0)
+	if embedErr == nil {
+		reserved = embeddingRAMReserve
+	}
 	r.Manager = agent.NewModelManager(a.settings.Models, a.settings.Binary, a.settings.Engine, node.UpstreamModel, node.Capacity,
-		agent.WithRuntimeDir(filepath.Join(a.dir, "runtimes")))
+		agent.WithRuntimeDir(filepath.Join(a.dir, "runtimes")), agent.WithReservedRAM(reserved))
 	r.Manager.ExistingModel = a.settings.ExistingModel
 	ctx, cancel := context.WithCancel(a.ctx)
 	a.cancel = cancel
 	a.runner = r
 	a.done = make(chan struct{})
 	go runOutbound(ctx, cancel, r, a.done)
+	if embedErr == nil {
+		return a.startEmbedding()
+	}
 	return nil
 }
 
@@ -87,6 +98,7 @@ func runOutbound(ctx context.Context, cancel context.CancelFunc, r *agent.Runner
 
 // stopRunner waits for the outbound loop to finish; callers hold a.mu or have exclusive access.
 func (a *localAgent) stopRunner() {
+	a.embed.stop()
 	if a.cancel == nil {
 		return
 	}

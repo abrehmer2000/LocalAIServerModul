@@ -34,6 +34,7 @@ func (a *localAgent) routes() []uiRoute {
 		{"POST /setup/check", a.setupCheck},
 		{"POST /setup/connect", a.setupConnect},
 		{"POST /setup/settings", a.setupSettings},
+		{"POST /setup/embedding", a.setupEmbedding},
 		{"POST /setup/autostart", a.setupAutostart},
 	}
 }

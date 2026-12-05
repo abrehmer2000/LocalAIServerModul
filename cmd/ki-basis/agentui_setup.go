@@ -94,7 +94,7 @@ func (a *localAgent) connect(w http.ResponseWriter, r *http.Request) *apiError {
 	if err != nil {
 		return err
 	}
-	if err = a.joinCentral(r.Context(), in.Bundle); err != nil {
+	if err = a.joinCentral(r.Context(), in.Bundle, filepath.Join(a.dir, "agent.json")); err != nil {
 		return err
 	}
 	return a.persistAndStart(settings)
@@ -136,7 +136,7 @@ func (a *localAgent) resolveConnectSettings(s agentSettings) (agentSettings, *ap
 }
 
 // joinCentral keeps the CA on disk only for the duration of the enrollment call.
-func (a *localAgent) joinCentral(ctx context.Context, b control.Bundle) *apiError {
+func (a *localAgent) joinCentral(ctx context.Context, b control.Bundle, identity string) *apiError {
 	ca := filepath.Join(a.dir, "join-ca.crt")
 	if os.WriteFile(ca, []byte(b.CA), 0600) != nil {
 		return newAPIError(500, "storage_failed")
@@ -144,7 +144,7 @@ func (a *localAgent) joinCentral(ctx context.Context, b control.Bundle) *apiErro
 	defer os.Remove(ca)
 	joinCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
-	if agent.Join(joinCtx, b.Gateway, b.Token, ca, filepath.Join(a.dir, "agent.json")) != nil {
+	if agent.Join(joinCtx, b.Gateway, b.Token, ca, identity) != nil {
 		return newAPIError(502, "enrollment_failed_check_address_certificate_and_code")
 	}
 	return nil
@@ -179,6 +179,7 @@ func (a *localAgent) setupSettings(w http.ResponseWriter, r *http.Request) {
 		writeAPIError(w, err)
 		return
 	}
+	next.EmbeddingModel = a.settings.EmbeddingModel // the setup page does not send it; saving must not drop it
 	a.stopRunner()
 	if err := a.persistAndStart(next); err != nil {
 		writeAPIError(w, err)
