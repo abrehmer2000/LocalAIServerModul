@@ -21,9 +21,9 @@ var anthropicFields = map[string]bool{"model": true, "messages": true, "system":
 	"tool_choice": true, "stream": true, "temperature": true, "top_p": true, "stop_sequences": true, "metadata": true}
 
 // anthropicDropped lists fields that clients such as Claude Code send routinely but that a
-// local engine cannot honour (hosted-only features). They are accepted and removed so the
-// request does not fail; everything else unknown is still rejected.
-var anthropicDropped = []string{"metadata", "thinking", "context_management", "service_tier", "top_k"}
+// local engine cannot honour (hosted-only features). Any other unknown top-level field is
+// dropped the same way; only fields inside messages and content blocks stay strict.
+var anthropicDropped = []string{"metadata", "thinking", "context_management", "service_tier", "top_k", "output_config"}
 
 func anthropicErrType(status int) string {
 	switch status {
@@ -265,6 +265,7 @@ type aTool struct {
 	InputSchema  json.RawMessage `json:"input_schema"`
 	Type         string          `json:"type,omitempty"`
 	CacheControl *aCache         `json:"cache_control,omitempty"`
+	DeferLoading json.RawMessage `json:"defer_loading,omitempty"` // Claude Code tool search; never forwarded
 }
 
 type aToolChoice struct {
@@ -331,9 +332,10 @@ func nameOf(raw json.RawMessage) string {
 }
 
 type anthropicReq struct {
-	model  string
-	stream bool
-	fields map[string]json.RawMessage
+	model   string
+	stream  bool
+	fields  map[string]json.RawMessage
+	ignored []string // dropped top-level field names for the audit, never values
 }
 
 // decodeAnthropic parses and validates a /v1/messages body; errors are never echoed to clients.
@@ -358,7 +360,7 @@ func decodeAnthropicBody(w http.ResponseWriter, r *http.Request, c config.Config
 		param string
 		run   func() error
 	}{
-		{"", q.checkFields}, {"messages", q.checkMessages}, {"system", q.checkSystem},
+		{"", q.checkFields}, {"system", q.checkSystem}, {"messages", q.checkMessages},
 		{"max_tokens", func() error {
 			if countOnly {
 				return nil
@@ -380,13 +382,16 @@ func decodeAnthropicBody(w http.ResponseWriter, r *http.Request, c config.Config
 
 func (q *anthropicReq) checkFields() error {
 	for k := range q.fields {
-		if !anthropicFields[k] && !slices.Contains(anthropicDropped, k) {
-			return &fieldError{param: k, msg: "Unbekanntes Feld"}
+		if !anthropicFields[k] || slices.Contains(anthropicDropped, k) { // metadata may carry user identifiers: never forward
+			name := k
+			if !config.ValidID(k) { // audit names come from the client: keep them log-safe
+				name = "invalid_name"
+			}
+			q.ignored = append(q.ignored, name)
+			delete(q.fields, k)
 		}
 	}
-	for _, k := range anthropicDropped { // metadata may carry user identifiers: never forward
-		delete(q.fields, k)
-	}
+	slices.Sort(q.ignored)
 	if json.Unmarshal(q.fields["model"], &q.model) != nil || !config.ValidID(q.model) {
 		return badField("model")
 	}
@@ -398,15 +403,53 @@ func (q *anthropicReq) checkMessages() error {
 	if strictDecode(q.fields["messages"], &msgs) != nil || len(msgs) == 0 || len(msgs) > 1024 {
 		return errors.New("1-1024 messages required")
 	}
+	kept := msgs[:0]
+	var system []json.RawMessage
 	for i, m := range msgs {
+		if m.Role == "system" {
+			c, err := rebuildContent(m.Content, map[string]bool{"text": true}, 0)
+			if err != nil {
+				return badField(fmt.Sprintf("messages[%d]", i))
+			}
+			system = append(system, c)
+			continue
+		}
 		c, err := rebuildMessage(m)
 		if err != nil {
 			return badField(fmt.Sprintf("messages[%d]", i))
 		}
-		msgs[i].Content = c
+		m.Content = c
+		kept = append(kept, m)
 	}
-	q.fields["messages"], _ = marshalRaw(msgs)
+	if len(kept) == 0 {
+		return errors.New("1-1024 messages required")
+	}
+	q.fields["messages"], _ = marshalRaw(kept)
+	q.appendSystem(system)
 	return nil
+}
+
+// appendSystem puts role:"system" messages behind the top-level system prompt, in message order,
+// so the explicit system field always comes first.
+func (q *anthropicReq) appendSystem(extra []json.RawMessage) {
+	if len(extra) == 0 {
+		return
+	}
+	var blocks []json.RawMessage
+	for _, raw := range append([]json.RawMessage{q.fields["system"]}, extra...) {
+		var text string
+		switch {
+		case len(raw) == 0:
+		case json.Unmarshal(raw, &text) == nil:
+			b, _ := marshalRaw(map[string]string{"type": "text", "text": text})
+			blocks = append(blocks, b)
+		default:
+			var bs []json.RawMessage
+			_ = json.Unmarshal(raw, &bs)
+			blocks = append(blocks, bs...)
+		}
+	}
+	q.fields["system"], _ = marshalRaw(blocks)
 }
 
 // rebuildMessage validates one message and returns its sanitized content.
@@ -481,7 +524,8 @@ func (q *anthropicReq) checkTools() error {
 	if strictDecode(raw, &tools) != nil || len(tools) > 128 {
 		return errors.New("invalid tools")
 	}
-	for _, t := range tools {
+	for i, t := range tools {
+		tools[i].DeferLoading = nil
 		if !toolNameRE.MatchString(t.Name) || (t.Type != "" && t.Type != "custom") || !isJSONObject(t.InputSchema) {
 			return errors.New("invalid tool definition")
 		}
@@ -526,7 +570,7 @@ func (g *Gateway) messages(w http.ResponseWriter, r *http.Request) {
 		g.rejectWith(anthropicParamWriter(param), w, e, status, "invalid_request", msg)
 		return
 	}
-	e.Model = q.model
+	e.Model, e.IgnoredFields = q.model, strings.Join(q.ignored, ",")
 	if !g.pool.Has(q.model) {
 		g.rejectA(w, e, 404, "model_not_found", g.unknownModelMsg())
 		return
