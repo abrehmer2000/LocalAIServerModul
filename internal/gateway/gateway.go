@@ -95,6 +95,7 @@ func (g *Gateway) Handler() http.Handler {
 	mux.HandleFunc("POST /v1/messages/count_tokens", g.countTokens)
 	mux.HandleFunc("POST /v1/completions", g.track(g.completions))
 	mux.HandleFunc("POST /v1/embeddings", g.track(g.embeddings))
+	g.ollamaRoutes(mux)
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		apiError(w, 404, "not_found", "Endpunkt wird nicht unterstützt")
 	})

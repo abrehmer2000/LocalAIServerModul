@@ -6,6 +6,10 @@ Verhaltensänderungen seit Commit `84cc728` (Stand 01.12.2026). Das Umstellen ei
 
 - **Bildeingabe**: `/v1/chat/completions` (`image_url` als `data:`-URI) und `/v1/messages` (`image`-Block mit Base64-Quelle) nehmen Bilder an; URLs ergeben 400, die Zentrale lädt nichts nach. Liegt neben der Modelldatei eine `mmproj`-GGUF, startet der Agent die Engine mit `--mmproj` und meldet `vision` im Report. Fehlt ein bereiter Knoten mit Projektor, antwortet die Zentrale mit 400 `model_has_no_vision`.
 
+## Minimale Ollama-API
+
+- **`/api/chat`, `/api/generate`, `/api/embed`, `/api/tags`, `/api/version`**: Übersetzung auf den Chat- und Embedding-Pfad (Schlüssel, Warteschlange, Audit unverändert), Streaming als NDJSON. `images` werden wie Bild-Inhaltsteile behandelt, `tools` ergibt 400; andere `/api/*`-Pfade 404 „In KI-Basis über das Dashboard verwalten“.
+
 ## Loop 4: Tests mit echten Clients (Stand 05.12.2026)
 
 - **Tolerantes `/v1/messages` für Claude Code** (CLI 2.1.337): unbekannte Felder der obersten Ebene werden verworfen und nur dem Namen nach als `ignored_fields` im Audit vermerkt; `/v1/messages/count_tokens` liefert eine Schätzung nach Zeichenzahl statt 404 `not_supported`.

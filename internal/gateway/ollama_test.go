@@ -1,0 +1,150 @@
+package gateway
+
+import (
+	"io"
+	"localaiserver/internal/catalog"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync/atomic"
+	"testing"
+)
+
+// ollamaServer starts a gateway over a fake engine; the returned pointer holds the last chat body the engine got.
+func ollamaServer(t *testing.T) (url string, upstreamBody *atomic.Value) {
+	t.Helper()
+	last := &atomic.Value{}
+	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(r.Body)
+		last.Store(string(b))
+		if r.URL.Path == "/v1/embeddings" {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = io.WriteString(w, `{"model":"x","usage":{"prompt_tokens":4},"data":[{"embedding":[0.5,0.25],"index":0,"object":"embedding"}]}`)
+			return
+		}
+		if strings.Contains(string(b), `"stream":true`) {
+			w.Header().Set("Content-Type", "text/event-stream")
+			_, _ = io.WriteString(w, "data: {\"choices\":[{\"delta\":{\"content\":\"Hal\"}}]}\n\n"+
+				"data: {\"choices\":[{\"delta\":{\"content\":\"lo\"},\"finish_reason\":\"length\"}]}\n\n"+
+				"data: {\"choices\":[],\"usage\":{\"prompt_tokens\":5,\"completion_tokens\":2}}\n\ndata: [DONE]\n\n")
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"model":"engine-model","choices":[{"message":{"role":"assistant","content":"Hallo"},"finish_reason":"stop"}],`+
+			`"usage":{"prompt_tokens":5,"completion_tokens":2}}`)
+	}))
+	t.Cleanup(up.Close)
+	en := node("e", up.URL)
+	en.Model = catalog.LocalEmbeddingAlias
+	g, err := New(cfg(node("a", up.URL), en), &memoryAudit{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(g.Close)
+	s := httptest.NewServer(g.Handler())
+	t.Cleanup(s.Close)
+	return s.URL, last
+}
+
+func ollamaGet(t *testing.T, url, path, key string) (int, string) {
+	t.Helper()
+	req, _ := http.NewRequest("GET", url+path, nil)
+	if key != "" {
+		req.Header.Set("Authorization", "Bearer "+key)
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	b, _ := io.ReadAll(resp.Body)
+	return resp.StatusCode, string(b)
+}
+
+func TestOllamaChatNonStreaming(t *testing.T) {
+	url, up := ollamaServer(t)
+	status, body, err := postJSON(url, "/api/chat", testKey,
+		`{"model":"chat","stream":false,"format":"json","messages":[{"role":"user","content":"Hi"}],`+
+			`"options":{"temperature":0.2,"num_predict":7,"stop":["x"]}}`)
+	if err != nil || status != 200 {
+		t.Fatal(status, body, err)
+	}
+	for _, w := range []string{
+		`"message":{"content":"Hallo","role":"assistant"}`, `"done":true`, `"done_reason":"stop"`, `"prompt_eval_count":5`, `"eval_count":2`,
+	} {
+		if !strings.Contains(body, w) {
+			t.Errorf("%s fehlt in %s", w, body)
+		}
+	}
+	sent, _ := up.Load().(string)
+	for _, w := range []string{`"max_tokens":7`, `"temperature":0.2`, `"json_object"`, `"stop":["x"]`} {
+		if !strings.Contains(sent, w) {
+			t.Errorf("%s fehlt im Upstream %s", w, sent)
+		}
+	}
+}
+
+func TestOllamaChatStreaming(t *testing.T) {
+	url, _ := ollamaServer(t)
+	status, body, _ := postJSON(url, "/api/chat", testKey, `{"model":"chat","messages":[{"role":"user","content":"Hi"}]}`)
+	lines := strings.Split(strings.TrimSpace(body), "\n")
+	if status != 200 || len(lines) != 3 {
+		t.Fatal(status, body)
+	}
+	if !strings.Contains(lines[0], `"content":"Hal"`) || !strings.Contains(lines[0], `"done":false`) {
+		t.Error(lines[0])
+	}
+	for _, w := range []string{`"done":true`, `"done_reason":"length"`, `"prompt_eval_count":5`, `"eval_count":2`} {
+		if !strings.Contains(lines[2], w) {
+			t.Errorf("%s fehlt in %s", w, lines[2])
+		}
+	}
+}
+
+func TestOllamaGenerateEmbedAndRejections(t *testing.T) {
+	url, up := ollamaServer(t)
+	_, body, _ := postJSON(url, "/api/generate", testKey, `{"model":"chat","prompt":"P","system":"S","stream":false}`)
+	if sent, _ := up.Load().(string); !strings.Contains(body, `"response":"Hallo"`) || !strings.Contains(sent, `"role":"system"`) {
+		t.Error(body, sent)
+	}
+	status, body, _ := postJSON(url, "/api/embed", testKey, `{"model":"local-embedding-gguf","input":"a"}`)
+	if status != 200 || !strings.Contains(body, `"embeddings":[[0.5,0.25]]`) {
+		t.Error(status, body)
+	}
+	for _, bad := range []string{`{"model":"chat","messages":[{"role":"user","content":"x","images":["AAAA"]}]}`,
+		`{"model":"chat","messages":[{"role":"user","content":"x"}],"tools":[{"type":"function"}]}`} {
+		if status, body, _ = postJSON(url, "/api/chat", testKey, bad); status != 400 || !strings.Contains(body, `{"error":"`) {
+			t.Error(status, body)
+		}
+	}
+}
+
+func TestOllamaAuthAndRoutes(t *testing.T) {
+	url, _ := ollamaServer(t)
+	if status, _, _ := postJSON(url, "/api/chat", "", `{"model":"chat","messages":[]}`); status != 401 {
+		t.Error("chat ohne Schlüssel", status)
+	}
+	if status, _, _ := postJSON(url, "/api/chat", "", `kaputt`); status != 401 {
+		t.Error("kaputter Body ohne Schlüssel", status)
+	}
+	if status, _ := ollamaGet(t, url, "/api/tags", ""); status != 401 {
+		t.Error("tags ohne Schlüssel", status)
+	}
+	if status, body := ollamaGet(t, url, "/api/version", testKey); status != 200 || !strings.Contains(body, "(ki-basis)") {
+		t.Error(status, body)
+	}
+	if status, body := ollamaGet(t, url, "/api/tags", testKey); status != 200 || !strings.Contains(body, `"models"`) {
+		t.Error(status, body)
+	}
+	if status, body, _ := postJSON(url, "/api/pull", testKey, `{}`); status != 404 || !strings.Contains(body, "über das Dashboard verwalten") {
+		t.Error(status, body)
+	}
+}
+
+func TestOllamaImagesBecomeDataURIs(t *testing.T) {
+	png := "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg=="
+	body, _, err := ollamaBody("chat", []byte(`{"model":"m","messages":[{"role":"user","content":"was?","images":["`+png+`"]}]}`))
+	if err != nil || !strings.Contains(string(body), `"url":"data:image/png;base64,iVBOR`) {
+		t.Fatal(err, string(body))
+	}
+}
