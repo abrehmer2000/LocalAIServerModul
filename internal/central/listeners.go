@@ -40,7 +40,12 @@ func (c *central) serve(ctx context.Context, o Options, adminKey, outcome string
 		}
 		defer uiLn.Close()
 	}
-	if err = c.store.Append(ctx, store.Event{Type: "gateway.started", Outcome: outcome}); err != nil {
+	// The listener already accepts connections, so a stop signal can arrive now; the start
+	// event must still be written so the shutdown below can pair it with gateway.stopped.
+	auditCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	err = c.store.Append(auditCtx, store.Event{Type: "gateway.started", Outcome: outcome})
+	cancel()
+	if err != nil {
 		return fmt.Errorf("central: audit gateway.started: %w", err)
 	}
 	slog.Info("gateway listening", "address", c.api.address())
