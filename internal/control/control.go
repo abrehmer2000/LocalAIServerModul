@@ -39,23 +39,26 @@ const (
 
 // Service is the control plane: enrollment, heartbeats, tunnel tasks and the admin API.
 type Service struct {
-	config      config.Config
-	gatewayCert atomic.Pointer[x509.Certificate] // swapped when the gateway certificate is reissued
-	gatewayPair atomic.Pointer[tls.Certificate]  // client certificate for dialing agents, swapped with it
-	reports     map[string]management.Report
-	broker      *tunnel.Broker
-	store       *store.Store
-	pool        *pool.Pool
-	authority   *pki.Authority
-	clientTLS   *tls.Config
-	mu          sync.Mutex
-	overviewAt  sync.Map // key id -> time of the last audited overview read
-	states      map[string]bool
-	seen        map[string]time.Time
-	warned      map[string]bool
-	rev         revocations
-	keyAdmin    keyAdmin
-	resolve     func(context.Context, *http.Client, string) (management.Model, error) // network catalog lookup
+	config          config.Config
+	gatewayCert     atomic.Pointer[x509.Certificate] // swapped when the gateway certificate is reissued
+	gatewayPair     atomic.Pointer[tls.Certificate]  // client certificate for dialing agents, swapped with it
+	reports         map[string]management.Report
+	broker          *tunnel.Broker
+	store           *store.Store
+	pool            *pool.Pool
+	authority       *pki.Authority
+	clientTLS       *tls.Config
+	mu              sync.Mutex
+	overviewAt      sync.Map // key id -> time of the last audited overview read
+	states          map[string]bool
+	seen            map[string]time.Time
+	warned          map[string]bool
+	rev             revocations
+	keyAdmin        keyAdmin
+	slotGrants      map[string][]slotGrant // parent device -> enrollments waiting for its next heartbeat
+	revokedAt       time.Time
+	revokedByParent map[string][]string
+	resolve         func(context.Context, *http.Client, string) (management.Model, error) // network catalog lookup
 }
 
 // Fingerprint returns the hex SHA-256 of der.

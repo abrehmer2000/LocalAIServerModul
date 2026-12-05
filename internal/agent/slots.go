@@ -10,12 +10,13 @@ import (
 	"sync"
 
 	"localaiserver/internal/engine"
+	"localaiserver/internal/management"
 )
 
 // MaxSlots is how many models one agent can serve. Every slot is a complete node of its own (own identity, own
 // engine process, own state), so the control plane still sees "one node = one model". Slot 0 is the main model;
 // slot 1 is the embedding companion. The slots share the machine's memory through a MemoryLedger.
-const MaxSlots = 4
+const MaxSlots = management.MaxModelSlots
 
 // SlotStatePath is the identity file of slot k below the agent directory. Slot 0 keeps the original agent.json.
 // Slot 1 keeps the directory the embedding companion always used, so existing installs need no migration.
@@ -97,6 +98,15 @@ func (l *MemoryLedger) Remove(k int) {
 	l.mu.Lock()
 	delete(l.slots, k)
 	l.mu.Unlock()
+}
+
+// Report is the split of the machine's memory between the slots; hw is what the machine has in total.
+func (l *MemoryLedger) Report(hw engine.HardwareInfo) management.Ledger {
+	all := l.Others(-1)
+	return management.Ledger{
+		RAMUsed: all.RAM, RAMFree: saturatingSub(hw.RAMBytes, all.RAM),
+		VRAMUsed: all.VRAM, VRAMFree: saturatingSub(hw.VRAMBytes, all.VRAM),
+	}
 }
 
 // Others is the sum of the claims of all slots except k.
@@ -194,6 +204,8 @@ type SlotHost struct {
 	models string
 	mu     sync.Mutex
 	slots  map[int]*Slot
+	ctx    context.Context // lives as long as the agent; slots granted later run under it
+	closed bool
 }
 
 // NewSlotHost creates a host for the agent directory dir with the base engine URL, engine binary and model directory.
@@ -217,6 +229,9 @@ func (h *SlotHost) Slot(k int) *Slot {
 // StartAll starts the given slots. All estimates are registered first so that the first slot to plan already
 // leaves room for the others. A slot that fails to start stops the ones started before it.
 func (h *SlotHost) StartAll(ctx context.Context, specs []SlotSpec) error {
+	h.mu.Lock()
+	h.ctx = ctx
+	h.mu.Unlock()
 	for _, s := range specs {
 		h.Ledger.Register(s.Index, s.Estimate)
 	}
@@ -251,8 +266,19 @@ func (h *SlotHost) start(ctx context.Context, s SlotSpec) error {
 	work, cancel := context.WithCancel(ctx)
 	slot := &Slot{Index: s.Index, Runner: r, cancel: cancel, done: make(chan struct{})}
 	h.mu.Lock()
+	if h.closed {
+		h.mu.Unlock()
+		cancel()
+		r.Close()
+		return errors.New("host_stopped")
+	}
 	h.slots[s.Index] = slot
 	h.mu.Unlock()
+	if s.Index == 0 {
+		r.SlotSync = func(ctx context.Context, grants []management.SlotGrant, revoked []string) {
+			h.syncSlots(ctx, r, grants, revoked)
+		}
+	}
 	go serveSlot(work, cancel, r, slot.done)
 	return nil
 }
@@ -271,6 +297,7 @@ func serveSlot(ctx context.Context, cancel context.CancelFunc, r *Runner, done c
 // StopAll stops every slot, the companions first, and waits for their engines to exit.
 func (h *SlotHost) StopAll() {
 	h.mu.Lock()
+	h.closed = true
 	running := make([]*Slot, 0, len(h.slots))
 	for _, s := range h.slots {
 		running = append(running, s)

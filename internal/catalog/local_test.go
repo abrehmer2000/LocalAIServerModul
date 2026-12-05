@@ -112,3 +112,16 @@ func TestLoadLocalCtxBoundsAndPermissions(t *testing.T) {
 		}
 	}
 }
+
+func TestLocalFileEntryNeedsLocalRepository(t *testing.T) {
+	t.Cleanup(func() { _ = setLocal(nil) })
+	p := Profile{Name: "Zweites Modell", Alias: "local-gguf-2", Class: ClassStandard, Repository: LocalRepository,
+		Filename: "second.gguf", License: "Betreiber", Local: true}
+	if err := setLocal([]Profile{p}); err != nil {
+		t.Fatalf("local entry rejected: %v", err)
+	}
+	p.Repository = "other-org/other-repo"
+	if err := setLocal([]Profile{p}); err == nil {
+		t.Fatal("a local entry must not name a download repository")
+	}
+}

@@ -68,6 +68,13 @@ async function startStack(opts = {}) {
     fs.mkdirSync(path.join(root, 'agent'), { recursive: true, mode: 0o700 });
     fs.writeFileSync(path.join(root, 'agent', 'settings.json'), JSON.stringify(opts.agentSettings), { mode: 0o600 });
   }
+  // opts.catalog is the operator catalog (catalog.local.json) that gateway and agent must share.
+  if (opts.catalog) {
+    for (const dir of ['central', 'agent']) {
+      fs.mkdirSync(path.join(root, dir), { recursive: true, mode: 0o700 });
+      fs.writeFileSync(path.join(root, dir, 'catalog.local.json'), JSON.stringify(opts.catalog), { mode: 0o600 });
+    }
+  }
   const centralArgs = ['quickstart', '--dir', path.join(root, 'central'),
     '--gateway-port', String(ports.gateway), '--port', String(ports.ui)];
   let central = launch('central', centralArgs);

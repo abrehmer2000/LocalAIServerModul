@@ -180,6 +180,15 @@ type Runner struct {
 	insts     sync.Map          // host -> *instState
 	instances func() []*url.URL // test seam; nil uses the manager
 	slotsFn   func() []int      // test seam for per-instance slots
+	// SlotSync receives the slot grants and revoked slot devices of a heartbeat answer; set on the machine's main node only.
+	SlotSync func(ctx context.Context, grants []management.SlotGrant, revoked []string)
+}
+
+// enrollment returns the gateway and CA this node trusts; slots of the same machine enroll at the same gateway.
+func (r *Runner) enrollment() (gateway, ca string) {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	return r.state.Gateway, r.state.Identity.CA
 }
 
 // New loads the enrollment state from path and builds a Runner for the loopback engine at engineURL.
@@ -266,6 +275,9 @@ func (r *Runner) Heartbeat(ctx context.Context, ready bool) error {
 	if r.Manager != nil {
 		r.Manager.SetCapacityLimit(response.Capacity)
 		r.Manager.Apply(ctx, response.Plan)
+	}
+	if r.SlotSync != nil && len(response.SlotGrants)+len(response.RevokedSlots) > 0 {
+		r.SlotSync(ctx, response.SlotGrants, response.RevokedSlots)
 	}
 	cert, err := x509.ParseCertificate(pair.Certificate[0])
 	if err != nil {

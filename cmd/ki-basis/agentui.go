@@ -58,6 +58,7 @@ func (a *localAgent) start() error {
 			Index: embeddingSlot, ExistingModel: a.settings.EmbeddingModel, Estimate: agent.MemClaim{RAM: embeddingRAMReserve},
 		})
 	}
+	specs = append(specs, host.SavedSlots()...)
 	if err := host.StartAll(a.ctx, specs); err != nil {
 		return err
 	}

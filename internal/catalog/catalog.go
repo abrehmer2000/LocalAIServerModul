@@ -64,7 +64,7 @@ type Profile struct {
 	// Commit and SHA256 optionally pin the entry (40 / 64 lowercase hex). Empty = unpinned.
 	Commit string `json:"commit,omitempty"`
 	SHA256 string `json:"sha256,omitempty"`
-	// Local marks the entry that takes its file from the agent instead of Hugging Face; built-in only.
+	// Local marks an entry that takes its file from the agent instead of Hugging Face (repository LocalRepository).
 	Local bool `json:"local,omitempty"`
 	// Embedding marks a model served for /v1/embeddings only; the engine then runs with --embeddings.
 	Embedding bool `json:"embedding,omitempty"`
@@ -216,7 +216,8 @@ func setLocal(in []Profile) error {
 		seen[p.Alias] = true
 	}
 	for _, p := range in {
-		if p.Local {
+		// A local entry (file from the agent, approved by hash) must not point at any download repository.
+		if p.Local && p.Repository != LocalRepository {
 			return fmt.Errorf("catalog entry %q: invalid local", p.Alias)
 		}
 		if err := validProfile(p); err != nil {

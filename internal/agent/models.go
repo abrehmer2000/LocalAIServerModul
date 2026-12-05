@@ -130,6 +130,10 @@ func (m *ModelManager) Report() management.Report {
 	defer m.mu.Unlock()
 	r := m.report
 	m.local.overlay(m.ExistingModel, &r)
+	if m.ledger != nil && m.slot == 0 {
+		l := m.ledger.Report(m.hw.Info())
+		r.Ledger = &l
+	}
 	return r
 }
 

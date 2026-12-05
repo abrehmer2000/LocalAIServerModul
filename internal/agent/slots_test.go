@@ -90,3 +90,18 @@ func TestSlotPortCollisionIsReported(t *testing.T) {
 		t.Fatalf("error = %q", got)
 	}
 }
+
+func TestMainSlotReportsLedger(t *testing.T) {
+	l := &MemoryLedger{}
+	base := freeEngineURL(t)
+	main, second := slotManager(t, base, 0, l), slotManager(t, base, 2, l)
+	l.Register(0, MemClaim{RAM: 4 * testGiB})
+	l.Register(2, MemClaim{RAM: testGiB})
+	got := main.Report().Ledger
+	if got == nil || got.RAMUsed != 5*testGiB || got.RAMFree != 11*testGiB {
+		t.Fatalf("ledger = %+v", got)
+	}
+	if second.Report().Ledger != nil {
+		t.Fatal("only the machine's main node reports the ledger")
+	}
+}

@@ -22,6 +22,22 @@ type HeartbeatResponse struct {
 	Plan  *Plan `json:"plan,omitempty"`
 	// Capacity is the slot count the administrator granted; 0 from older gateways means unchanged.
 	Capacity int `json:"capacity,omitempty"`
+	// SlotGrants are enrollments for further models of this machine, delivered once to the authenticated parent
+	// device only. RevokedSlots are the node IDs of its slot devices the administrator has revoked.
+	SlotGrants   []SlotGrant `json:"slot_grants,omitempty"`
+	RevokedSlots []string    `json:"revoked_slots,omitempty"`
+}
+
+// MaxModelSlots is how many models (slots) one machine can serve: the main model, the embedding companion and two more.
+const MaxModelSlots = 4
+
+// SlotGrant lets the agent enroll slot Slot as a node of its own. Gateway and CA are those of the parent device.
+type SlotGrant struct {
+	Slot   int    `json:"slot"`
+	NodeID string `json:"node_id"`
+	Token  string `json:"token"`
+	// ExistingModel is the path of a GGUF file on the agent's machine; empty = the model comes from the catalog.
+	ExistingModel string `json:"existing_model,omitempty"`
 }
 
 // NodeDescriptor is the wire and storage form of an enrolled node.
@@ -38,6 +54,10 @@ type NodeDescriptor struct {
 	KeyEnv        string `json:"key_env,omitempty"`
 	// Embedding marks a static node as embedding server, so its alias need not be the catalog one.
 	Embedding bool `json:"embedding,omitempty"`
+	// DeviceID is the parent device (the machine's main node) of a model slot added from the central; empty otherwise.
+	DeviceID string `json:"device_id,omitempty"`
+	// Slot is the model slot (2..MaxModelSlots-1) of such a node; 0 = not a granted slot.
+	Slot int `json:"slot,omitempty"`
 }
 
 // Heartbeat is the periodic node message: readiness plus an optional status report.

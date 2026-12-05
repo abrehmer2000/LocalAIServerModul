@@ -61,6 +61,8 @@ func (s *Service) overview(w http.ResponseWriter, r *http.Request) {
 		Connection string            `json:"connection"`
 		Capacity   int               `json:"capacity"`
 		Revoked    bool              `json:"revoked"`
+		DeviceID   string            `json:"device_id,omitempty"` // main device of the machine this model slot runs on
+		Slot       int               `json:"slot,omitempty"`
 		Report     management.Report `json:"report"`
 		Plan       *management.Plan  `json:"plan,omitempty"`
 	}
@@ -82,6 +84,8 @@ func (s *Service) overview(w http.ResponseWriter, r *http.Request) {
 				Connection: d.Node.Connection,
 				Capacity:   d.Node.Capacity,
 				Revoked:    d.Revoked,
+				DeviceID:   d.Node.DeviceID,
+				Slot:       d.Node.Slot,
 				Report:     reports[d.Node.ID],
 				Plan:       p,
 			},
@@ -282,6 +286,12 @@ func (s *Service) revoke(w http.ResponseWriter, r *http.Request) {
 	s.rev.markRevoked(id) // before returning: revocation must be effective immediately
 	s.broker.CancelNode(id)
 	s.pool.Heartbeat(id, false, 0)
+	s.mu.Lock()
+	if devices, err := s.store.Devices(r.Context()); err == nil {
+		s.revokeSlotsOf(r.Context(), devices, id, e.Actor)
+	}
+	s.revokedAt = time.Time{} // the machine's agent learns of a revoked slot with its next heartbeat
+	s.mu.Unlock()
 	respond(w, 200, map[string]bool{"revoked": true})
 }
 func (s *Service) recentAudit(w http.ResponseWriter, r *http.Request) {
@@ -330,7 +340,12 @@ func validBounds(r management.Report) bool {
 	return len(r.GPU) <= 512 && r.VRAMBytes <= 1<<50 && r.RAMBytes <= 1<<50 && r.Instances >= 0 && r.Instances <= 16 &&
 		r.FreeBytes <= 1<<60 && len(r.OS) < 32 && len(r.Arch) < 32 && r.CPUs >= 0 && r.CPUs <= 65536 &&
 		len(r.Generation) < 128 && r.Downloaded >= 0 && r.Total >= 0 && (r.SHA256 == "" || len(r.SHA256) == 64) &&
-		validLocalReport(r)
+		validLocalReport(r) && validLedger(r.Ledger)
+}
+
+func validLedger(l *management.Ledger) bool {
+	const limit = 1 << 50
+	return l == nil || l.RAMUsed <= limit && l.RAMFree <= limit && l.VRAMUsed <= limit && l.VRAMFree <= limit
 }
 
 func validProfile(r management.Report) bool {

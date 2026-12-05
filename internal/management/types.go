@@ -63,6 +63,9 @@ type Report struct {
 	VisionNote    string `json:"vision_note,omitempty"`    // VisionNoteFailed: the pinned projector is missing; text only
 	Vision        bool   `json:"vision,omitempty"`         // the engine runs with a multimodal projector (image input)
 
+	// Ledger is the memory all model slots of this machine hold; only the machine's main node reports it.
+	Ledger *Ledger `json:"ledger,omitempty"`
+
 	// ReceivedAt is stamped by the central when the report arrives (Unix ms); it proves a heartbeat is fresh.
 	ReceivedAt int64 `json:"received_at,omitempty"`
 
@@ -72,6 +75,14 @@ type Report struct {
 	LocalSHA256  string `json:"local_sha256,omitempty"`  // empty while LocalChecked is still counting up
 	LocalChecked int64  `json:"local_checked,omitempty"` // bytes hashed so far
 	LocalError   string `json:"local_error,omitempty"`   // fixed code: local_model_invalid | local_model_unreadable
+}
+
+// Ledger is the memory split between the model slots of one machine, in bytes (0 = not available).
+type Ledger struct {
+	RAMUsed  uint64 `json:"ram_used"`
+	RAMFree  uint64 `json:"ram_free"`
+	VRAMUsed uint64 `json:"vram_used"`
+	VRAMFree uint64 `json:"vram_free"`
 }
 
 // VisionNoteFailed is the Report.VisionNote value after a failed projector download.
