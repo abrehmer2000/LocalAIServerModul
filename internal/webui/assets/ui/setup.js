@@ -540,6 +540,7 @@ KB.register("setup", (ctx) => {
     }
   });
   ctx.catalogProfile = catalogProfile;
+  ctx.describeProfile = describeProfile;
   ctx.modelFitWarning = modelFitWarning;
   ctx.setup = { showStep: showServerStep, update: updateSetup, isThisHost, localAgentRequest, startAgent: startThisHostAgent };
   ctx.on("admin", (data) => {

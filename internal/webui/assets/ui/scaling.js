@@ -67,4 +67,34 @@ function versionSkew(agent, central) {
   if (!agent) return "Agent-Version unbekannt (älter) – bitte aktualisieren";
   return "Agent-Version " + agent + " ≠ Zentrale " + central + " – bitte aktualisieren";
 }
+// Model slots 2..3 run on the machine of their main device (device_id); everything else stays its own card.
+function groupDevices(devices) {
+  const isSlot = (d) => d.device_id && d.slot >= 2 && (devices || []).some((p) => p.id === d.device_id);
+  const slots = (devices || []).filter(isSlot);
+  return (devices || [])
+    .filter((d) => !isSlot(d))
+    .map((d) => ({ device: d, slots: slots.filter((s) => s.device_id === d.id && !s.revoked).sort((a, b) => a.slot - b.slot) }));
+}
+// Memory bars of the machine ledger (bytes); VRAM only when the machine has any. Empty without a ledger.
+function ledgerRows(ledger) {
+  if (!ledger) return [];
+  const gb = (b) => (b / 1e9).toFixed(1).replace(".", ",") + " GB";
+  const row = (label, used, free) => ({
+    label,
+    used,
+    free,
+    pct: used + free > 0 ? Math.round((100 * used) / (used + free)) : 0,
+    text: gb(free) + " frei · " + gb(used) + " belegt",
+  });
+  const rows = [row("RAM", ledger.ram_used || 0, ledger.ram_free || 0)];
+  if (ledger.vram_used + ledger.vram_free > 0) rows.push(row("VRAM", ledger.vram_used, ledger.vram_free));
+  return rows;
+}
+// Size hint for a catalog model against the free RAM: the catalog only knows the minimum memory, so this is a hint.
+function modelSizeHint(profile, ledger) {
+  if (!profile?.min_ram_bytes) return "";
+  const need = (profile.min_ram_bytes / 1e9).toFixed(1).replace(".", ",") + " GB";
+  if (!ledger || ledger.ram_free <= 0) return "Geschätzter Speicherbedarf: ca. " + need + ".";
+  return "Geschätzter Speicherbedarf: ca. " + need + (ledger.ram_free < profile.min_ram_bytes ? " – wahrscheinlich zu groß." : " – passt voraussichtlich.");
+}
 // SCALING-END

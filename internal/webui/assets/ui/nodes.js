@@ -293,6 +293,180 @@ KB.register("nodes", (ctx) => {
     local_agent_requires_loopback: "Diese Funktion geht nur direkt am Rechner der Zentrale.",
     local_agent_enrollment_failed: "Der Agent hat das Embedding-Modell abgelehnt (Pfad oder bereits vorhanden).",
   };
+  // Form state per machine survives every re-render (also the one after another action), the open form pauses the refresh.
+  const addForms = new Map();
+  const slotAcks = new Set();
+  function modelsSection(parent, slots, data) {
+    const box = document.createElement("section");
+    box.className = "slot-models";
+    const title = document.createElement("h4");
+    title.textContent = "Modelle auf diesem Server";
+    box.append(title);
+    if (!slots.length) {
+      const none = document.createElement("p");
+      none.className = "muted";
+      none.textContent = "Keine weiteren Modelle.";
+      box.append(none);
+    }
+    for (const slot of slots) box.append(slotRow(slot, parent, data));
+    box.append(addModelForm(parent, data));
+    return box;
+  }
+  function slotRow(slot, parent, data) {
+    const row = document.createElement("div");
+    row.className = "slot-row";
+    const report = slot.report || {};
+    const live = data.nodes.find((n) => n.id === slot.id);
+    const head = document.createElement("p");
+    const name = document.createElement("strong");
+    name.textContent = slot.model;
+    const state = document.createElement("span");
+    state.className = "slot-state";
+    const needsStart = report.os && !["downloading", "verifying", "starting", "running"].includes(report.state);
+    state.textContent = report.error
+      ? modelErrors[report.error] || "Agent meldet einen Fehler."
+      : report.os
+        ? states[report.state] || (live?.state === "ready" ? "Bereit" : "Verbunden")
+        : "Ausstehend – wartet auf den Agenten";
+    head.append(name, " · Platz " + slot.slot + " · ", state);
+    row.append(head);
+    const actions = document.createElement("div");
+    actions.className = "actions";
+    const note = document.createElement("small");
+    note.setAttribute("role", "status");
+    const local = Boolean(ctx.catalogProfile(slot.model)?.local);
+    if (needsStart && live?.state !== "ready" && (!local || report.local_sha256)) {
+      let ack;
+      if (local) {
+        ack = document.createElement("input");
+        ack.type = "checkbox";
+        ack.checked = slotAcks.has(slot.id);
+        ack.addEventListener("change", () => slotAcks[ack.checked ? "add" : "delete"](slot.id));
+        const label = document.createElement("label");
+        label.className = "slot-ack";
+        label.append(ack, " Prüfsumme " + report.local_sha256.slice(0, 12) + "… geprüft und Datei freigegeben");
+        row.append(label);
+      }
+      const start = document.createElement("button");
+      start.type = "button";
+      start.className = "secondary";
+      start.textContent = "Starten";
+      start.addEventListener("click", async () => {
+        if (local && !ack.checked) {
+          note.textContent = "Bitte die Freigabe der Datei bestätigen.";
+          return;
+        }
+        start.disabled = true;
+        try {
+          await adminRequest("/admin/nodes/" + encodeURIComponent(slot.id) + "/action", {
+            action: "start",
+            gpu: gpuChoices.get(parent.id) || parent.plan?.gpu || "auto",
+            ...(local ? { approve_sha256: report.local_sha256 } : {}),
+          });
+          slotAcks.delete(slot.id);
+          void load();
+        } catch (e) {
+          note.textContent = e.message;
+          start.disabled = false;
+        }
+      });
+      actions.append(start);
+    }
+    const remove = document.createElement("button");
+    remove.type = "button";
+    remove.className = "secondary danger";
+    remove.textContent = "Modell entfernen";
+    remove.addEventListener("click", async () => {
+      if (!confirm("Modell " + slot.model + " von diesem Server entfernen? Anfragen an dieses Modell werden dann abgelehnt.")) return;
+      remove.disabled = true;
+      try {
+        await adminRequest("/admin/nodes/" + encodeURIComponent(slot.id) + "/revoke", {});
+        slotAcks.delete(slot.id);
+        void load();
+      } catch (e) {
+        note.textContent = e.message;
+        remove.disabled = false;
+      }
+    });
+    actions.append(remove);
+    row.append(actions, note);
+    return row;
+  }
+  function addModelForm(parent, data) {
+    const form = document.createElement("details");
+    form.className = "add-model";
+    const saved = addForms.get(parent.id) || { open: false, model: "", path: "" };
+    form.open = saved.open;
+    form.addEventListener("toggle", () => addForms.set(parent.id, { ...saved, ...addForms.get(parent.id), open: form.open }));
+    const summary = document.createElement("summary");
+    summary.textContent = "Modell hinzufügen";
+    form.append(summary);
+    const ledger = parent.report?.ledger;
+    for (const r of ledgerRows(ledger)) {
+      const bar = document.createElement("div");
+      bar.className = "ledger-row";
+      const meter = document.createElement("progress");
+      meter.max = 100;
+      meter.value = r.pct;
+      meter.setAttribute("aria-label", r.label + " belegt");
+      const text = document.createElement("small");
+      text.textContent = r.label + ": " + r.text;
+      bar.append(text, meter);
+      form.append(bar);
+    }
+    const select = document.createElement("select");
+    select.setAttribute("aria-label", "Modell für " + parent.id);
+    const catalog = (data.catalog || []).filter((p) => !p.embedding);
+    for (const p of catalog) {
+      const option = document.createElement("option");
+      option.value = p.alias;
+      option.textContent = ctx.describeProfile(p);
+      select.append(option);
+    }
+    if (saved.model) select.value = saved.model;
+    const path = document.createElement("input");
+    path.setAttribute("aria-label", "Pfad einer vorhandenen GGUF-Datei auf diesem Server");
+    path.placeholder = "Pfad der GGUF-Datei auf diesem Server";
+    path.value = saved.path;
+    const hint = document.createElement("small");
+    const note = document.createElement("small");
+    note.setAttribute("role", "status");
+    const sync = () => {
+      const p = ctx.catalogProfile(select.value);
+      path.hidden = !p?.local;
+      hint.textContent = modelSizeHint(p, ledger);
+      addForms.set(parent.id, { open: form.open, model: select.value, path: path.value });
+    };
+    select.addEventListener("change", sync);
+    path.addEventListener("input", sync);
+    sync();
+    const add = document.createElement("button");
+    add.type = "button";
+    add.className = "secondary";
+    add.textContent = "Modell hinzufügen";
+    add.addEventListener("click", async () => {
+      const p = ctx.catalogProfile(select.value);
+      if (!p) return;
+      if (p.local && !path.value.trim()) {
+        note.textContent = "Bitte den Pfad der GGUF-Datei auf diesem Server eintragen.";
+        return;
+      }
+      add.disabled = true;
+      try {
+        await adminRequest("/admin/devices/" + encodeURIComponent(parent.id) + "/models", {
+          model: p.alias,
+          ...(p.local ? { existing_model: path.value.trim() } : {}),
+        });
+        addForms.delete(parent.id);
+        void load();
+      } catch (e) {
+        note.textContent = e.message;
+        add.disabled = false;
+      }
+    });
+    form.append(select, path, hint, add, note);
+    return form;
+  }
   function renderDevices(data) {
     const container = byId("managed-devices");
     container.replaceChildren();
@@ -300,7 +474,7 @@ KB.register("nodes", (ctx) => {
     if (!data.devices.length)
       container.textContent =
         "Noch keine Server angemeldet. Beginnen Sie mit „Server hinzufügen“.";
-    for (const device of data.devices) {
+    for (const { device, slots } of groupDevices(data.devices)) {
       const card = document.createElement("article");
       card.className = "device-card";
       const title = document.createElement("h3");
@@ -604,6 +778,8 @@ KB.register("nodes", (ctx) => {
         summary.textContent = "Zugang verwalten";
         danger.append(summary, revoke);
         card.append(danger);
+        if (device.connection === "outbound" && report.os && device.model !== "local-embedding-gguf")
+          card.append(modelsSection(device, slots, data));
       }
       container.append(card);
     }
@@ -616,6 +792,8 @@ KB.register("nodes", (ctx) => {
   ctx.on("clear", () => {
     gpuChoices.clear();
     pendingActions.clear();
+    addForms.clear();
+    slotAcks.clear();
     byId("nodes").replaceChildren();
     byId("nodes").className = "empty";
     byId("nodes").textContent =

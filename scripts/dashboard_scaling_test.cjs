@@ -94,3 +94,35 @@ console.log("scaling ok");
   ]);
   assert.deepEqual(f.manifestAgeNotes({}), []);
 }
+
+{
+  const s3 = fs.readFileSync(path.join(__dirname, "../internal/webui/assets/ui/scaling.js"), "utf8");
+  const f = new Function(s3.slice(s3.indexOf("// SCALING-BEGIN"), s3.indexOf("// SCALING-END")) +
+    "\nreturn {groupDevices, ledgerRows, modelSizeHint};")();
+  const ids = (g) => g.map((x) => x.device.id + ":" + x.slots.map((s) => s.id).join("+"));
+  const devs = [
+    { id: "pc" },
+    { id: "pc-m3", device_id: "pc", slot: 3 },
+    { id: "pc-m2", device_id: "pc", slot: 2 },
+    { id: "pc-m4", device_id: "pc", slot: 2, revoked: true },
+    { id: "pc-embedding", device_id: "pc", slot: 1 },
+    { id: "gone-m2", device_id: "gone", slot: 2 },
+    { id: "other" },
+  ];
+  assert.deepEqual(ids(f.groupDevices(devs)), ["pc:pc-m2+pc-m3", "pc-embedding:", "gone-m2:", "other:"]);
+  assert.deepEqual(f.groupDevices(undefined), []);
+  assert.deepEqual(f.ledgerRows(undefined), []);
+  const G = 1e9;
+  const rows = f.ledgerRows({ ram_used: 6 * G, ram_free: 10 * G, vram_used: 0, vram_free: 0 });
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].text, "10,0 GB frei · 6,0 GB belegt");
+  assert.equal(rows[0].pct, 38);
+  const withV = f.ledgerRows({ ram_used: 1, ram_free: 1, vram_used: 2 * G, vram_free: 6 * G });
+  assert.deepEqual(withV.map((r) => [r.label, r.pct]), [["RAM", 50], ["VRAM", 25]]);
+  assert.equal(f.ledgerRows({}).length, 1);
+  assert.equal(f.ledgerRows({})[0].pct, 0);
+  assert.equal(f.modelSizeHint({}, null), "");
+  assert.equal(f.modelSizeHint({ min_ram_bytes: 8 * G }, null), "Geschätzter Speicherbedarf: ca. 8,0 GB.");
+  assert.match(f.modelSizeHint({ min_ram_bytes: 8 * G }, { ram_free: 4 * G }), /wahrscheinlich zu groß/);
+  assert.match(f.modelSizeHint({ min_ram_bytes: 8 * G }, { ram_free: 9 * G }), /passt voraussichtlich/);
+}

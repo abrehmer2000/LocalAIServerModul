@@ -204,6 +204,9 @@ window.KB = {
       "Der Server ist noch nicht bereit oder bearbeitet gerade eine Anfrage. Kurz warten und erneut prüfen.",
     node_test_no_complete_answer:
       "Es kam keine Textantwort an. Laufzeit und Ausgabelimit prüfen und den Test wiederholen.",
+    no_free_slot: "Auf diesem Server laufen bereits die maximal möglichen Modelle.",
+    existing_model_required: "Für dieses Modell bitte den Pfad einer vorhandenen GGUF-Datei auf dem Server angeben.",
+    existing_model_only_for_local_models: "Einen Dateipfad gibt es nur für Modelle, die vom Server selbst kommen.",
     model_hash_conflict:
       "Die Modelldatei stimmt nicht mit der Anmeldung überein.",
   };
@@ -287,7 +290,9 @@ window.KB = {
   byId("disconnect-top").addEventListener("click", clear);
   byId("refresh-top").addEventListener("click", load);
   // The periodic refresh rebuilds the admin cards; skip it while the user types in or has focused a field there.
-  const editing = () => document.activeElement?.matches?.("input:not([type=checkbox]):not([type=radio]), textarea, select") ?? false;
+  const editing = () =>
+    (document.activeElement?.matches?.("input:not([type=checkbox]):not([type=radio]), textarea, select") ?? false) ||
+    Boolean(document.querySelector("details.add-model[open]"));
   setInterval(() => {
     if (S.apiKey && !document.hidden && !editing()) void load();
   }, 10000);
