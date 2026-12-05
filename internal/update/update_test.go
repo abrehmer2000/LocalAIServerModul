@@ -36,6 +36,13 @@ func TestNewer(t *testing.T) {
 		{"1.2.0", "1.2.0", false},
 		{"1.1.9", "1.2.0", false},
 		{"1.2.0", "1.2.0-rc1", true},
+		{"1.2.0-rc.10", "1.2.0-rc.9", true},
+		{"1.2.0-rc.9", "1.2.0-rc.10", false},
+		{"1.2.0-rc.1", "1.2.0-rc", true},
+		{"1.2.0-rc.1", "1.2.0-beta.5", true},
+		{"1.2.0-1", "1.2.0-alpha", false},
+		{"1.2.1+build5", "1.2.0", true},
+		{"1.2.0+b2", "1.2.0+b1", false},
 		{"1.2.0-rc1", "1.2.0", false},
 		{"1.3.0", "dev", false},
 		{"garbage", "1.0.0", false},
@@ -44,6 +51,50 @@ func TestNewer(t *testing.T) {
 		if got := Newer(c.candidate, c.current); got != c.want {
 			t.Errorf("Newer(%q, %q) = %v, want %v", c.candidate, c.current, got, c.want)
 		}
+	}
+}
+
+func TestSigURLKeepsQuery(t *testing.T) {
+	got, err := sigURL("https://example.org/dl/manifest.json?token=a%2Fb&x=1")
+	if err != nil || got != "https://example.org/dl/manifest.json.sig?token=a%2Fb&x=1" {
+		t.Fatalf("sigURL = %q, %v", got, err)
+	}
+}
+
+func TestCheckURLChangeCtxAndStale(t *testing.T) {
+	pub, sign := keys(t)
+	var gets atomic.Int32
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gets.Add(1)
+		if r.URL.Path == "/m.json.sig" {
+			_, _ = w.Write([]byte(sign([]byte(manifestJSON))))
+			return
+		}
+		_, _ = w.Write([]byte(manifestJSON))
+	}))
+	defer srv.Close()
+	now := time.Date(2026, 1, 20, 0, 0, 0, 0, time.UTC) // manifest published 2026-01-01
+	c := NewChecker("1.2.0", pub)
+	c.Client, c.Now = srv.Client(), func() time.Time { return now }
+
+	// A request context that is already closed must not turn into a cached "no connection".
+	cancelled, cancel := context.WithCancel(context.Background())
+	cancel()
+	if st := c.Check(cancelled, srv.URL+"/m.json", "", true, false); st.Error != "" || !st.Available || st.Stale {
+		t.Fatalf("closed request context broke the check: %+v", st)
+	}
+	n := gets.Load()
+	c.Check(context.Background(), srv.URL+"/m.json", "", true, false)
+	if gets.Load() != n {
+		t.Fatal("same URL was fetched again")
+	}
+	c.Check(context.Background(), srv.URL+"/m.json?v=2", "", true, false)
+	if gets.Load() == n {
+		t.Fatal("a changed URL was answered from the cache")
+	}
+	now = now.Add(StaleAfter)
+	if st := c.Check(context.Background(), srv.URL+"/m.json", "", true, false); !st.Stale || st.Latest.Published != "2026-01-01" {
+		t.Fatalf("old manifest not flagged: %+v", st)
 	}
 }
 
@@ -95,20 +146,20 @@ func TestCheckThrottleAndSignature(t *testing.T) {
 	c.Client, c.Now = srv.Client(), func() time.Time { return now }
 	u := srv.URL + "/manifest.json"
 
-	st := c.Check(context.Background(), u, true, false)
+	st := c.Check(context.Background(), u, "", true, false)
 	if !st.Available || st.Latest == nil || st.Latest.Version != "1.3.0" || st.Error != "" {
 		t.Fatalf("status = %+v", st)
 	}
-	c.Check(context.Background(), u, true, false)
+	c.Check(context.Background(), u, "", true, false)
 	if gets.Load() != 2 {
 		t.Fatalf("second call within 24h hit the network: %d GETs", gets.Load())
 	}
 	now = now.Add(Interval + time.Minute)
-	c.Check(context.Background(), u, true, false)
+	c.Check(context.Background(), u, "", true, false)
 	if gets.Load() != 4 {
 		t.Fatalf("check after 24h did not refresh: %d GETs", gets.Load())
 	}
-	c.Check(context.Background(), u, true, true)
+	c.Check(context.Background(), u, "", true, true)
 	if gets.Load() != 6 {
 		t.Fatalf("forced check did not refresh: %d GETs", gets.Load())
 	}
@@ -126,20 +177,20 @@ func TestCheckDisabledUnconfiguredAndFailing(t *testing.T) {
 
 	c := NewChecker("1.2.0", "")
 	c.Client = srv.Client()
-	if st := c.Check(context.Background(), u, true, true); st.Configured || gets.Load() != 0 {
+	if st := c.Check(context.Background(), u, "", true, true); st.Configured || gets.Load() != 0 {
 		t.Errorf("without a key the check must be off: %+v, %d GETs", st, gets.Load())
 	}
 	c = NewChecker("1.2.0", pub)
 	c.Client = srv.Client()
-	if st := c.Check(context.Background(), u, false, true); st.Enabled || gets.Load() != 0 {
+	if st := c.Check(context.Background(), u, "", false, true); st.Enabled || gets.Load() != 0 {
 		t.Errorf("disabled check touched the network: %+v", st)
 	}
-	st := c.Check(context.Background(), u, true, false)
+	st := c.Check(context.Background(), u, "", true, false)
 	if st.Available || st.Error == "" {
 		t.Errorf("a manifest with a bad signature must report an error, not an update: %+v", st)
 	}
 	srv.Close()
-	if st = c.Check(context.Background(), u, true, true); st.Available || st.Error == "" {
+	if st = c.Check(context.Background(), u, "", true, true); st.Available || st.Error == "" {
 		t.Errorf("offline check must fail quietly with a note: %+v", st)
 	}
 }

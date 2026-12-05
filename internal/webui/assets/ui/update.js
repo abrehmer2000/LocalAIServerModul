@@ -1,5 +1,20 @@
 "use strict";
 // Owns #update-panel: the signed-manifest update check (read-only; nothing is installed from here).
+// UPDATE-BEGIN (pure helpers; also exercised by scripts/dashboard_scaling_test.cjs)
+// Settings body for POST /admin/settings/update: keeps the custom URL and proxy of the last view unless changed.
+function updateSettingBody(st, patch) {
+  return { enabled: st.enabled, url: st.url || "", proxy: st.proxy || "", ...patch };
+}
+// Age of the signed manifest; an old one may be a replay that hides newer releases.
+function manifestAgeNotes(st) {
+  const notes = [];
+  if (st.latest && st.latest.published) {
+    notes.push("Stand der Versionsinformation: " + st.latest.published);
+  }
+  if (st.stale) notes.push("Versionsinformation veraltet – Update-Quelle prüfen");
+  return notes;
+}
+// UPDATE-END
 KB.register("update", (ctx) => {
   const { byId, state: S } = ctx;
   const panel = byId("update-panel");
@@ -35,9 +50,19 @@ KB.register("update", (ctx) => {
     toggle.prepend(enabled);
     enabled.addEventListener("change", async () => {
       try {
-        render(await call("/admin/settings/update", { enabled: enabled.checked, url: "" }));
+        render(await call("/admin/settings/update", updateSettingBody(st, { enabled: enabled.checked })));
       } catch {
         note.textContent = "Einstellung konnte nicht gespeichert werden.";
+      }
+    });
+    const proxy = el("input", "", { type: "text", value: st.proxy || "", placeholder: "Proxy (optional), z. B. http://proxy:3128" });
+    proxy.setAttribute("aria-label", "Proxy für die Update-Prüfung");
+    const saveProxy = el("button", "Proxy speichern", { type: "button", className: "secondary" });
+    saveProxy.addEventListener("click", async () => {
+      try {
+        render(await call("/admin/settings/update", updateSettingBody(st, { proxy: proxy.value.trim() })));
+      } catch {
+        note.textContent = "Proxy ungültig (erwartet: http(s)://Host:Port).";
       }
     });
     const check = el("button", "Jetzt prüfen", { type: "button", className: "secondary", disabled: !st.configured || !st.enabled });
@@ -74,8 +99,9 @@ KB.register("update", (ctx) => {
     } else {
       note.textContent = "Installiert: " + st.current + (st.latest ? " (aktuell)." : ".");
     }
+    for (const text of manifestAgeNotes(st)) parts.push(el("p", text, { className: text.includes("veraltet") ? "error" : "muted" }));
     if (st.error) note.textContent += " Letzte Prüfung nicht möglich (" + st.error + ").";
-    parts.push(toggle, check, note);
+    parts.push(toggle, proxy, saveProxy, check, note);
     panel.replaceChildren(...parts);
   }
   let shownFor = -1;

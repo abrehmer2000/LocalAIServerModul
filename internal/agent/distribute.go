@@ -193,6 +193,12 @@ func (r *Runner) Ready(ctx context.Context) bool {
 		ok := r.instanceReady(ctx, u)
 		st := r.instState(u)
 		st.ready.Store(ok)
+		if ok {
+			r.scanners.markReady(u.Host)
+			if r.Manager != nil {
+				r.Manager.scanners.markReady(u.Host)
+			}
+		}
 		st.checked.Store(true)
 		anyReady = anyReady || ok
 	}

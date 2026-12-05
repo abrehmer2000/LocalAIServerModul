@@ -120,6 +120,10 @@ func (s *Service) normalizeReport(id string, rep *management.Report) {
 	if !management.ValidBackend(rep.Backend) {
 		rep.Backend = ""
 	}
+	// Informational only: a bad value must not make the whole heartbeat (and the node's readiness) fail.
+	if len(rep.AgentVersion) > maxAgentVersion || !validVersionText(rep.AgentVersion, "+") {
+		rep.AgentVersion = ""
+	}
 	if unknown > 0 && !s.warned[id] {
 		s.warned[id] = true
 		slog.Warn("agent report has unknown code", "node", id, "code_length", unknown)

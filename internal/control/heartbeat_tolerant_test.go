@@ -96,6 +96,24 @@ func TestHeartbeatTolerantReader(t *testing.T) {
 	}
 }
 
+// A broken agent_version is dropped; it must not reject the heartbeat. Valid semver with "+" build data is kept.
+func TestHeartbeatSanitizesAgentVersion(t *testing.T) {
+	f := adminFixture(t)
+	_, state := f.enrollOutbound("agentver-1", "chat")
+	for body, want := range map[string]string{
+		`{"report":{"state":"idle","agent_version":"1.2.0-rc.1+build.5"}}`:              "1.2.0-rc.1+build.5",
+		`{"report":{"state":"idle","agent_version":"1 evil"}}`:                          "",
+		`{"report":{"state":"idle","agent_version":"` + strings.Repeat("1", 65) + `"}}`: "",
+	} {
+		if got := f.rawPost(state, "/internal/heartbeat", body); got != 200 {
+			t.Fatalf("%s: status %d", body, got)
+		}
+		if got, _ := f.storedReport("agentver-1")["agent_version"].(string); got != want {
+			t.Fatalf("%s: stored %q, want %q", body, got, want)
+		}
+	}
+}
+
 func TestStrictAdminDecoding(t *testing.T) {
 	f := adminFixture(t)
 	body := `{"id":"strict-1","gateway":"` + f.server.URL + `","model":"chat","unknown":1}`

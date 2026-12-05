@@ -71,7 +71,26 @@ console.log("scaling ok");
   assert.equal(f.plannedCtx({ ctx_per_slot: 0 }), 0);
   assert.equal(f.plannedCtx({ ctx_per_slot: 8192 }), 8192);
   assert.equal(f.versionSkew("1.2.0", "1.2.0"), "");
-  assert.equal(f.versionSkew("", "1.3.0"), "");
-  assert.equal(f.versionSkew("1.2.0", "dev"), "Agent-Version 1.2.0 ≠ Zentrale dev – bitte aktualisieren");
+  assert.equal(f.versionSkew("", "1.3.0"), "Agent-Version unbekannt (älter) – bitte aktualisieren");
+  assert.equal(f.versionSkew(undefined, "1.3.0"), "Agent-Version unbekannt (älter) – bitte aktualisieren");
+  assert.equal(f.versionSkew("", ""), "");
+  assert.equal(f.versionSkew("", "dev"), "");
+  assert.equal(f.versionSkew("dev", "1.3.0"), "");
+  assert.equal(f.versionSkew("1.2.0", "dev"), "");
   assert.equal(f.versionSkew("1.2.0", "1.3.0"), "Agent-Version 1.2.0 ≠ Zentrale 1.3.0 – bitte aktualisieren");
+}
+
+{
+  const u = fs.readFileSync(path.join(__dirname, "../internal/webui/assets/ui/update.js"), "utf8");
+  const a = u.indexOf("// UPDATE-BEGIN"), b = u.indexOf("// UPDATE-END");
+  const f = new Function(u.slice(a, b) + "\nreturn {updateSettingBody, manifestAgeNotes};")();
+  const st = { enabled: true, url: "https://example.org/m.json", proxy: "http://p:3128" };
+  assert.deepEqual(f.updateSettingBody(st, { enabled: false }), { enabled: false, url: st.url, proxy: st.proxy });
+  assert.deepEqual(f.updateSettingBody({ enabled: true }, { proxy: "x" }), { enabled: true, url: "", proxy: "x" });
+  assert.deepEqual(f.manifestAgeNotes({ latest: { published: "2026-01-01" } }), ["Stand der Versionsinformation: 2026-01-01"]);
+  assert.deepEqual(f.manifestAgeNotes({ latest: { published: "2026-01-01" }, stale: true }), [
+    "Stand der Versionsinformation: 2026-01-01",
+    "Versionsinformation veraltet – Update-Quelle prüfen",
+  ]);
+  assert.deepEqual(f.manifestAgeNotes({}), []);
 }

@@ -45,6 +45,7 @@ type supervisor struct {
 	log       *slog.Logger
 	keys      *keyring // optional: a fresh API key per process start is published here under hostport
 	hostport  string
+	scanners  *scannerSet          // optional: lets a successful health probe end output matching
 	onStart   func()               // the process has been started
 	onExit    func()               // the process has ended (also on cancellation)
 	onOffload func(gpu, total int) // the engine reported how many model layers it put on the GPU
@@ -54,6 +55,7 @@ type supervisor struct {
 func (s supervisor) runOnce(ctx context.Context) (code string, deterministic bool, exitErr error) {
 	diag := newDiagnostics()
 	diag.onOffload = s.onOffload
+	s.scanners.set(s.hostport, diag)
 	cmd := exec.CommandContext(ctx, s.binary, s.args...)
 	cmd.Env = RuntimeEnvironment(s.binary)
 	if s.keys != nil {

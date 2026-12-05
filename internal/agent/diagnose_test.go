@@ -50,6 +50,19 @@ func TestDiagnosticsIgnoresOutputAfterReady(t *testing.T) {
 	}
 }
 
+// Runtimes that never print "listening on" still stop matching once the agent's health probe succeeds.
+func TestDiagnosticsMarkReadyStopsMatching(t *testing.T) {
+	d := newDiagnostics()
+	var set scannerSet
+	set.set("127.0.0.1:1", d)
+	set.markReady("127.0.0.1:1")
+	set.markReady("other:2") // unknown host: no-op
+	_, _ = d.Write([]byte("slot: prompt \"failed to load model\"\n"))
+	if code, det := d.result(); code != management.ErrEngineFailed || det {
+		t.Fatalf("got %s/%v", code, det)
+	}
+}
+
 func TestClassifyEngineOutput(t *testing.T) {
 	cases := []struct {
 		out  string

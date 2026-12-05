@@ -13,6 +13,7 @@ import (
 	"localaiserver/internal/store"
 	"net/http"
 	"net/url"
+	"strings"
 	"time"
 )
 
@@ -335,14 +336,22 @@ func validBounds(r management.Report) bool {
 func validProfile(r management.Report) bool {
 	if r.Slots < 0 || r.Slots > management.MaxSlots ||
 		!(r.CtxPerSlot == 0 || (r.CtxPerSlot >= management.MinReportedCtxPerSlot && r.CtxPerSlot <= management.MaxCtxPerSlot)) ||
-		len(r.EngineVersion) > 32 || len(r.AgentVersion) > 32 ||
+		len(r.EngineVersion) > 32 ||
 		r.GPULayers < 0 || r.GPULayers > r.TotalLayers || r.TotalLayers > maxReportedLayers {
 		return false
 	}
-	for _, c := range r.EngineVersion + r.AgentVersion {
-		if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '.' || c == '_' || c == '-') {
+	return validVersionText(r.EngineVersion, "")
+}
+
+// validVersionText accepts letters, digits and . _ - plus the extra characters; empty is valid.
+func validVersionText(s, extra string) bool {
+	for _, c := range s {
+		if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || strings.ContainsRune("._-"+extra, c)) {
 			return false
 		}
 	}
 	return true
 }
+
+// maxAgentVersion bounds a semver with pre-release and "+" build metadata.
+const maxAgentVersion = 64

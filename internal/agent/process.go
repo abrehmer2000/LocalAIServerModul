@@ -52,7 +52,7 @@ func (r *Runner) RunEngine(ctx context.Context, binary, model string, contextSiz
 		"ctx_per_slot", profile.CtxPerSlot, "kv_type", engine.Defaults(profile).KVCacheType)
 	s := supervisor{
 		binary: binary,
-		keys:   &r.keys, hostport: u.Host,
+		keys:   &r.keys, hostport: u.Host, scanners: &r.scanners,
 		args:   engine.Args(profile, model, n.UpstreamModel, u.Hostname(), port),
 		policy: defaultPolicy(),
 		log:    slog.Default(),

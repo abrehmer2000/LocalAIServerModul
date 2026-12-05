@@ -125,13 +125,51 @@ func (d *diagnostics) scan() bool {
 		}
 	}
 	if strings.Contains(line, "listening on") {
-		d.ready = true
-		if d.haveOff && !d.gpuBuffer {
-			d.off[0] = 0
-		}
-		return d.haveOff
+		return d.finishStartup()
 	}
 	return false
+}
+
+// finishStartup ends rule matching (d.mu held) and returns true when a layer count is known.
+func (d *diagnostics) finishStartup() bool {
+	d.ready = true
+	if d.haveOff && !d.gpuBuffer {
+		d.off[0] = 0
+	}
+	return d.haveOff
+}
+
+// markReady is called when the agent's own health probe succeeded: some runtimes never print "listening on".
+func (d *diagnostics) markReady() {
+	d.mu.Lock()
+	if d.ready {
+		d.mu.Unlock()
+		return
+	}
+	fire := d.finishStartup()
+	gpu, total := d.off[0], d.off[1]
+	d.mu.Unlock()
+	if fire && d.onOffload != nil {
+		d.onOffload(gpu, total)
+	}
+}
+
+// scannerSet maps an engine host:port to the scanner of its process, so a successful health probe can end matching.
+type scannerSet struct{ m sync.Map }
+
+func (s *scannerSet) set(host string, d *diagnostics) {
+	if s != nil && host != "" {
+		s.m.Store(host, d)
+	}
+}
+
+func (s *scannerSet) markReady(host string) {
+	if s == nil {
+		return
+	}
+	if d, ok := s.m.Load(host); ok {
+		d.(*diagnostics).markReady()
+	}
 }
 
 // result returns the report code for the output seen so far and whether retrying is pointless.

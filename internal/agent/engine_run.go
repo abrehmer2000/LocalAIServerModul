@@ -230,7 +230,7 @@ func (m *ModelManager) runInstance(runCtx context.Context, p management.Plan, pa
 	}
 	s := supervisor{
 		binary: m.binary,
-		keys:   &m.keys, hostport: u.Host,
+		keys:   &m.keys, hostport: u.Host, scanners: &m.scanners,
 		args:   engine.Args(prof, path, m.alias, u.Hostname(), u.Port()),
 		policy: m.policy,
 		log:    slog.With("instance", i),

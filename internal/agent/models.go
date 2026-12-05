@@ -21,6 +21,7 @@ import (
 // ModelManager owns only its own process and files in its private model directory.
 type ModelManager struct {
 	keys                       keyring // per-start API keys of the owned engine instances
+	scanners                   scannerSet
 	ExistingModel              string
 	local                      localFile               // measurement of ExistingModel for the report
 	modelCheck                 func(path string) error // GGUF validation of an operator-supplied file (test seam)

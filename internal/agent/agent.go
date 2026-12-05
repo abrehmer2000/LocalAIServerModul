@@ -170,6 +170,7 @@ func validate(s State) (tls.Certificate, error) {
 type Runner struct {
 	Manager   *ModelManager
 	keys      keyring // API key of the engine started by RunEngine
+	scanners  scannerSet
 	mu        sync.RWMutex
 	state     State
 	pair      tls.Certificate

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"net/url"
 	"strings"
 
 	"localaiserver/internal/buildinfo"
@@ -17,6 +18,16 @@ const settingUpdate = "update_check"
 type updateSetting struct {
 	Enabled bool   `json:"enabled"`
 	URL     string `json:"url"`
+	Proxy   string `json:"proxy"` // optional http(s) proxy; a Windows service has no proxy environment
+}
+
+// validProxy accepts an empty value or an http(s) URL with a host and no path.
+func validProxy(p string) bool {
+	if p == "" {
+		return true
+	}
+	u, err := url.Parse(p)
+	return len(p) <= 512 && err == nil && (u.Scheme == "http" || u.Scheme == "https") && u.Host != "" && u.Path == "" && u.RawQuery == ""
 }
 
 func (c *central) loadUpdate(ctx context.Context) updateSetting {
@@ -30,10 +41,13 @@ func (c *central) loadUpdate(ctx context.Context) updateSetting {
 // updateStatus checks at most once per 24 hours unless force is set.
 func (c *central) updateStatus(ctx context.Context, force bool) update.Status {
 	s := c.loadUpdate(ctx)
+	custom := s.URL
 	if s.URL == "" {
 		s.URL = buildinfo.UpdateURL
 	}
-	return c.updater.Check(ctx, s.URL, s.Enabled, force)
+	st := c.updater.Check(ctx, s.URL, s.Proxy, s.Enabled, force)
+	st.URL, st.Proxy = custom, s.Proxy
+	return st
 }
 
 func (c *central) registerUpdateRoutes(mux *http.ServeMux) {
@@ -47,7 +61,8 @@ func (c *central) registerUpdateRoutes(mux *http.ServeMux) {
 		var in updateSetting
 		dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxSettingsBody))
 		dec.DisallowUnknownFields()
-		if dec.Decode(&in) != nil || len(in.URL) > 512 || (in.URL != "" && !strings.HasPrefix(in.URL, "https://")) {
+		if dec.Decode(&in) != nil || len(in.URL) > 512 || (in.URL != "" && !strings.HasPrefix(in.URL, "https://")) ||
+			!validProxy(in.Proxy) {
 			writeError(w, http.StatusBadRequest, "invalid_update_settings")
 			return
 		}
