@@ -211,10 +211,15 @@ func (p *Pool) knowsVisionLocked(model string) bool {
 // Models returns the distinct model names served by the nodes.
 func (p *Pool) Models() []string {
 	p.mu.Lock()
-	defer p.mu.Unlock()
+	snapshot := append([]*Node(nil), p.nodes...)
+	p.mu.Unlock()
 	seen := map[string]bool{}
 	out := make([]string, 0)
-	for _, n := range p.nodes {
+	for _, n := range snapshot {
+		// A revoked device stays registered until the next dispatch removes it; clients must not pick its model meanwhile.
+		if n.dynamic && n.authorized() == AuthRevoked {
+			continue
+		}
 		if !seen[n.Config.Model] {
 			out = append(out, n.Config.Model)
 			seen[n.Config.Model] = true

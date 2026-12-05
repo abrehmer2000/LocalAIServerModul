@@ -97,7 +97,13 @@ func TestDynamicHeartbeatLeaseAndRevocation(t *testing.T) {
 		t.Fatal("expired lease still routed")
 	}
 	p.Heartbeat(n.ID, true, time.Second)
+	if models := p.Models(); len(models) != 1 {
+		t.Fatalf("models before revoke = %v", models)
+	}
 	allowed = false
+	if models := p.Models(); len(models) != 0 {
+		t.Fatalf("revoked node's model still listed: %v", models)
+	}
 	if got, _ = tryAcquire(p, "m"); got != nil {
 		t.Fatal("revoked node still routed")
 	}
