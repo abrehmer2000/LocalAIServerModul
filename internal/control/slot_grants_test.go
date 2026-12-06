@@ -92,6 +92,8 @@ func TestSlotGrantRejections(t *testing.T) {
 		`{"model":"local-gguf"}`,
 		`{"model":"gemma-4-e2b","existing_model":"/x.gguf"}`,
 		`{"model":"gemma-4-e2b","x":1}`,
+		`{"model":"local-gguf","existing_model":"models/m.gguf"}`, // relative
+		`{"model":"local-gguf","existing_model":"/srv/m.bin"}`,    // not a .gguf
 	} {
 		if status, _ := f.addModel("par-4", body); status != 400 {
 			t.Fatalf("%s: %d", body, status)

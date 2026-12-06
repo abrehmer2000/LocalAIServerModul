@@ -15,7 +15,8 @@ var localNamePattern = regexp.MustCompile(`^[A-Za-z0-9._-]{1,200}\.gguf$`)
 // validLocalReport bounds the agent-measured local file fields; they are untrusted until an operator approves the hash.
 func validLocalReport(r management.Report) bool {
 	okHash := r.LocalSHA256 == "" || (len(r.LocalSHA256) == 64 && catalog.LocalCommit(r.LocalSHA256) != "")
-	okErr := r.LocalError == "" || r.LocalError == management.ErrLocalInvalid || r.LocalError == management.ErrLocalUnreadable
+	okErr := r.LocalError == "" || r.LocalError == management.ErrLocalInvalid || r.LocalError == management.ErrLocalUnreadable ||
+		r.LocalError == management.ErrLocalUnusable
 	okName := r.LocalName == "" || len(r.LocalName) <= 255
 	return okHash && okErr && okName && r.LocalSize >= 0 && r.LocalSize < 100<<30 && r.LocalChecked >= 0 && r.LocalChecked < 100<<30
 }

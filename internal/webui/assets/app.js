@@ -247,6 +247,7 @@ window.KB = {
     download_failed:
       "Download fehlgeschlagen. Erneut versuchen setzt einen Teil-Download fort.",
     disk_full: "Nicht genügend Speicherplatz auf dem Server.",
+    local_copy_disk_full: "Nicht genug Speicherplatz für die Kopie der Modelldatei.",
     hash_mismatch: "Prüfsumme stimmt nicht. Datei wurde nicht aktiviert.",
     engine_missing:
       "llama-server fehlt. Im lokalen Agenten eine passende Laufzeit einrichten.",

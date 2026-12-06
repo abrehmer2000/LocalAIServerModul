@@ -28,20 +28,12 @@ func TestFindMMProjCatalogModelsDoNotShareProjectors(t *testing.T) {
 	}
 }
 
-func TestFindMMProjOwnFolder(t *testing.T) {
+func TestFindMMProjIgnoresSidecarsOfOperatorFiles(t *testing.T) {
 	dir := t.TempDir()
 	model := filepath.Join(dir, "my.gguf")
 	touch(t, model)
 	touch(t, filepath.Join(dir, "mmproj-F16.gguf"))
-	if got := findMMProj(model); got != filepath.Join(dir, "mmproj-F16.gguf") {
-		t.Errorf("single file: %q", got)
-	}
-	touch(t, filepath.Join(dir, "mmproj-BF16.gguf"))
 	if got := findMMProj(model); got != "" {
-		t.Errorf("ambiguous: %q", got)
-	}
-	touch(t, filepath.Join(dir, "my.mmproj.gguf"))
-	if got := findMMProj(model); got != filepath.Join(dir, "my.mmproj.gguf") {
-		t.Errorf("exact name wins: %q", got)
+		t.Errorf("sidecar outside the private folder loaded: %q", got)
 	}
 }

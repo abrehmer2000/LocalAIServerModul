@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strings"
 )
 
 // apiError is a handler failure with a fixed, client-safe code.
@@ -75,15 +76,16 @@ func writePrivate(path string, data []byte) error {
 	return os.Rename(f.Name(), path)
 }
 
+// validateExistingModel accepts an absolute path of a regular (not symlinked) *.gguf file with the GGUF magic bytes.
 func validateExistingModel(path string) error {
 	if path == "" {
 		return nil
 	}
-	info, err := os.Stat(path)
+	info, err := os.Lstat(path)
 	if err != nil {
 		return err
 	}
-	if !filepath.IsAbs(path) || !info.Mode().IsRegular() {
+	if !filepath.IsAbs(path) || !info.Mode().IsRegular() || !strings.EqualFold(filepath.Ext(path), ".gguf") || !hasGGUFMagic(path) {
 		return errors.New("invalid existing model path")
 	}
 	return nil

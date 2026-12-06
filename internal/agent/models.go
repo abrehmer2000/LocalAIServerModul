@@ -267,7 +267,7 @@ func (m *ModelManager) execute(ctx context.Context, p management.Plan) {
 	}
 }
 
-// prepareModel makes the verified model file available (existing operator file or download) and returns its path.
+// prepareModel makes the verified model file available (private copy of the operator file, or download) and returns its path.
 func (m *ModelManager) prepareModel(ctx context.Context, p management.Plan) (string, bool) {
 	path := filepath.Join(m.dir, p.Model.SHA256+".gguf")
 	downloadContext, cancelDownload := context.WithTimeout(ctx, 6*time.Hour)
@@ -277,23 +277,7 @@ func (m *ModelManager) prepareModel(ctx context.Context, p management.Plan) (str
 		return "", false
 	}
 	if m.ExistingModel != "" {
-		info, e := os.Stat(m.ExistingModel)
-		if e != nil || info.Size() != p.Model.Size {
-			m.fail(p, management.ErrHashMismatch, 0, "")
-			return "", false
-		}
-		// The engine only ever sees files the bounded reader accepts as GGUF.
-		if e = m.checkModel(m.ExistingModel); e != nil {
-			m.fail(p, management.ErrInvalidModel, 0, "")
-			return "", false
-		}
-		m.update(p.Generation, stateUpdate{State: management.StateVerifying, Downloaded: p.Model.Size, Total: p.Model.Size})
-		hash, e := fileHash(downloadContext, m.ExistingModel)
-		if e != nil || hash != p.Model.SHA256 {
-			m.fail(p, management.ErrHashMismatch, 0, "")
-			return "", false
-		}
-		return m.ExistingModel, true
+		return path, m.copyLocal(downloadContext, p, path)
 	}
 	if err := m.downloadWithRetry(downloadContext, p, path); err != nil {
 		if ctx.Err() == nil {

@@ -37,7 +37,8 @@ var validStates = map[string]bool{StateIdle: true, StateExternal: true, StateDow
 	StateDownloaded: true, StateStarting: true, StateRunning: true, StateStopped: true, StateError: true,
 	StateRuntimeDownloading: true}
 
-var validErrors = map[string]bool{ErrDownloadFailed: true, ErrDownloadStalled: true, ErrDiskFull: true, ErrHashMismatch: true,
+var validErrors = map[string]bool{ErrDownloadFailed: true, ErrDownloadStalled: true, ErrDiskFull: true,
+	ErrLocalCopyNoSpace: true, ErrHashMismatch: true,
 	ErrEngineMissing: true, ErrEngineFailed: true, ErrEngineTooOld: true, ErrEngineOutOfMemory: true, ErrModelLoadFailed: true,
 	ErrExternalEngineRunning: true, ErrInvalidModel: true, ErrModelNotDownloaded: true,
 	ErrRuntimeUnsupported: true, ErrRuntimeDownloadFailed: true, ErrRuntimeHashMismatch: true}

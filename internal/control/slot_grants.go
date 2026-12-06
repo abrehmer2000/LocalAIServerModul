@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"net/http"
+	"path"
 	"strings"
 	"time"
 
@@ -118,7 +119,11 @@ func readSlotRequest(w http.ResponseWriter, r *http.Request) (in slotRequest, ok
 
 // validExistingPath bounds the machine-local file path; the agent checks that it is a usable GGUF.
 func validExistingPath(p string) bool {
-	return len(p) <= maxExistingModelPath && !strings.ContainsFunc(p, func(c rune) bool { return c < ' ' || c == 0x7f })
+	if p == "" {
+		return true
+	}
+	return len(p) <= maxExistingModelPath && absoluteAnyOS(p) && strings.EqualFold(path.Ext(strings.ReplaceAll(p, `\`, "/")), ".gguf") &&
+		!strings.ContainsFunc(p, func(c rune) bool { return c < ' ' || c == 0x7f })
 }
 
 // freeSlot returns the lowest granted slot of the machine that no active slot device and no pending grant uses, or 0.
@@ -181,4 +186,12 @@ func (s *Service) revokeSlotsOf(ctx context.Context, devices []store.Device, par
 			s.pool.Heartbeat(d.Node.ID, false, 0)
 		}
 	}
+}
+
+// absoluteAnyOS accepts a Unix path or a Windows drive/UNC path; the central cannot know the agent's OS.
+func absoluteAnyOS(p string) bool {
+	if strings.HasPrefix(p, "/") || strings.HasPrefix(p, `\\`) {
+		return true
+	}
+	return len(p) > 2 && p[1] == ':' && (p[2] == '\\' || p[2] == '/') && (p[0]|0x20 >= 'a' && p[0]|0x20 <= 'z')
 }

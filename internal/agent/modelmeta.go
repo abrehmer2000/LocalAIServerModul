@@ -4,7 +4,6 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
-	"regexp"
 	"strings"
 
 	"localaiserver/internal/engine"
@@ -36,42 +35,15 @@ func embeddingPooling(path string) string {
 	return "mean"
 }
 
-// catalogName matches the "<sha256>.gguf" names of catalog models, which all share one folder.
-var catalogName = regexp.MustCompile(`^[0-9a-f]{64}$`)
-
-// findMMProj returns the multimodal projector of the model, or "". Catalog models share one folder, so the
-// projector must be named "<model>.mmproj.gguf" next to the model file. A model with an own name may instead
-// rely on a single mmproj file in its folder; with several it gets none, since any pick could be wrong.
-// The operator places the file on purpose, so no hash is pinned.
+// findMMProj returns the multimodal projector "<model>.mmproj.gguf" next to the model, or "". Models live in the
+// private models folder, where only the hash-pinned catalog flow places projectors; sidecar files the operator
+// leaves next to their own GGUF are never picked up.
 func findMMProj(modelPath string) string {
 	if modelPath == "" {
 		return ""
 	}
-	stem := strings.TrimSuffix(modelPath, filepath.Ext(modelPath))
-	if exact := stem + ".mmproj.gguf"; fileExists(exact) {
+	if exact := strings.TrimSuffix(modelPath, filepath.Ext(modelPath)) + ".mmproj.gguf"; fileExists(exact) {
 		return exact
-	}
-	if catalogName.MatchString(filepath.Base(stem)) {
-		return ""
-	}
-	dir := filepath.Dir(modelPath)
-	entries, err := os.ReadDir(dir)
-	if err != nil {
-		return ""
-	}
-	var found []string
-	for _, e := range entries {
-		n := strings.ToLower(e.Name())
-		if !e.IsDir() && strings.Contains(n, "mmproj") && strings.HasSuffix(n, ".gguf") {
-			found = append(found, e.Name())
-		}
-	}
-	if len(found) > 1 {
-		slog.Warn("several mmproj files next to the model; none used (name it <model>.mmproj.gguf)", "dir", dir, "count", len(found))
-		return ""
-	}
-	if len(found) == 1 {
-		return filepath.Join(dir, found[0])
 	}
 	return ""
 }

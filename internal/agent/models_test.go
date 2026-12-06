@@ -103,7 +103,7 @@ func TestRejectArbitraryModelSourcesAndRedirects(t *testing.T) {
 	}
 }
 
-func TestExistingModelIsVerifiedAndReusedWithoutCopy(t *testing.T) {
+func TestExistingModelIsCopiedAndVerified(t *testing.T) {
 	body := []byte("already downloaded model fixture")
 	hash := sha256.Sum256(body)
 	root := t.TempDir()
@@ -135,15 +135,32 @@ func TestExistingModelIsVerifiedAndReusedWithoutCopy(t *testing.T) {
 	if m.Report().State != management.StateDownloaded {
 		t.Fatal(m.Report())
 	}
-	entries, err := os.ReadDir(dir)
-	if err != nil || len(entries) != 0 {
-		t.Fatal("existing model was duplicated")
+	served := filepath.Join(dir, spec.SHA256+".gguf")
+	if got, err := os.ReadFile(served); err != nil || !bytes.Equal(got, body) {
+		t.Fatal("approved file was not copied into the private folder")
 	}
+	// Swapping the original after approval changes nothing: the copy is served.
 	bad := bytes.Repeat([]byte("x"), len(body))
 	os.WriteFile(existing, bad, 0600)
+	if path, ok := m.prepareModel(context.Background(), p); !ok || path != served {
+		t.Fatal("copy not served after the original was swapped")
+	}
+	// A file that never matched the approved hash is refused and leaves no copy.
+	os.Remove(served)
 	m.execute(context.Background(), p)
 	if m.Report().Error != "hash_mismatch" {
 		t.Fatal("corrupt imported model accepted")
+	}
+	if _, err := os.Stat(served); err == nil {
+		t.Fatal("unapproved content was copied")
+	}
+	link := filepath.Join(root, "link.gguf")
+	if os.Symlink(existing, link) == nil {
+		m.ExistingModel = link
+		m.execute(context.Background(), p)
+		if m.Report().Error != "invalid_model" {
+			t.Fatal("symlink accepted")
+		}
 	}
 	actual, err := os.ReadFile(existing)
 	if err != nil || !bytes.Equal(actual, bad) {

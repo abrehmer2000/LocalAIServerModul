@@ -12,6 +12,10 @@ Anleitung für eine bestehende Installation (Zentrale plus Agenten). Was sich ge
 - **Netzwerk.** Die Freigabe im Netzwerk wird in der Datenbank gespeichert und hat Vorrang vor `config.json` und `--gateway-port`.
 - **Freigabe (Kapazität)** lässt sich im Dashboard ändern; eine neue Anmeldung ist dafür nicht mehr nötig.
 
+## Eigene GGUF-Dateien werden kopiert
+
+Läuft ein Modell aus einem Pfad außerhalb des Agent-Ordners (`existing_model`, „Eigene Datei“), kopiert der Agent die Datei beim nächsten Start einmalig als `<sha>.gguf` in seinen Modellordner; dafür muss Platz in Dateigröße frei sein (sonst `local_copy_disk_full`). Danach läuft die Engine von der Kopie, das Original wird nicht mehr gelesen und kann gelöscht werden. Pfade müssen absolut sein und auf `.gguf` enden. Neben dem Original liegende `mmproj`-Dateien werden nicht mehr geladen (Bilder entfallen für diese Modelle); die Kopie kann sonst nicht mit angenommen werden, weil der Hash nur die Modelldatei abdeckt.
+
 ## Zertifikate: ECDSA statt Ed25519
 
 Frühere Versionen stellten CA, Gateway- und Knotenzertifikate mit Ed25519 aus. Windows (Schannel: PowerShell, .NET), macOS und Browser unterstützen das in TLS nicht (`HandshakeFailure`); Linux-/Go-Clients funktionieren weiter. Neue Installationen verwenden ECDSA P-256.

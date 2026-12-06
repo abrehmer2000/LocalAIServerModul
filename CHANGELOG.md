@@ -2,6 +2,12 @@
 
 Verhaltensänderungen seit Commit `84cc728` (Stand 01.12.2026). Das Umstellen einer bestehenden Installation beschreibt [UPGRADE.md](UPGRADE.md). Fehlerbedeutungen: [FEHLERCODES.md](FEHLERCODES.md). Begriffe: [GLOSSAR.md](GLOSSAR.md).
 
+## Eigene GGUF-Dateien: Kopie statt Direktzugriff
+
+- **Pfadprüfung**: Pfade, die die Zentrale für ein eigenes Modell setzt, müssen absolut sein und auf `.gguf` enden. Der Agent meldet nur reguläre `.gguf`-Dateien (kein Symlink) mit GGUF-Kopf; sonst genau einen Fehlercode `local_model_unusable` ohne Name und Größe (kein Dateisystem-Orakel). Gleiches gilt für die Agent-Oberfläche.
+- **Kopie nach Freigabe**: Nach der Freigabe kopiert der Agent die Datei in seinen privaten Modellordner und hasht dabei die Kopie; die Engine lädt nur die Kopie. Ein späteres Austauschen des Originals wirkt nicht. Zu wenig Platz: `local_copy_disk_full`.
+- **Keine Sidecar-Projektoren**: `*mmproj*.gguf` neben eigenen Modellen werden nicht mehr geladen; eigene Modelle laufen ohne Bilder. Katalog-Projektoren (mit SHA-256) bleiben.
+
 ## Updates ohne Terminal: Prüfung und Versionsabweichung
 
 - **Versionsabweichung**: Agenten melden `agent_version`; die Serverliste markiert Agenten, deren Version von der Zentrale abweicht.
