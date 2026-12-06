@@ -91,16 +91,37 @@ func (m *ModelManager) failEngine(p management.Plan, code string) {
 func (m *ModelManager) beginRun(
 	ctx context.Context, p management.Plan, path string, overrides engine.Overrides,
 ) (*engineRun, context.Context, bool) {
-	// The plan is made once per start and used for both the port check and the launch.
+	// Other slots plan concurrently: reading what they hold and claiming ours is one step in the ledger, and the
+	// main model plans before the others so it gets the memory it was sized for.
+	if m.ledger != nil {
+		m.ledger.waitForMain(ctx, m.slot)
+	}
+	var (
+		profs []engine.Profile
+		claim MemClaim
+	)
 	m.mu.Lock()
-	others := m.othersMemory()
-	info := withoutMemory(m.hw.Info(), others)
-	profs := engine.PlanInstances(info, p.Model.Size, overrides)
+	hw := m.hw.Info()
 	m.mu.Unlock()
-	claim := planFootprint(profs, p.Model.Size, overrides.Model, info)
-	if others != (MemClaim{}) && claim.exceeds(info) {
+	fit := m.tryPlanMemory(func(others MemClaim) (MemClaim, bool) {
+		info := withoutMemory(hw, others)
+		profs = engine.PlanInstances(info, p.Model.Size, overrides)
+		var ok bool
+		claim, ok = footprintNextTo(profs, p.Model.Size, overrides.Model, info, hw, others)
+		return claim, ok
+	})
+	if !fit {
 		m.update(p.Generation, stateUpdate{State: management.StateError, Error: management.ErrInsufficientMemorySlot})
 		return nil, nil, false
+	}
+	if m.onPlanned != nil {
+		m.onPlanned(claim)
+	}
+	// The claim is held from here on; every early return below must give it back.
+	release := func() {
+		if m.ledger != nil {
+			m.ledger.Release(m.slot)
+		}
 	}
 	for i := range profs {
 		profs[i].Embedding = p.Model.Embedding
@@ -114,16 +135,15 @@ func (m *ModelManager) beginRun(
 	if portInUse(m.engine, len(profs)) {
 		select {
 		case <-ctx.Done():
+			release()
 			return nil, nil, false
 		case <-time.After(time.Second):
 		}
 		if portInUse(m.engine, len(profs)) {
+			release()
 			m.update(p.Generation, stateUpdate{State: management.StateError, Error: management.ErrExternalEngineRunning})
 			return nil, nil, false
 		}
-	}
-	if m.ledger != nil {
-		m.ledger.Plan(m.slot, claim)
 	}
 	runCtx, stopRun := context.WithCancel(ctx)
 	run := &engineRun{

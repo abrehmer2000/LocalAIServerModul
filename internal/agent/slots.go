@@ -4,10 +4,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"sort"
 	"sync"
+	"time"
 
 	"localaiserver/internal/engine"
 	"localaiserver/internal/management"
@@ -41,11 +43,6 @@ func SlotEngineURL(base string, k int) (string, error) {
 // MemClaim is memory held (or expected to be held) by one model: weights, projector and KV cache.
 type MemClaim struct{ RAM, VRAM uint64 }
 
-// exceeds reports whether the claim is larger than the memory the planner had left (unknown total = no limit).
-func (c MemClaim) exceeds(info engine.HardwareInfo) bool {
-	return (info.RAMBytes > 0 && c.RAM > info.RAMBytes) || (info.VRAMBytes > 0 && c.VRAM > info.VRAMBytes)
-}
-
 // MemoryLedger records what each slot of the agent occupies so that no start plans memory another slot already holds.
 // Until a slot has planned its engine it counts with its estimate (e.g. the embedding model's fixed reserve).
 type MemoryLedger struct {
@@ -56,6 +53,7 @@ type MemoryLedger struct {
 type ledgerEntry struct {
 	estimate, planned MemClaim
 	hasPlanned        bool
+	everPlanned       bool // the slot has planned at least once since it was registered
 }
 
 // entry returns slot k's entry, creating it; l.mu must be held.
@@ -82,6 +80,61 @@ func (l *MemoryLedger) Plan(k int, c MemClaim) {
 	defer l.mu.Unlock()
 	e := l.entry(k)
 	e.planned, e.hasPlanned = c, true
+}
+
+// TryPlan lets slot k claim memory: plan gets what the other slots hold and returns the slot's claim, and false
+// when it does not fit. Reading the others and recording the claim happen under one lock, so two slots that plan
+// at the same time can never both take the same memory.
+func (l *MemoryLedger) TryPlan(k int, reserved MemClaim, plan func(others MemClaim) (MemClaim, bool)) bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	others := reserved
+	for i, e := range l.slots {
+		if i != k {
+			c := e.claim()
+			others.RAM += c.RAM
+			others.VRAM += c.VRAM
+		}
+	}
+	claim, ok := plan(others)
+	if ok {
+		e := l.entry(k)
+		e.planned, e.hasPlanned, e.everPlanned = claim, true, true
+	}
+	return ok
+}
+
+// planPriority is how long slot k > 0 waits for slot 0 to plan first: the main model gets its memory before
+// the others take theirs.
+var planPriority = 2 * time.Minute
+
+// waitForMain blocks a slot other than 0 until slot 0 has planned, it is gone, or planPriority has passed.
+func (l *MemoryLedger) waitForMain(ctx context.Context, k int) {
+	if k == 0 {
+		return
+	}
+	deadline := time.Now().Add(planPriority)
+	for time.Now().Before(deadline) {
+		l.mu.Lock()
+		e := l.slots[0]
+		done := e == nil || e.everPlanned
+		l.mu.Unlock()
+		if done {
+			return
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(200 * time.Millisecond):
+		}
+	}
+}
+
+func (e *ledgerEntry) claim() MemClaim {
+	if e.hasPlanned {
+		return e.planned
+	}
+	return e.estimate
 }
 
 // Release drops the planned claim (engine stopped); the slot falls back to its estimate.
@@ -118,28 +171,26 @@ func (l *MemoryLedger) Others(k int) MemClaim {
 		if i == k {
 			continue
 		}
-		c := e.estimate
-		if e.hasPlanned {
-			c = e.planned
-		}
+		c := e.claim()
 		sum.RAM += c.RAM
 		sum.VRAM += c.VRAM
 	}
 	return sum
 }
 
-// othersMemory is everything the planner of this manager must leave to other models; m.mu must be held.
-func (m *ModelManager) othersMemory() MemClaim {
-	c := MemClaim{RAM: m.reservedRAM, VRAM: m.reservedVRAM}
-	if m.ledger != nil {
-		o := m.ledger.Others(m.slot)
-		c.RAM += o.RAM
-		c.VRAM += o.VRAM
+// tryPlanMemory runs plan with the memory the other models hold and records the returned claim for this slot
+// when plan accepts it. Without a ledger (single model) only the fixed reservation counts.
+func (m *ModelManager) tryPlanMemory(plan func(others MemClaim) (MemClaim, bool)) bool {
+	reserved := MemClaim{RAM: m.reservedRAM, VRAM: m.reservedVRAM}
+	if m.ledger == nil {
+		_, ok := plan(reserved)
+		return ok
 	}
-	return c
+	return m.ledger.TryPlan(m.slot, reserved, plan)
 }
 
 // withoutMemory returns the hardware as the planner may use it after the other models took their share.
+// A claim does not say on which GPU it sits, so its VRAM is taken evenly from all GPUs (the total stays exact).
 func withoutMemory(info engine.HardwareInfo, taken MemClaim) engine.HardwareInfo {
 	info.RAMBytes = saturatingSub(info.RAMBytes, taken.RAM)
 	if taken.VRAM > 0 && info.VRAMBytes > 0 {
@@ -160,16 +211,26 @@ func saturatingSub(a, b uint64) uint64 {
 	return a - b
 }
 
+// guessedKVBytesPerToken is a deliberately generous KV size (larger than a 7-13B model at f16) for models whose
+// metadata does not tell it. It is what the ledger holds for such a slot: counting 0 would let another slot take
+// memory this one needs.
+const guessedKVBytesPerToken = 256 << 10
+
 // planFootprint estimates the memory the planned instances occupy: weights plus KV cache per instance. What does
-// not fit the accelerator spills to RAM, as llama.cpp does.
-func planFootprint(profs []engine.Profile, modelBytes int64, meta *engine.ModelMeta, info engine.HardwareInfo) MemClaim {
+// not fit the accelerator spills to RAM, as llama.cpp does. unknownKV is counted per token when the model's KV size
+// is unknown.
+func planFootprint(profs []engine.Profile, modelBytes int64, meta *engine.ModelMeta, info engine.HardwareInfo, unknownKV int64) MemClaim {
 	var total, gpu uint64
 	for _, p := range profs {
 		model := modelBytes
 		if meta != nil {
 			model += meta.ProjBytes
 		}
-		n := uint64(model + int64(p.Slots)*int64(p.CtxPerSlot)*meta.KVBytesPerToken(p.KVCacheType))
+		kv := meta.KVBytesPerToken(p.KVCacheType)
+		if kv <= 0 {
+			kv = unknownKV
+		}
+		n := uint64(model + int64(p.Slots)*int64(p.CtxPerSlot)*kv)
 		total += n
 		if p.GPU != "cpu" && p.Backend != "" && p.Backend != engine.BackendCPU {
 			gpu += n
@@ -206,11 +267,20 @@ type SlotHost struct {
 	slots  map[int]*Slot
 	ctx    context.Context // lives as long as the agent; slots granted later run under it
 	closed bool
+
+	syncMu      sync.Mutex // guards the grant queue below (see queueSync)
+	syncQueue   []syncItem
+	syncPending map[string]bool
+	syncing     bool
+	add         func(context.Context, *Runner, management.SlotGrant) error // addSlot; a seam for tests
 }
 
 // NewSlotHost creates a host for the agent directory dir with the base engine URL, engine binary and model directory.
 func NewSlotHost(dir, engineURL, binary, models string) *SlotHost {
-	return &SlotHost{Ledger: &MemoryLedger{}, dir: dir, engine: engineURL, binary: binary, models: models, slots: map[int]*Slot{}}
+	h := &SlotHost{Ledger: &MemoryLedger{}, dir: dir, engine: engineURL, binary: binary, models: models,
+		slots: map[int]*Slot{}, syncPending: map[string]bool{}}
+	h.add = h.addSlot
+	return h
 }
 
 // HasState reports whether slot k has an enrolled identity.
@@ -226,8 +296,9 @@ func (h *SlotHost) Slot(k int) *Slot {
 	return h.slots[k]
 }
 
-// StartAll starts the given slots. All estimates are registered first so that the first slot to plan already
-// leaves room for the others. A slot that fails to start stops the ones started before it.
+// StartAll starts the given slots, slot 0 first. All estimates are registered first so that the first slot to plan
+// already leaves room for the others. Slot 0 failing stops everything; any other slot that fails (e.g. a corrupt
+// identity file) is logged and skipped so it cannot keep the main model down.
 func (h *SlotHost) StartAll(ctx context.Context, specs []SlotSpec) error {
 	h.mu.Lock()
 	h.ctx = ctx
@@ -235,10 +306,15 @@ func (h *SlotHost) StartAll(ctx context.Context, specs []SlotSpec) error {
 	for _, s := range specs {
 		h.Ledger.Register(s.Index, s.Estimate)
 	}
+	sort.SliceStable(specs, func(i, j int) bool { return specs[i].Index < specs[j].Index })
 	for _, s := range specs {
 		if err := h.start(ctx, s); err != nil {
-			h.StopAll()
-			return err
+			if s.Index == 0 {
+				h.StopAll()
+				return err
+			}
+			slog.Error("model slot not started, skipped", "slot", s.Index, "error", err)
+			h.Ledger.Remove(s.Index)
 		}
 	}
 	return nil
@@ -261,7 +337,8 @@ func (h *SlotHost) start(ctx context.Context, s SlotSpec) error {
 	}
 	node := st.Identity.Node
 	r.Manager = NewModelManager(h.models, h.binary, engineURL, node.UpstreamModel, node.Capacity,
-		WithRuntimeDir(filepath.Join(h.dir, "runtimes")), WithLedger(h.Ledger, s.Index))
+		WithRuntimeDir(filepath.Join(h.dir, "runtimes")), WithLedger(h.Ledger, s.Index),
+		WithOnPlanned(func(c MemClaim) { h.rememberPlanned(s.Index, c) }))
 	r.Manager.ExistingModel = s.ExistingModel
 	work, cancel := context.WithCancel(ctx)
 	slot := &Slot{Index: s.Index, Runner: r, cancel: cancel, done: make(chan struct{})}
@@ -275,9 +352,7 @@ func (h *SlotHost) start(ctx context.Context, s SlotSpec) error {
 	h.slots[s.Index] = slot
 	h.mu.Unlock()
 	if s.Index == 0 {
-		r.SlotSync = func(ctx context.Context, grants []management.SlotGrant, revoked []string) {
-			h.syncSlots(ctx, r, grants, revoked)
-		}
+		r.SlotSync = func(grants []management.SlotGrant, revoked []string) { h.queueSync(r, grants, revoked) }
 	}
 	go serveSlot(work, cancel, r, slot.done)
 	return nil
@@ -310,4 +385,23 @@ func (h *SlotHost) StopAll() {
 		<-s.done
 		h.Ledger.Remove(s.Index)
 	}
+}
+
+// footprintNextTo is the claim of the planned instances and whether they fit beside the memory the others hold.
+// Only what is certain decides (an unknown KV size counts 0); the claim itself includes the generous guess, capped
+// to the machine, so that the other slots leave room for it.
+func footprintNextTo(profs []engine.Profile, modelBytes int64, meta *engine.ModelMeta, info, hw engine.HardwareInfo,
+	others MemClaim) (claim MemClaim, fits bool) {
+	certain := planFootprint(profs, modelBytes, meta, info, 0)
+	claim = planFootprint(profs, modelBytes, meta, info, guessedKVBytesPerToken)
+	if hw.RAMBytes > 0 {
+		claim.RAM = min(claim.RAM, hw.RAMBytes)
+	}
+	if hw.VRAMBytes > 0 {
+		claim.VRAM = min(claim.VRAM, hw.VRAMBytes)
+	}
+	// Compared with what is left, not with info: a fully taken machine must read as full, not as "unknown".
+	tooBigRAM := hw.RAMBytes > 0 && certain.RAM > saturatingSub(hw.RAMBytes, others.RAM)
+	tooBigVRAM := hw.VRAMBytes > 0 && certain.VRAM > saturatingSub(hw.VRAMBytes, others.VRAM)
+	return claim, others == (MemClaim{}) || !(tooBigRAM || tooBigVRAM)
 }

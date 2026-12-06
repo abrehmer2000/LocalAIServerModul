@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"net"
+	"os"
 	"path/filepath"
 	"testing"
 	"time"
@@ -71,5 +72,43 @@ func TestAgentStartsAndStopsGrantedSlot(t *testing.T) {
 	waitUntil(t, "slot 2 stopped", func() bool { return host.Slot(2) == nil && !host.HasState(2) })
 	if host.Slot(0) == nil {
 		t.Fatal("the main model must keep running")
+	}
+}
+
+// TestCorruptSlotStateDoesNotKeepMainModelDown: a damaged identity of a granted slot is skipped, slot 0 still starts.
+func TestCorruptSlotStateDoesNotKeepMainModelDown(t *testing.T) {
+	f := adminFixture(t)
+	probe, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	base := "http://" + probe.Addr().String()
+	probe.Close()
+	dir := t.TempDir()
+	body, _ := json.Marshal(map[string]any{"id": "mach-2", "gateway": f.server.URL, "model": "gemma-4-e2b", "revision": "r1"})
+	status, data := f.admin("POST", "/admin/enroll", string(body))
+	var bundle control.Bundle
+	if status != 201 || json.Unmarshal(data, &bundle) != nil {
+		t.Fatalf("enroll %d %s", status, data)
+	}
+	if err = agent.Join(context.Background(), bundle.Gateway, bundle.Token, f.c.ControlCACert, agent.SlotStatePath(dir, 0)); err != nil {
+		t.Fatal(err)
+	}
+	bad := agent.SlotStatePath(dir, 2)
+	if err = os.MkdirAll(filepath.Dir(bad), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err = os.WriteFile(bad, []byte("{broken"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	host := agent.NewSlotHost(dir, base, "", filepath.Join(dir, "models"))
+	if err = host.StartAll(ctx, []agent.SlotSpec{{Index: 2}, {Index: 0}}); err != nil {
+		t.Fatalf("a broken granted slot stopped the main model: %v", err)
+	}
+	defer host.StopAll()
+	if host.Slot(0) == nil || host.Slot(2) != nil {
+		t.Fatalf("slot 0 = %v, slot 2 = %v", host.Slot(0), host.Slot(2))
 	}
 }

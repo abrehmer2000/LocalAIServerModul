@@ -106,20 +106,8 @@ func Join(ctx context.Context, gateway, token, caFile, path string) error {
 	if err = os.MkdirAll(filepath.Dir(path), 0700); err != nil {
 		return err
 	}
-	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
-	if err != nil {
-		return err
-	}
 	data, _ := json.MarshalIndent(state, "", "  ")
-	_, err = f.Write(data)
-	if err == nil {
-		err = f.Sync()
-	}
-	closeErr := f.Close()
-	if err != nil {
-		return err
-	}
-	return closeErr
+	return writeFileAtomic(path, data, false)
 }
 
 // Load reads and decodes the state file at path.
@@ -181,7 +169,8 @@ type Runner struct {
 	instances func() []*url.URL // test seam; nil uses the manager
 	slotsFn   func() []int      // test seam for per-instance slots
 	// SlotSync receives the slot grants and revoked slot devices of a heartbeat answer; set on the machine's main node only.
-	SlotSync func(ctx context.Context, grants []management.SlotGrant, revoked []string)
+	// It must return at once: joining and stopping slots takes far longer than a heartbeat lease.
+	SlotSync func(grants []management.SlotGrant, revoked []string)
 }
 
 // enrollment returns the gateway and CA this node trusts; slots of the same machine enroll at the same gateway.
@@ -277,7 +266,7 @@ func (r *Runner) Heartbeat(ctx context.Context, ready bool) error {
 		r.Manager.Apply(ctx, response.Plan)
 	}
 	if r.SlotSync != nil && len(response.SlotGrants)+len(response.RevokedSlots) > 0 {
-		r.SlotSync(ctx, response.SlotGrants, response.RevokedSlots)
+		r.SlotSync(response.SlotGrants, response.RevokedSlots)
 	}
 	cert, err := x509.ParseCertificate(pair.Certificate[0])
 	if err != nil {
@@ -317,7 +306,13 @@ func (r *Runner) renew(ctx context.Context, c *http.Client, state State) error {
 // writeStateAtomic replaces the identity file through a synced temp file so a crash never leaves a partial file.
 func writeStateAtomic(path string, st State) error {
 	data, _ := json.MarshalIndent(st, "", "  ")
-	temp, err := os.CreateTemp(filepath.Dir(path), ".identity-*")
+	return writeFileAtomic(path, data, true)
+}
+
+// writeFileAtomic writes data to a synced temp file next to path and moves it into place, so a crash never leaves
+// a partial file. Without overwrite an existing file is kept and an error is returned (the move is a hard link).
+func writeFileAtomic(path string, data []byte, overwrite bool) error {
+	temp, err := os.CreateTemp(filepath.Dir(path), ".tmp-*")
 	if err != nil {
 		return err
 	}
@@ -332,7 +327,10 @@ func writeStateAtomic(path string, st State) error {
 	if closeErr != nil {
 		return closeErr
 	}
-	return os.Rename(temp.Name(), path)
+	if overwrite {
+		return os.Rename(temp.Name(), path)
+	}
+	return os.Link(temp.Name(), path)
 }
 
 // RunHeartbeats sends a heartbeat every 5 seconds until ctx ends; failures go to onError.

@@ -30,10 +30,11 @@ type ModelManager struct {
 	cancel                     context.CancelFunc
 	done                       chan struct{}
 	dir, binary, engine, alias string
-	reservedRAM, reservedVRAM  uint64        // memory left to other models on the same machine; subtracted from the plan
-	ledger                     *MemoryLedger // memory claims of the other slots of this agent (see slots.go); nil = single model
-	slot                       int           // this manager's slot in ledger
-	capacity                   int           // upper bound for automatically chosen slots when > 0; guarded by mu
+	reservedRAM, reservedVRAM  uint64         // memory left to other models on the same machine; subtracted from the plan
+	onPlanned                  func(MemClaim) // set by the slot host to persist the claim
+	ledger                     *MemoryLedger  // memory claims of the other slots of this agent (see slots.go); nil = single model
+	slot                       int            // this manager's slot in ledger
+	capacity                   int            // upper bound for automatically chosen slots when > 0; guarded by mu
 	client                     *http.Client
 	policy                     policy
 	hw                         Hardware
@@ -92,6 +93,9 @@ func WithReservedVRAM(bytes uint64) Option { return func(m *ModelManager) { m.re
 func WithLedger(l *MemoryLedger, slot int) Option {
 	return func(m *ModelManager) { m.ledger, m.slot = l, slot }
 }
+
+// WithOnPlanned is called with the memory claim each time the engine has been planned.
+func WithOnPlanned(f func(MemClaim)) Option { return func(m *ModelManager) { m.onPlanned = f } }
 
 // NewModelManager creates a manager that owns the engine processes and model files under dir.
 func NewModelManager(dir, binary, engineURL, alias string, capacity int, opts ...Option) *ModelManager {
