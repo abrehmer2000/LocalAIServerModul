@@ -51,10 +51,10 @@ func TestSlotGrantOnlyToParentAndSingleUse(t *testing.T) {
 
 	// The token enrolls exactly once and the slot device is a node of its own, grouped under the machine.
 	state := filepath.Join(f.dir, "slot2.json")
-	if err := agent.Join(context.Background(), f.server.URL, grants[0].Token, f.c.ControlCACert, state); err != nil {
+	if err := f.joinSlot(parent, grants[0].Token, state); err != nil {
 		t.Fatal(err)
 	}
-	if err := agent.Join(context.Background(), f.server.URL, grants[0].Token, f.c.ControlCACert, state+"2"); err == nil {
+	if err := f.joinSlot(parent, grants[0].Token, state+"2"); err == nil {
 		t.Fatal("grant token used twice")
 	}
 	ack := management.Heartbeat{SlotAcks: []management.SlotAck{{NodeID: grants[0].NodeID, OK: true}}}
@@ -84,7 +84,7 @@ func TestSlotGrantLimitsAndRevoke(t *testing.T) {
 		t.Fatalf("grants: %+v", grants)
 	}
 	slot := filepath.Join(f.dir, "slot.json")
-	if err := agent.Join(context.Background(), f.server.URL, grants[0].Token, f.c.ControlCACert, slot); err != nil {
+	if err := f.joinSlot(parent, grants[0].Token, slot); err != nil {
 		t.Fatal(err)
 	}
 	f.beat(parent, management.Heartbeat{SlotAcks: []management.SlotAck{{NodeID: grants[0].NodeID, OK: true}}})
@@ -132,7 +132,7 @@ func TestSlotGrantRejections(t *testing.T) {
 	_, out := f.addModel("par-4", `{"model":"gemma-4-e2b"}`)
 	grants := f.beat(parent, management.Heartbeat{}).SlotGrants
 	slot := filepath.Join(f.dir, "child.json")
-	if err := agent.Join(context.Background(), f.server.URL, grants[0].Token, f.c.ControlCACert, slot); err != nil {
+	if err := f.joinSlot(parent, grants[0].Token, slot); err != nil {
 		t.Fatal(err)
 	}
 	if status, _ := f.addModel(out["node_id"].(string), `{"model":"gemma-4-e2b"}`); status != 409 {
@@ -197,7 +197,7 @@ func TestSlotGrantFailureRetryAndDiscard(t *testing.T) {
 	if status != 202 || fresh["slot"] != float64(2) || fresh["node_id"] == oldID {
 		t.Fatalf("retry: %d %s", status, retry)
 	}
-	if err := agent.Join(context.Background(), f.server.URL, oldToken, f.c.ControlCACert, filepath.Join(f.dir, "old.json")); err == nil {
+	if err := f.joinSlot(parent, oldToken, filepath.Join(f.dir, "old.json")); err == nil {
 		t.Fatal("old join token still valid after retry")
 	}
 	var again []management.SlotGrant
@@ -214,7 +214,7 @@ func TestSlotGrantFailureRetryAndDiscard(t *testing.T) {
 	if status != 200 {
 		t.Fatalf("discard: %d", status)
 	}
-	if err := agent.Join(context.Background(), f.server.URL, again[0].Token, f.c.ControlCACert, filepath.Join(f.dir, "new.json")); err == nil {
+	if err := f.joinSlot(parent, again[0].Token, filepath.Join(f.dir, "new.json")); err == nil {
 		t.Fatal("join token still valid after discard")
 	}
 	if _, o := f.addModel("par-5", `{"model":"gemma-4-e2b"}`); o["slot"] != float64(2) {

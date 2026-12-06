@@ -225,7 +225,11 @@ func (s *Service) join(w http.ResponseWriter, r *http.Request) {
 		deny(w, 400)
 		return
 	}
+	caller, _, _ := s.authenticate(r) // a slot token only works for the machine it was issued to
 	n, cert, err := s.store.Join(r.Context(), TokenHash(req.Token), func(n config.Node) (string, string, error) {
+		if n.DeviceID != "" && n.DeviceID != caller.ID {
+			return "", "", store.ErrCredential
+		}
 		if err := s.pool.CheckDescriptor(n); err != nil {
 			return "", "", err
 		}
@@ -297,6 +301,7 @@ func (s *Service) Monitor(ctx context.Context) {
 			return
 		case now := <-tick.C:
 			s.mu.Lock()
+			_ = s.store.ExpireSlotGrants(ctx) // an unused token must not outlive its time-to-live in the database
 			for id, last := range s.seen {
 				if now.Sub(last) > Lease && s.states[id] {
 					auditCtx, cancel := context.WithTimeout(ctx, 3*time.Second)

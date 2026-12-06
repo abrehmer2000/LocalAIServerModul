@@ -12,8 +12,12 @@ const (
 	SlotFailed  = "failed"
 )
 
+// SlotErrorExpired is the error of a grant whose token ran out; it equals management.SlotErrorExpired.
+const SlotErrorExpired = "expired"
+
 // SlotGrant is an enrollment for a further model on an enrolled machine, kept until the agent has applied it.
-// The token is stored as issued because the central repeats it with every heartbeat until it is acknowledged.
+// The token is stored as issued because the central repeats it with every heartbeat until it is acknowledged;
+// it is cleared as soon as the grant ends and never reaches a snapshot.
 type SlotGrant struct {
 	NodeID, Parent, Model, ExistingModel string
 	Token, TokenHash, State, Error       string
@@ -57,7 +61,16 @@ func (s *Store) SlotGrants(ctx context.Context) ([]SlotGrant, error) {
 func (s *Store) FailSlotGrant(ctx context.Context, nodeID, code string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	_, err := s.db.ExecContext(ctx, `UPDATE slot_grants SET state=?, error=? WHERE node_id=?`, SlotFailed, code, nodeID)
+	_, err := s.db.ExecContext(ctx, `UPDATE slot_grants SET state=?, error=?, token='' WHERE node_id=?`, SlotFailed, code, nodeID)
+	return err
+}
+
+// ExpireSlotGrants fails the pending grants whose join token ran out and clears their stored token.
+func (s *Store) ExpireSlotGrants(ctx context.Context) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	_, err := s.db.ExecContext(ctx, `UPDATE slot_grants SET state=?, error=?, token='' WHERE state=? AND expires<=?`,
+		SlotFailed, SlotErrorExpired, SlotPending, time.Now().Unix())
 	return err
 }
 

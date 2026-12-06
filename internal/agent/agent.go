@@ -75,6 +75,11 @@ func gatewayURL(raw string) error {
 
 // Join enrolls this device at the gateway with a one-time token and writes the state file to path.
 func Join(ctx context.Context, gateway, token, caFile, path string) error {
+	return JoinWithCertificate(ctx, gateway, token, caFile, path, nil)
+}
+
+// JoinWithCertificate is Join over mTLS with pair; slot joins present the parent device's certificate with it.
+func JoinWithCertificate(ctx context.Context, gateway, token, caFile, path string, pair *tls.Certificate) error {
 	if err := gatewayURL(gateway); err != nil {
 		return err
 	}
@@ -85,7 +90,7 @@ func Join(ctx context.Context, gateway, token, caFile, path string) error {
 	if err != nil {
 		return err
 	}
-	c, err := client(ca, nil)
+	c, err := client(ca, pair)
 	if err != nil {
 		return err
 	}
@@ -176,11 +181,12 @@ type Runner struct {
 	SlotAcked func([]management.SlotAck, []string)
 }
 
-// enrollment returns the gateway and CA this node trusts; slots of the same machine enroll at the same gateway.
-func (r *Runner) enrollment() (gateway, ca string) {
+// enrollment returns the gateway, CA and client certificate of this node; slots of the same machine enroll at the same
+// gateway and prove with the certificate that the machine owns the grant.
+func (r *Runner) enrollment() (gateway, ca string, pair tls.Certificate) {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
-	return r.state.Gateway, r.state.Identity.CA
+	return r.state.Gateway, r.state.Identity.CA, r.pair
 }
 
 // New loads the enrollment state from path and builds a Runner for the loopback engine at engineURL.

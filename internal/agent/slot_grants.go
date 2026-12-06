@@ -232,7 +232,7 @@ func (h *SlotHost) addSlot(ctx context.Context, main *Runner, g management.SlotG
 		cleanup()
 		return err
 	}
-	gateway, ca := main.enrollment()
+	gateway, ca, pair := main.enrollment()
 	caFile := filepath.Join(filepath.Dir(state), "join-ca.crt")
 	if err := os.WriteFile(caFile, []byte(ca), 0600); err != nil {
 		cleanup()
@@ -240,7 +240,7 @@ func (h *SlotHost) addSlot(ctx context.Context, main *Runner, g management.SlotG
 	}
 	joinCtx, cancel := context.WithTimeout(ctx, slotJoinTimeout)
 	defer cancel()
-	err := Join(joinCtx, gateway, g.Token, caFile, state)
+	err := JoinWithCertificate(joinCtx, gateway, g.Token, caFile, state, &pair)
 	_ = os.Remove(caFile)
 	if err != nil {
 		cleanup()
