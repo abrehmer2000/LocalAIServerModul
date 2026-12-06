@@ -77,7 +77,9 @@ type Report struct {
 	LocalSize    int64  `json:"local_size,omitempty"`    // bytes
 	LocalSHA256  string `json:"local_sha256,omitempty"`  // empty while LocalChecked is still counting up
 	LocalChecked int64  `json:"local_checked,omitempty"` // bytes hashed so far
-	LocalError   string `json:"local_error,omitempty"`   // fixed code: local_model_unusable | local_model_invalid | local_model_unreadable
+	// LocalCopyVerified: the private copy is hash-verified, so the original is no longer needed (and is not opened again).
+	LocalCopyVerified bool   `json:"local_copy_verified,omitempty"`
+	LocalError        string `json:"local_error,omitempty"` // fixed code: local_model_unusable | local_model_invalid | local_model_unreadable
 }
 
 // Ledger is the memory split between the model slots of one machine, in bytes (0 = not available).
@@ -111,6 +113,8 @@ const (
 	ErrLocalUnreadable        = "local_model_unreadable"  // Report.LocalError: the chosen file cannot be read
 	ErrLocalUnusable          = "local_model_unusable"    // Report.LocalError: missing, no regular .gguf file or no GGUF; reveals nothing more
 	ErrLocalCopyNoSpace       = "local_copy_disk_full"    // Report.Error: no room to copy the chosen file into the private folder
+	ErrLocalCopyStalled       = "local_copy_stalled"      // Report.Error: copying the chosen file made no progress for too long
+	ErrLocalCopyFailed        = "local_copy_failed"       // Report.Error: reading the original or writing the copy failed
 	ErrRuntimeUnsupported     = "runtime_unsupported"     // no official llama.cpp build for this platform/GPU
 	ErrRuntimeDownloadFailed  = "runtime_download_failed" // runtime download or unpacking failed
 	ErrRuntimeHashMismatch    = "runtime_hash_mismatch"   // downloaded runtime does not match the pinned SHA-256

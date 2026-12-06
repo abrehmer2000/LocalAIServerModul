@@ -12,6 +12,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	"localaiserver/internal/gguf"
 	"localaiserver/internal/management"
@@ -27,6 +28,69 @@ type localFile struct {
 	sum     string
 	err     string
 	checked atomic.Int64
+
+	// The verified private copy: the original may vanish without the report calling the file unusable.
+	verPath, verSHA string
+	verSize         int64
+
+	pmu sync.Mutex // guards pc only; never held while touching the file
+	pc  probeCache
+}
+
+// probeTTL and probeTimeout keep a hanging network path from blocking the heartbeat: the file is looked at
+// every probeTTL in the background, and the very first look waits at most probeTimeout.
+var (
+	probeTTL     = 30 * time.Second
+	probeTimeout = 2 * time.Second
+)
+
+type probeCache struct {
+	path          string
+	have, running bool
+	at            time.Time
+	info          os.FileInfo
+	ok            bool
+	done          chan struct{}
+}
+
+// probe returns the cached usableGGUF result of path, refreshing it in the background when it is older than probeTTL.
+func (l *localFile) probe(path string) (os.FileInfo, bool) {
+	l.pmu.Lock()
+	if l.pc.path != path {
+		l.pc = probeCache{path: path}
+	}
+	if !l.pc.running && (!l.pc.have || time.Since(l.pc.at) > probeTTL) {
+		l.pc.running, l.pc.done = true, make(chan struct{})
+		go l.runProbe(path, l.pc.done)
+	}
+	have, done := l.pc.have, l.pc.done
+	l.pmu.Unlock()
+	if !have {
+		select {
+		case <-done:
+		case <-time.After(probeTimeout):
+		}
+	}
+	l.pmu.Lock()
+	defer l.pmu.Unlock()
+	return l.pc.info, l.pc.ok && l.pc.path == path
+}
+
+func (l *localFile) runProbe(path string, done chan struct{}) {
+	info, ok := usableGGUF(path)
+	l.pmu.Lock()
+	if l.pc.path == path {
+		l.pc.info, l.pc.ok, l.pc.have, l.pc.at, l.pc.running = info, ok, true, time.Now(), false
+	}
+	l.pmu.Unlock()
+	close(done)
+}
+
+// markVerified remembers that the private copy of path with this hash is verified.
+func (l *localFile) markVerified(path, sha string, size int64) {
+	l.mu.Lock()
+	l.verPath, l.verSHA, l.verSize = path, sha, size
+	l.mu.Unlock()
 }
 
 // overlay adds the measurement of path to r and starts it when the file is new or changed.
@@ -34,8 +98,14 @@ func (l *localFile) overlay(path string, r *management.Report) {
 	if path == "" {
 		return
 	}
-	info, ok := usableGGUF(path)
+	info, ok := l.probe(path)
 	if !ok {
+		l.mu.Lock()
+		defer l.mu.Unlock()
+		if l.verPath == path { // the copy runs; the original may be deleted or on a share that is gone
+			r.LocalName, r.LocalSize, r.LocalSHA256, r.LocalCopyVerified = filepath.Base(path), l.verSize, l.verSHA, true
+			return
+		}
 		// One code for every failure and no name or size: the report must not tell about other files of the node.
 		r.LocalError = management.ErrLocalUnusable
 		return
@@ -49,10 +119,17 @@ func (l *localFile) overlay(path string, r *management.Report) {
 	if l.sum == "" && l.err == "" {
 		r.LocalChecked = l.checked.Load()
 	}
+	r.LocalCopyVerified = l.verPath == path && l.sum == l.verSHA
+}
+
+// source is the operator's file while it is copied.
+type source interface {
+	io.ReadCloser
+	Stat() (os.FileInfo, error)
 }
 
 // openRegular opens path without following a final symlink and only if it is a regular file.
-func openRegular(path string) (*os.File, error) {
+func openRegular(path string) (source, error) {
 	link, err := os.Lstat(path)
 	if err != nil || !link.Mode().IsRegular() {
 		return nil, errors.New("not a regular file")
@@ -155,31 +232,32 @@ func (m *ModelManager) checkModel(path string) error {
 	return err
 }
 
-// copyLocal copies the operator's GGUF into the private models folder and hashes it in the same pass, so the file
-// the engine loads is exactly the approved one even if the original is swapped afterwards. It fails the plan itself.
+// copyCancelled is copyWatched's result when the plan was cancelled; it is no failure to report.
+const copyCancelled = "cancelled"
+
+// copyLocal makes the operator's GGUF available as the verified private copy dest. The copy is hashed in the same
+// pass, so the engine loads exactly the approved bytes even if the original is swapped or deleted afterwards.
+// It fails the plan itself.
 func (m *ModelManager) copyLocal(ctx context.Context, p management.Plan, dest string) bool {
-	if info, err := os.Stat(dest); err == nil && info.Size() == p.Model.Size {
-		return true // copied and verified by an earlier run; the folder is private
+	if verifiedCopy(dest, p.Model.Size) || m.rehashCopy(ctx, p, dest) {
+		m.local.markVerified(m.ExistingModel, p.Model.SHA256, p.Model.Size)
+		return true
 	}
-	src, err := openRegular(m.ExistingModel)
-	if err != nil {
-		m.fail(p, management.ErrInvalidModel, 0, "")
+	if ctx.Err() != nil {
 		return false
 	}
-	defer src.Close()
-	if info, e := src.Stat(); e != nil || info.Size() != p.Model.Size {
-		m.fail(p, management.ErrHashMismatch, 0, "")
-		return false
-	}
-	if free, e := freeSpace(m.dir); e == nil && free < uint64(p.Model.Size) {
+	if free, e := m.spaceLeft(); e == nil && free < uint64(p.Model.Size) {
 		m.fail(p, management.ErrLocalCopyNoSpace, 0, "")
 		return false
 	}
-	code := m.copyHashed(ctx, p, src, dest)
-	if code != "" {
-		if ctx.Err() == nil {
-			m.fail(p, code, 0, "")
-		}
+	m.store.setInflight(m, p.Model.Size)
+	defer m.store.setInflight(m, 0)
+	switch code := m.copyWatched(ctx, p, dest); code {
+	case "":
+	case copyCancelled:
+		return false
+	default:
+		m.fail(p, code, 0, "")
 		return false
 	}
 	if m.checkModel(dest) != nil { // the engine only ever sees files the bounded reader accepts as GGUF
@@ -187,51 +265,120 @@ func (m *ModelManager) copyLocal(ctx context.Context, p management.Plan, dest st
 		m.fail(p, management.ErrInvalidModel, 0, "")
 		return false
 	}
+	if writeMarker(dest) != nil {
+		m.fail(p, management.ErrLocalCopyFailed, 0, "")
+		return false
+	}
+	m.local.markVerified(m.ExistingModel, p.Model.SHA256, p.Model.Size)
 	return true
 }
 
-// copyHashed writes src to dest through a temporary file and returns an error code, "" when the hash matches.
-func (m *ModelManager) copyHashed(ctx context.Context, p management.Plan, src io.Reader, dest string) string {
+// rehashCopy accepts a complete dest without marker (older agent version or a download of the same file) only
+// after hashing it, and marks it; a wrong file is removed.
+func (m *ModelManager) rehashCopy(ctx context.Context, p management.Plan, dest string) bool {
+	if info, err := os.Stat(dest); err != nil || info.Size() != p.Model.Size {
+		return false
+	}
+	m.update(p.Generation, stateUpdate{State: management.StateVerifying, Total: p.Model.Size})
+	if h, err := fileHash(ctx, dest); err == nil && h == p.Model.SHA256 {
+		return writeMarker(dest) == nil
+	}
+	if ctx.Err() == nil {
+		_ = os.Remove(dest)
+	}
+	return false
+}
+
+// copyWatched runs copyFile and reports its progress as state "copying". The copy gets no deadline of its own, but
+// a read or write without progress for policy.DownloadStall (a hanging network share) ends it with a clear code.
+func (m *ModelManager) copyWatched(ctx context.Context, p management.Plan, dest string) string {
+	m.update(p.Generation, stateUpdate{State: management.StateCopying, Total: p.Model.Size})
+	cctx, cancel := context.WithCancel(ctx)
+	defer cancel() // also stops an abandoned copy at its next chunk
+	var done atomic.Int64
+	result := make(chan string, 1)
+	go func() { result <- m.copyFile(cctx, p.Model, dest, &done) }()
+	tick := time.NewTicker(min(max(m.policy.DownloadStall/10, time.Millisecond), 500*time.Millisecond))
+	defer tick.Stop()
+	last, lastChange := int64(0), time.Now()
+	for {
+		select {
+		case code := <-result:
+			return code
+		case <-ctx.Done():
+			return copyCancelled
+		case <-tick.C:
+			if n := done.Load(); n != last {
+				last, lastChange = n, time.Now()
+				m.store.setInflight(m, p.Model.Size-n)
+				m.update(p.Generation, stateUpdate{State: management.StateCopying, Downloaded: n, Total: p.Model.Size})
+			} else if time.Since(lastChange) > m.policy.DownloadStall {
+				return management.ErrLocalCopyStalled
+			}
+		}
+	}
+}
+
+// copyFile writes the operator's file to dest through a synced temporary file and returns an error code, "" on
+// success. The hash and size must match the plan before the rename makes the copy visible.
+func (m *ModelManager) copyFile(ctx context.Context, spec management.Model, dest string, done *atomic.Int64) string {
+	open := openRegular
+	if m.openSource != nil {
+		open = m.openSource
+	}
+	src, err := open(m.ExistingModel)
+	if err != nil {
+		return management.ErrInvalidModel
+	}
+	defer src.Close()
+	if info, e := src.Stat(); e != nil || info.Size() != spec.Size {
+		return management.ErrHashMismatch
+	}
 	tmp, err := os.CreateTemp(m.dir, "local-*.part")
 	if err != nil {
-		return management.ErrDiskFull
+		return copyWriteCode(err)
 	}
-	defer os.Remove(tmp.Name()) // no-op after the rename
+	defer os.Remove(tmp.Name()) // no-op after the rename; runs after the Close below
+	defer tmp.Close()
 	h := sha256.New()
 	buf := make([]byte, 1<<20)
-	var done int64
 	for {
 		if ctx.Err() != nil {
-			tmp.Close()
-			return management.ErrHashMismatch
+			return copyCancelled
 		}
 		n, rerr := src.Read(buf)
 		h.Write(buf[:n])
 		if _, werr := tmp.Write(buf[:n]); werr != nil {
-			tmp.Close()
-			if isDiskFull(werr) {
-				return management.ErrLocalCopyNoSpace
-			}
-			return management.ErrDiskFull
+			return copyWriteCode(werr)
 		}
-		done += int64(n)
-		m.update(p.Generation, stateUpdate{State: management.StateVerifying, Downloaded: done, Total: p.Model.Size})
+		done.Add(int64(n))
 		if rerr == io.EOF {
 			break
 		}
 		if rerr != nil {
-			tmp.Close()
-			return management.ErrInvalidModel
+			return management.ErrLocalCopyFailed
 		}
 	}
-	if tmp.Close() != nil {
-		return management.ErrDiskFull
-	}
-	if hex.EncodeToString(h.Sum(nil)) != p.Model.SHA256 || done != p.Model.Size {
+	if hex.EncodeToString(h.Sum(nil)) != spec.SHA256 || done.Load() != spec.Size {
 		return management.ErrHashMismatch
 	}
-	if os.Rename(tmp.Name(), dest) != nil {
-		return management.ErrDiskFull
+	// Without the sync a power loss after the rename can leave a file of the right size and wrong content.
+	if ctx.Err() != nil {
+		return copyCancelled
+	}
+	if tmp.Sync() != nil || tmp.Close() != nil {
+		return management.ErrLocalCopyFailed
+	}
+	if os.Rename(tmp.Name(), dest) != nil || syncDir(m.dir) != nil {
+		return management.ErrLocalCopyFailed
 	}
 	return ""
+}
+
+// copyWriteCode maps a write error of the copy: a full disk is its own code, everything else is a failed copy.
+func copyWriteCode(err error) string {
+	if isDiskFull(err) {
+		return management.ErrLocalCopyNoSpace
+	}
+	return management.ErrLocalCopyFailed
 }

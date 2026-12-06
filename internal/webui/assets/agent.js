@@ -102,6 +102,8 @@
     return "Laufzeit: wird beim ersten Modellstart automatisch geladen.";
   }
   function localModelText(r) {
+    if (r?.local_copy_verified)
+      return "Eigene GGUF-Datei „" + r.local_name + "“: Kopie geprüft – Original wird nicht mehr benötigt.";
     if (r?.local_error === "local_model_unusable") return "Die gewählte Datei ist keine nutzbare GGUF-Datei.";
     if (!r?.local_name) return "";
     if (r.local_error)

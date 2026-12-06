@@ -41,7 +41,7 @@ func (m *ModelManager) fetchProjector(ctx context.Context, p management.Plan, mo
 		Dest:         dest,
 		Stall:        m.policy.DownloadStall,
 		AllowedHosts: downloadHosts,
-		FreeSpace:    func(string) (uint64, error) { return freeSpace(m.dir) },
+		FreeSpace:    func(string) (uint64, error) { return m.spaceLeft() },
 		IsDiskFull:   isDiskFull,
 		Progress: func(done, _ int64) {
 			m.update(gen, stateUpdate{State: management.StateDownloading, Downloaded: p.Model.Size + done, Total: total})

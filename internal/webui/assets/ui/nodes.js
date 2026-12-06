@@ -372,7 +372,7 @@ KB.register("nodes", (ctx) => {
     name.textContent = slot.model;
     const state = document.createElement("span");
     state.className = "slot-state";
-    const needsStart = report.os && !["downloading", "verifying", "starting", "running"].includes(report.state);
+    const needsStart = report.os && !["downloading", "verifying", "copying", "starting", "running"].includes(report.state);
     state.textContent = report.error
       ? modelErrors[report.error] || "Agent meldet einen Fehler."
       : report.os

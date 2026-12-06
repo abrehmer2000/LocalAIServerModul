@@ -14,7 +14,7 @@ Anleitung für eine bestehende Installation (Zentrale plus Agenten). Was sich ge
 
 ## Eigene GGUF-Dateien werden kopiert
 
-Läuft ein Modell aus einem Pfad außerhalb des Agent-Ordners (`existing_model`, „Eigene Datei“), kopiert der Agent die Datei beim nächsten Start einmalig als `<sha>.gguf` in seinen Modellordner; dafür muss Platz in Dateigröße frei sein (sonst `local_copy_disk_full`). Danach läuft die Engine von der Kopie, das Original wird nicht mehr gelesen und kann gelöscht werden. Pfade müssen absolut sein und auf `.gguf` enden. Neben dem Original liegende `mmproj`-Dateien werden nicht mehr geladen (Bilder entfallen für diese Modelle); die Kopie kann sonst nicht mit angenommen werden, weil der Hash nur die Modelldatei abdeckt.
+Läuft ein Modell aus einem Pfad außerhalb des Agent-Ordners (`existing_model`, „Eigene Datei“), kopiert der Agent die Datei beim nächsten Start einmalig als `<sha>.gguf` in seinen Modellordner; dafür muss Platz in Dateigröße frei sein (sonst `local_copy_disk_full`). Die Kopie wird synchronisiert und geprüft; ein Prüfmarker `<sha>.gguf.ok` hält fest, dass sie vollständig ist. Danach läuft die Engine von der Kopie, das Original wird nicht mehr gelesen und kann gelöscht werden (der Agent zeigt „Kopie geprüft – Original wird nicht mehr benötigt“). Nicht mehr genutzte Modelldateien räumt der Agent selbst auf; das aktuelle und das vorherige Modell jedes Platzes bleiben erhalten. Pfade müssen absolut sein und auf `.gguf` enden. Neben dem Original liegende `mmproj`-Dateien werden nicht mehr geladen (Bilder entfallen für diese Modelle); die Kopie kann sonst nicht mit angenommen werden, weil der Hash nur die Modelldatei abdeckt.
 
 ## Zertifikate: ECDSA statt Ed25519
 

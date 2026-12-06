@@ -11,3 +11,6 @@ func freeSpace(path string) (uint64, error) {
 	err = windows.GetDiskFreeSpaceEx(p, &available, &total, &free)
 	return available, err
 }
+
+// syncDir is a no-op: Windows cannot open a directory for flushing; NTFS journals the rename.
+func syncDir(string) error { return nil }

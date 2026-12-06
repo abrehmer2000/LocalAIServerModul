@@ -238,6 +238,7 @@ window.KB = {
     external: "Externer Modellserver",
     downloading: "Wird heruntergeladen",
     verifying: "Prüfsumme wird geprüft",
+    copying: "Wird kopiert",
     downloaded: "Heruntergeladen",
     starting: "Modell wird gestartet",
     running: "Modellprozess läuft",
@@ -249,6 +250,8 @@ window.KB = {
       "Download fehlgeschlagen. Erneut versuchen setzt einen Teil-Download fort.",
     disk_full: "Nicht genügend Speicherplatz auf dem Server.",
     local_copy_disk_full: "Nicht genug Speicherplatz für die Kopie der Modelldatei.",
+    local_copy_stalled: "Das Kopieren der Modelldatei steht still (Netzlaufwerk hängt?). Quelle prüfen und wiederholen.",
+    local_copy_failed: "Die Modelldatei konnte nicht kopiert werden. Quelle und Zielordner prüfen.",
     hash_mismatch: "Prüfsumme stimmt nicht. Datei wurde nicht aktiviert.",
     engine_missing:
       "llama-server fehlt. Im lokalen Agenten eine passende Laufzeit einrichten.",

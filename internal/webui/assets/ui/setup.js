@@ -250,7 +250,7 @@ KB.register("setup", (ctx) => {
       !report.os ||
       device?.revoked ||
       needsApproval ||
-      ["downloading", "verifying", "starting", "running"].includes(
+      ["downloading", "verifying", "copying", "starting", "running"].includes(
         report.state,
       );
     byId("setup-download").hidden = !report.total;

@@ -23,8 +23,10 @@ type ModelManager struct {
 	keys                       keyring // per-start API keys of the owned engine instances
 	scanners                   scannerSet
 	ExistingModel              string
-	local                      localFile               // measurement of ExistingModel for the report
-	modelCheck                 func(path string) error // GGUF validation of an operator-supplied file (test seam)
+	store                      *modelStore                       // shared by the managers of dir
+	local                      localFile                         // measurement of ExistingModel for the report
+	openSource                 func(path string) (source, error) // opens the operator file (test seam)
+	modelCheck                 func(path string) error           // GGUF validation of an operator-supplied file (test seam)
 	mu                         sync.Mutex
 	report                     management.Report
 	cancel                     context.CancelFunc
@@ -113,6 +115,8 @@ func NewModelManager(dir, binary, engineURL, alias string, capacity int, opts ..
 		AgentVersion: buildinfo.Version, SlotGrants: true, OS: runtime.GOOS, Arch: runtime.GOARCH, CPUs: runtime.NumCPU(), GPU: hw.GPU,
 		VRAMBytes: hw.VRAMBytes, RAMBytes: hw.RAMBytes, Backend: hw.Backend, State: management.StateIdle,
 	}
+	m.store = storeFor(dir)
+	m.store.register(m)
 	m.startWatch()
 	return m
 }
@@ -157,6 +161,7 @@ func (m *ModelManager) Close() {
 		<-m.watchDone
 	}
 	m.local.stop()
+	m.store.unregister(m)
 	m.client.CloseIdleConnections()
 }
 
@@ -269,16 +274,23 @@ func (m *ModelManager) execute(ctx context.Context, p management.Plan) {
 
 // prepareModel makes the verified model file available (private copy of the operator file, or download) and returns its path.
 func (m *ModelManager) prepareModel(ctx context.Context, p management.Plan) (string, bool) {
+	m.store.cleanup()
+	defer m.store.setInflight(m, 0)
 	path := filepath.Join(m.dir, p.Model.SHA256+".gguf")
-	downloadContext, cancelDownload := context.WithTimeout(ctx, 6*time.Hour)
-	defer cancelDownload()
 	if m.ExistingModel == "" && catalog.IsLocalCommit(p.Model.Commit) {
 		m.fail(p, management.ErrModelNotDownloaded, 0, "")
 		return "", false
 	}
 	if m.ExistingModel != "" {
-		return path, m.copyLocal(downloadContext, p, path)
+		// No deadline: a copy that hangs ends by its stall detection, and a deadline would end it unreported.
+		if !m.copyLocal(ctx, p, path) {
+			return "", false
+		}
+		m.store.noteUsed(m, p.Model.SHA256)
+		return path, true
 	}
+	downloadContext, cancelDownload := context.WithTimeout(ctx, 6*time.Hour)
+	defer cancelDownload()
 	if err := m.downloadWithRetry(downloadContext, p, path); err != nil {
 		if ctx.Err() == nil {
 			m.fail(p, downloadCode(err), 0, "")
@@ -286,6 +298,7 @@ func (m *ModelManager) prepareModel(ctx context.Context, p management.Plan) (str
 		return "", false
 	}
 	m.fetchProjector(downloadContext, p, path)
+	m.store.noteUsed(m, p.Model.SHA256)
 	return path, true
 }
 

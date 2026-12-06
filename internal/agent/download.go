@@ -87,9 +87,10 @@ func (m *ModelManager) download(ctx context.Context, p management.Plan, path str
 		Dest:         path,
 		Stall:        m.policy.DownloadStall,
 		AllowedHosts: downloadHosts,
-		FreeSpace:    func(string) (uint64, error) { return freeSpace(m.dir) },
+		FreeSpace:    func(string) (uint64, error) { return m.spaceLeft() },
 		IsDiskFull:   isDiskFull,
 		Progress: func(done, _ int64) {
+			m.store.setInflight(m, total-done)
 			m.update(gen, stateUpdate{State: management.StateDownloading, Downloaded: done, Total: total})
 		},
 		Verifying: func(done, _ int64) {

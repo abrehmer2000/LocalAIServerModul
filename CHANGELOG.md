@@ -6,6 +6,8 @@ Verhaltensänderungen seit Commit `84cc728` (Stand 01.12.2026). Das Umstellen ei
 
 - **Pfadprüfung**: Pfade, die die Zentrale für ein eigenes Modell setzt, müssen absolut sein und auf `.gguf` enden. Der Agent meldet nur reguläre `.gguf`-Dateien (kein Symlink) mit GGUF-Kopf; sonst genau einen Fehlercode `local_model_unusable` ohne Name und Größe (kein Dateisystem-Orakel). Gleiches gilt für die Agent-Oberfläche.
 - **Kopie nach Freigabe**: Nach der Freigabe kopiert der Agent die Datei in seinen privaten Modellordner und hasht dabei die Kopie; die Engine lädt nur die Kopie. Ein späteres Austauschen des Originals wirkt nicht. Zu wenig Platz: `local_copy_disk_full`.
+- **Dauerhafte, geprüfte Kopie**: Die Kopie wird vor dem Umbenennen synchronisiert und mit einem Prüfmarker versehen; ohne Marker wird sie beim Start neu gehasht. Das Kopieren erscheint als eigener Zustand „Wird kopiert“, ohne Fortschritt über 2 Minuten endet es mit `local_copy_stalled`, sonstige Fehler mit `local_copy_failed`. Das Original darf nach der Prüfung gelöscht werden.
+- **Aufräumen**: Beim Start werden Reste (`local-*.part`, über 7 Tage alte `*.part`) entfernt; nicht mehr genutzte Modelldateien werden gelöscht, das aktuelle und das vorherige Modell jedes Platzes bleiben. Der Platzcheck lässt 2 GiB Reserve frei und zählt laufende Übertragungen anderer Plätze mit.
 - **Keine Sidecar-Projektoren**: `*mmproj*.gguf` neben eigenen Modellen werden nicht mehr geladen; eigene Modelle laufen ohne Bilder. Katalog-Projektoren (mit SHA-256) bleiben.
 
 ## Updates ohne Terminal: Prüfung und Versionsabweichung

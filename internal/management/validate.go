@@ -15,6 +15,7 @@ const (
 	StateExternal    = "external"
 	StateDownloading = "downloading"
 	StateVerifying   = "verifying"
+	StateCopying     = "copying" // the operator's own GGUF is being copied into the private model folder
 	StateDownloaded  = "downloaded"
 	StateStarting    = "starting"
 	StateRunning     = "running"
@@ -33,12 +34,12 @@ const (
 	BackendMetal  = "metal"
 )
 
-var validStates = map[string]bool{StateIdle: true, StateExternal: true, StateDownloading: true, StateVerifying: true,
+var validStates = map[string]bool{StateIdle: true, StateExternal: true, StateDownloading: true, StateVerifying: true, StateCopying: true,
 	StateDownloaded: true, StateStarting: true, StateRunning: true, StateStopped: true, StateError: true,
 	StateRuntimeDownloading: true}
 
 var validErrors = map[string]bool{ErrDownloadFailed: true, ErrDownloadStalled: true, ErrDiskFull: true,
-	ErrLocalCopyNoSpace: true, ErrHashMismatch: true,
+	ErrLocalCopyNoSpace: true, ErrLocalCopyStalled: true, ErrLocalCopyFailed: true, ErrHashMismatch: true,
 	ErrEngineMissing: true, ErrEngineFailed: true, ErrEngineTooOld: true, ErrEngineOutOfMemory: true, ErrModelLoadFailed: true,
 	ErrExternalEngineRunning: true, ErrInvalidModel: true, ErrModelNotDownloaded: true,
 	ErrRuntimeUnsupported: true, ErrRuntimeDownloadFailed: true, ErrRuntimeHashMismatch: true}
