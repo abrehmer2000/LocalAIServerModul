@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"encoding/pem"
+	"errors"
 	"flag"
 	"io"
 	"net/http"
@@ -702,5 +703,57 @@ func TestShowCombinesServedDataAndCatalogEntry(t *testing.T) {
 	app, out, _ = fakeZentrale(t, routes)
 	if err := app.show(context.Background(), "r-q4"); err != nil || !strings.Contains(out.String(), "32768") {
 		t.Fatalf("show without admin: %v %q", err, out.String())
+	}
+}
+
+// roundTrip lets a test answer without a network, so it decides exactly when bytes arrive.
+type roundTrip func(*http.Request) (*http.Response, error)
+
+func (f roundTrip) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+// errorAfterCancel delivers a first chunk, then waits for the client's cancel and only then the error frame the
+// Zentrale writes when a client goes away; a reader can still see that frame before the connection closes.
+type errorAfterCancel struct {
+	ctx   context.Context
+	sigs  chan os.Signal
+	parts []string
+}
+
+func (r *errorAfterCancel) Read(p []byte) (int, error) {
+	if len(r.parts) == 0 {
+		return 0, io.EOF
+	}
+	if len(r.parts) == 1 {
+		r.sigs <- os.Interrupt
+		<-r.ctx.Done()
+	}
+	n := copy(p, r.parts[0])
+	r.parts = r.parts[1:]
+	return n, nil
+}
+
+func TestCtrlCIsNoErrorWhenTheZentraleAnswersWithAnErrorFrame(t *testing.T) {
+	sigs := make(chan os.Signal, 1)
+	out := &bytes.Buffer{}
+	transport := roundTrip(func(r *http.Request) (*http.Response, error) {
+		body := `{"done":true}` + "\n"
+		if r.URL.Path == "/api/chat" {
+			body = ""
+		}
+		var reader io.Reader = strings.NewReader(body)
+		if r.URL.Path == "/api/chat" {
+			reader = &errorAfterCancel{ctx: r.Context(), sigs: sigs, parts: []string{
+				`{"message":{"content":"Es war einmal"},"done":false}` + "\n", `{"error":"Inferenz-Stream unterbrochen"}` + "\n"}}
+		}
+		return &http.Response{StatusCode: 200, Header: http.Header{}, Body: io.NopCloser(reader), Request: r}, nil
+	})
+	app := &cliApp{conn: &cliConn{base: "https://zentrale.test", key: testKey, client: &http.Client{Transport: transport}},
+		in: strings.NewReader(""), out: out, errOut: io.Discard, sigs: sigs, now: time.Now, loadHint: time.Hour}
+	err := app.run(context.Background(), "m", "Erzähl etwas")
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("Ctrl+C must end the answer quietly, got %v", err)
+	}
+	if !strings.Contains(out.String(), "Es war einmal") {
+		t.Fatalf("the answer so far must stay visible: %q", out.String())
 	}
 }

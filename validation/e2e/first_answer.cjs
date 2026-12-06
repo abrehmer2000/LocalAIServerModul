@@ -43,9 +43,14 @@ async function main() {
         { env: { ...process.env, KI_BASIS_DIR: path.join(stack.root, 'central') } });
       child.stdin.end(); // a pipe is read to its end as part of the prompt, like with ollama run
       let text = '';
+      let errText = '';
       const timer = setTimeout(() => { child.kill('SIGKILL'); reject(new Error('ki-basis run: no answer')); }, 120000);
       child.stdout.on('data', (d) => { text += d; if (text.length >= 20) child.kill('SIGINT'); });
-      child.on('close', (code) => { clearTimeout(timer); code === 0 ? resolve(text) : reject(new Error(`ki-basis run exit ${code}`)); });
+      child.stderr.on('data', (d) => { errText += d; });
+      child.on('close', (code, signal) => {
+        clearTimeout(timer);
+        code === 0 ? resolve(text) : reject(new Error(`ki-basis run exit ${code} ${signal || ''}: ${errText.trim()} (stdout: ${text.trim()})`));
+      });
     });
     assert.ok(spoken.trim().length > 0);
     step('ki-basis run streams an answer');

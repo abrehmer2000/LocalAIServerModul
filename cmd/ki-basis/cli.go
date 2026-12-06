@@ -435,6 +435,9 @@ func (a *cliApp) chat(ctx context.Context, model string, messages []chatMessage)
 		}
 		if line.Error != "" {
 			fmt.Fprintln(a.out)
+			if ctx.Err() != nil { // the Zentrale answers our own Ctrl+C with an error frame; it is no failure
+				return "", ctx.Err()
+			}
 			return "", &cliError{msg: line.Error}
 		}
 		answer.WriteString(line.Message.Content)
