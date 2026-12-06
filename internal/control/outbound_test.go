@@ -188,12 +188,12 @@ func (f *fixture) waitReady(runner *agent.Runner, ctx context.Context, id string
 
 func waitFor(t *testing.T, cond func() bool) {
 	t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
+	deadline := time.Now().Add(15 * time.Second) // race-enabled Windows runners need far more than 5 s here
 	for !cond() {
 		if time.Now().After(deadline) {
 			t.Fatal("condition not met before deadline")
 		}
 		runtime.Gosched()
-		time.Sleep(time.Millisecond)
+		time.Sleep(5 * time.Millisecond)
 	}
 }
