@@ -18,7 +18,7 @@ func TestUnloadRespectsKeepUntil(t *testing.T) {
 		t.Fatal(err)
 	}
 	rel()
-	if err = r.loadOnly(context.Background(), -time.Second, 0); err != nil { // client B asks to unload
+	if _, err = r.loadOnly(context.Background(), -time.Second, 0); err != nil { // client B asks to unload
 		t.Fatal(err)
 	}
 	rel, err = f.m.EnsureLoaded(context.Background(), -time.Second, 0)
@@ -33,7 +33,7 @@ func TestUnloadRespectsKeepUntil(t *testing.T) {
 	f.m.mu.Lock()
 	f.m.demand.keepUntil = time.Now().Add(-time.Second)
 	f.m.mu.Unlock()
-	if err = r.loadOnly(context.Background(), -time.Second, 0); err != nil {
+	if _, err = r.loadOnly(context.Background(), -time.Second, 0); err != nil {
 		t.Fatal(err)
 	}
 	f.waitState(t, management.StateStandby)
@@ -52,6 +52,35 @@ func TestEnsureLoadedEndsBeforeGatewayDeadline(t *testing.T) {
 	}
 	if d := time.Since(start); d > 5*time.Second {
 		t.Fatalf("waited %v, want about 1s", d)
+	}
+}
+
+func TestLoadOnlyAnswerTellsTheUnloadResult(t *testing.T) {
+	f := newDemandFixture(t, 3600)
+	f.waitState(t, management.StateStandby)
+	r := &Runner{Manager: f.m}
+	answer := func(keepAlive time.Duration) string {
+		t.Helper()
+		b, err := r.loadOnly(context.Background(), keepAlive, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(b)
+	}
+	if a := answer(-time.Second); a != `{"unloaded":false}` { // nothing loaded
+		t.Fatalf("standby: %s", a)
+	}
+	if a := answer(time.Hour); a != "{}" { // a load keeps the old answer
+		t.Fatalf("load: %s", a)
+	}
+	if a := answer(-time.Second); a != `{"unloaded":false,"reason":"keep_alive"}` {
+		t.Fatalf("kept: %s", a)
+	}
+	f.m.mu.Lock()
+	f.m.demand.keepUntil = time.Now().Add(-time.Second)
+	f.m.mu.Unlock()
+	if a := answer(-time.Second); a != `{"unloaded":true}` {
+		t.Fatalf("unload: %s", a)
 	}
 }
 

@@ -47,6 +47,7 @@ type Gateway struct {
 	now         func() time.Time
 	modelSeen   sync.Map // model name -> time it was first listed over the Ollama API
 	unloads     unloadLimiter
+	usage       modelUsage
 }
 
 // New validates c and builds a gateway whose key ring starts with c.Keys; central replaces

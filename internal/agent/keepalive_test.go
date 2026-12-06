@@ -95,13 +95,13 @@ func TestLoadOnlyUnloadsWithoutLoading(t *testing.T) {
 	f := newDemandFixture(t, 3600)
 	f.waitState(t, management.StateStandby)
 	r := &Runner{Manager: f.m}
-	if err := r.loadOnly(context.Background(), -time.Second, 0); err != nil || f.state() != management.StateStandby {
+	if _, err := r.loadOnly(context.Background(), -time.Second, 0); err != nil || f.state() != management.StateStandby {
 		t.Fatalf("unload in standby: %v, state %s", err, f.state())
 	}
-	if err := r.loadOnly(context.Background(), 0, 0); err != nil || f.state() != management.StateRunning {
+	if _, err := r.loadOnly(context.Background(), 0, 0); err != nil || f.state() != management.StateRunning {
 		t.Fatalf("load: %v, state %s", err, f.state())
 	}
-	if err := r.loadOnly(context.Background(), -time.Second, 0); err != nil || f.state() != management.StateStandby {
+	if _, err := r.loadOnly(context.Background(), -time.Second, 0); err != nil || f.state() != management.StateStandby {
 		t.Fatalf("unload: %v, state %s", err, f.state())
 	}
 }

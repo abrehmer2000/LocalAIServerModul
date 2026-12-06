@@ -44,7 +44,10 @@ func (g *Gateway) loadModel(w http.ResponseWriter, r *http.Request) {
 	}
 	d := g.chatDialect()
 	d.path = management.LoadPath
-	d.normalize = func(_ []byte, _ string, _ *event.Event) ([]byte, error) {
+	var answer []byte
+	d.loadOutcome = func() string { return unloadOutcome(answer) }
+	d.normalize = func(data []byte, _ string, _ *event.Event) ([]byte, error) {
+		answer = data
 		return []byte(`{"choices":[{"message":{"role":"assistant","content":""}}]}`), nil
 	}
 	g.forward(w, r, e, start, v.Model, false, false, func(upstream string) []byte {

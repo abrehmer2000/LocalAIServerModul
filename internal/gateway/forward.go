@@ -54,6 +54,8 @@ type dialect struct {
 	// terminal marks the last event of a complete stream.
 	event     func(name, data, model string, e *event.Event) (outName, out string, terminal bool, err error)
 	streamErr string // content-free terminal frame after a truncated stream
+	// loadOutcome (load path only) gives the audit outcome of an unload once the agent has answered.
+	loadOutcome func() string
 }
 
 func (g *Gateway) chatDialect() dialect {
@@ -306,6 +308,22 @@ func contextOverflow(body []byte) bool {
 	return false
 }
 
+// noteUse records the use of the model for the unload rule and audits an unload request; the returned func (to be
+// deferred) writes the audit once the agent has answered.
+func (g *Gateway) noteUse(r *http.Request, e event.Event, model string, d dialect) func() {
+	unload := unloadRequested(r.Header.Get(management.KeepAliveHeader))
+	if !unload || d.path != management.LoadPath { // an unload request is no use of the model
+		g.usage.note(model, ownerOf(e), g.now())
+	}
+	switch {
+	case unload && d.loadOutcome != nil:
+		return func() { g.auditUnload(e, d.loadOutcome()) } // the agent decides: it ignores it while a keep-alive runs
+	case unload:
+		g.auditUnload(e, "forwarded")
+	}
+	return func() {}
+}
+
 func (g *Gateway) forward(w http.ResponseWriter, r *http.Request, e event.Event, start time.Time, model string, stream, vision bool,
 	build func(upstreamModel string) []byte, d dialect) {
 	body := build(model)
@@ -320,9 +338,7 @@ func (g *Gateway) forward(w http.ResponseWriter, r *http.Request, e event.Event,
 	e.NodeID = n.Config.ID
 	e.Revision = n.Config.Revision
 	g.annotatePin(r.Context(), &e, n.Config.Model)
-	if unloadRequested(r.Header.Get(management.KeepAliveHeader)) {
-		g.auditUnload(e, "forwarded") // the agent decides: it ignores the request while a keep-alive runs
-	}
+	defer g.noteUse(r, e, model, d)()
 	e.Type = "inference.accepted"
 	if err = g.append(e); err != nil {
 		slog.Error("accepted audit write failed", "request_id", e.RequestID, "err", err)
@@ -437,8 +453,9 @@ func (g *Gateway) sendUpstream(
 	if up.keepAlive != "" && n.Agent() {
 		req.Header.Set(management.KeepAliveHeader, up.keepAlive)
 	}
-	if dl, ok := ctx.Deadline(); ok && n.Agent() { // the agent must not wait for a load longer than the gateway does
-		req.Header.Set(management.LoadDeadlineHeader, strconv.Itoa(int(time.Until(dl).Seconds())))
+	// the agent must not wait for a load longer than the gateway does; 0 would mean "unknown", so send at least 1
+	if dl, ok := ctx.Deadline(); ok && n.Agent() {
+		req.Header.Set(management.LoadDeadlineHeader, strconv.Itoa(loadDeadlineSeconds(dl)))
 	}
 	if n.Config.KeyEnv != "" {
 		req.Header.Set("Authorization", "Bearer "+os.Getenv(n.Config.KeyEnv))
@@ -449,6 +466,10 @@ func (g *Gateway) sendUpstream(
 	}
 	return resp, faultNone, true
 }
+
+// loadDeadlineSeconds is the time left until dl in whole seconds, at least 1: 0 would mean "unknown" to the agent,
+// which then waits the full load time.
+func loadDeadlineSeconds(dl time.Time) int { return max(1, int(time.Until(dl).Seconds())) }
 
 // failSend classifies a transport error, answers the client and returns the node fault.
 func (g *Gateway) failSend(ctx context.Context, w http.ResponseWriter, err error, e *event.Event, d dialect) faultKind {

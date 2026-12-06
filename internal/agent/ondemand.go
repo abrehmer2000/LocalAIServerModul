@@ -154,6 +154,13 @@ func (m *ModelManager) unload(ctx context.Context) bool {
 	}
 }
 
+// keepActive tells whether a client's keep_alive still holds the engine.
+func (m *ModelManager) keepActive() bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.demand != nil && time.Now().Before(m.demand.keepUntil)
+}
+
 func laterOf(a, b time.Time) time.Time {
 	if b.After(a) {
 		return b

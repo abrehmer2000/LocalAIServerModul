@@ -54,8 +54,9 @@ Dass Claude Code und das OpenAI-Python-SDK gegen KI-Basis laufen, prüft das E2E
 Ein Entladen per `keep_alive: 0` (leere Anfrage oder nach einer normalen Anfrage) würde bei geteilten Modellen allen anderen einen Kaltstart aufzwingen. Deshalb gilt:
 
 - Das Entladen wirkt nur auf Bei-Bedarf-Modelle und nur, wenn kein `keep_alive` mehr läuft, das ein Client gesetzt hat. Sonst bleibt das Modell geladen; die Antwort bleibt Ollama-konform (`done_reason` `unload`). Bei Speichermangel wird weiterhin verdrängt.
+- Ein Entladen durch einen Nicht-Administrator wirkt nur, wenn in den letzten 120 s kein anderer Schlüsselbesitzer das Modell genutzt hat; sonst wird es ignoriert (Ergebnis `in_use_by_others`). Wer das Modell allein nutzt, und Administratorschlüssel, entladen sofort.
 - Je Schlüssel und Modell wird höchstens ein Entladen alle 30 s angenommen, weitere werden ignoriert. Administratorschlüssel sind nicht begrenzt.
-- Jede Entlade-Anfrage steht als Audit-Ereignis `model.unload_requested` (Schlüsselbesitzer, Modell, Knoten, Ergebnis `forwarded` oder `rate_limited`).
+- Jede Entlade-Anfrage steht als Audit-Ereignis `model.unload_requested` (Schlüsselbesitzer, Modell, Knoten, Ergebnis `unloaded`, `ignored_keep_alive` (läuft noch ein `keep_alive`), `not_loaded`, `forwarded` (ältere Agenten melden kein Ergebnis), `rate_limited` oder `in_use_by_others`).
 - Hat ein Modell mehrere Knoten, gilt das Entladen nur für den Knoten, der die Anfrage bekommt.
 - Weicht die Zentrale auf einen anderen Knoten aus, steht das als `inference.rerouted` im Audit.
 

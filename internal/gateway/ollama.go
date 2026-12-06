@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"localaiserver/internal/catalog"
+	"localaiserver/internal/event"
 	"localaiserver/internal/management"
 )
 
@@ -490,9 +491,7 @@ func (g *Gateway) ollama(kind string) http.HandlerFunc {
 			return
 		}
 		g.met.endpoints.Delete(e.RequestID) // the inner handler identifies again and registers its own id
-		if keepAlive == management.KeepAliveUnload && !key.Admin && !g.unloads.allow(e.KeyID, ow.model, g.now()) {
-			e.Model = ow.model
-			g.auditUnload(e, "rate_limited")
+		if keepAlive == management.KeepAliveUnload && !key.Admin && g.unloadHeldBack(e, ow.model) {
 			keepAlive = 0 // an ignored unload: a real request still runs, an empty one only answers
 			if loadOnly {
 				ow.reason = "unload"
@@ -517,6 +516,22 @@ func (g *Gateway) ollama(kind string) http.HandlerFunc {
 		}
 		h(ow, r2)
 	})
+}
+
+// unloadHeldBack tells whether a non-admin unload is ignored, and audits why: a colleague used the model recently or the
+// key asked too often. A sole user's unload goes through at once.
+func (g *Gateway) unloadHeldBack(e event.Event, model string) bool {
+	now := g.now()
+	e.Model = model
+	switch {
+	case g.usage.usedByOthers(model, ownerOf(e), now):
+		g.auditUnload(e, "in_use_by_others")
+	case !g.unloads.allow(e.KeyID, model, now):
+		g.auditUnload(e, "rate_limited")
+	default:
+		return false
+	}
+	return true
 }
 
 func (g *Gateway) ollamaTags(w http.ResponseWriter, r *http.Request) {

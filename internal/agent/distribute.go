@@ -13,7 +13,6 @@ import (
 	"net/http/httputil"
 	"net/url"
 	"strconv"
-	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -157,12 +156,13 @@ func (r *Runner) Handler() http.Handler {
 	mux.Handle("POST /v1/embeddings", serve)
 	mux.HandleFunc("POST "+management.LoadPath, func(w http.ResponseWriter, req *http.Request) {
 		keepAlive := time.Duration(keepAliveSeconds(req.Header)) * time.Second
-		if err := r.loadOnly(req.Context(), keepAlive, deadlineSeconds(req.Header)); err != nil {
+		answer, err := r.loadOnly(req.Context(), keepAlive, deadlineSeconds(req.Header))
+		if err != nil {
 			refuseLoad(w, err)
 			return
 		}
 		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte("{}"))
+		_, _ = w.Write(answer)
 	})
 	return mux
 }
@@ -175,11 +175,12 @@ func (r *Runner) forwardTask(ctx context.Context, task tunnel.Task) (*http.Respo
 	}
 	if task.Path == management.LoadPath {
 		wait := time.Duration(task.LoadDeadline) * time.Second
-		if err := r.loadOnly(ctx, time.Duration(task.KeepAlive)*time.Second, wait); err != nil {
+		answer, err := r.loadOnly(ctx, time.Duration(task.KeepAlive)*time.Second, wait)
+		if err != nil {
 			return nil, err
 		}
 		return &http.Response{StatusCode: 200, Header: http.Header{"Content-Type": {"application/json"}},
-			Body: io.NopCloser(strings.NewReader("{}"))}, nil
+			Body: io.NopCloser(bytes.NewReader(answer))}, nil
 	}
 	release, err := r.ensureLoaded(ctx, time.Duration(task.KeepAlive)*time.Second, time.Duration(task.LoadDeadline)*time.Second)
 	if err != nil {
@@ -207,19 +208,28 @@ func (r *Runner) forwardTask(ctx context.Context, task tunnel.Task) (*http.Respo
 	return resp, nil
 }
 
-// loadOnly loads the on-demand engine without running a request, or unloads it for a negative keepAlive.
-func (r *Runner) loadOnly(ctx context.Context, keepAlive, gatewayWait time.Duration) error {
+// loadOnly loads the on-demand engine without running a request, or unloads it for a negative keepAlive. The answer
+// body tells an unload's result so the gateway can audit it: {} for a load or without on-demand loading (older
+// agents always answer {}).
+func (r *Runner) loadOnly(ctx context.Context, keepAlive, gatewayWait time.Duration) ([]byte, error) {
 	if keepAlive < 0 {
-		if r.Manager != nil {
-			r.Manager.unload(ctx)
+		if r.Manager == nil {
+			return []byte("{}"), nil
 		}
-		return nil
+		kept := r.Manager.keepActive() // read first: after the unload the keep-alive is no longer the reason
+		switch {
+		case r.Manager.unload(ctx):
+			return []byte(`{"unloaded":true}`), nil
+		case kept:
+			return []byte(`{"unloaded":false,"reason":"keep_alive"}`), nil
+		}
+		return []byte(`{"unloaded":false}`), nil
 	}
 	release, err := r.ensureLoaded(ctx, keepAlive, gatewayWait)
 	if err == nil {
 		release()
 	}
-	return err
+	return []byte("{}"), err
 }
 
 // ensureLoaded starts the engine of an on-demand model for a request; the release func ends the request's claim on it.

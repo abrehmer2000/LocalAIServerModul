@@ -2,6 +2,7 @@ package gateway
 
 import (
 	"bytes"
+	"cmp"
 	"crypto/sha256"
 	"crypto/tls"
 	"encoding/hex"
@@ -20,7 +21,10 @@ import (
 	"localaiserver/internal/pool"
 )
 
-const adminUnloadKey = "admin-unload-key-never-used-in-production"
+const (
+	adminUnloadKey = "admin-unload-key-never-used-in-production"
+	otherKey       = "other-team-key-never-used-in-production"
+)
 
 // unloadFixture serves model "chat" from one outbound agent whose transport records the requests it gets.
 type unloadFixture struct {
@@ -29,6 +33,8 @@ type unloadFixture struct {
 	audit *memoryAudit
 	paths atomic.Int32 // requests that reached the agent
 	now   atomic.Int64 // fake clock in seconds
+	// loadAnswer is the agent's answer on the load path; empty = {} like an older agent.
+	loadAnswer atomic.Value
 }
 
 func newUnloadFixture(t *testing.T) *unloadFixture {
@@ -39,6 +45,8 @@ func newUnloadFixture(t *testing.T) *unloadFixture {
 	c := cfg(filler)
 	h := sha256.Sum256([]byte(adminUnloadKey))
 	c.Keys = append(c.Keys, config.Key{ID: "adm-01", SHA256: hex.EncodeToString(h[:]), Admin: true})
+	h2 := sha256.Sum256([]byte(otherKey))
+	c.Keys = append(c.Keys, config.Key{ID: "app-02", SHA256: hex.EncodeToString(h2[:])})
 	g, err := New(c, f.audit)
 	if err != nil {
 		t.Fatal(err)
@@ -55,6 +63,10 @@ func newUnloadFixture(t *testing.T) *unloadFixture {
 	g.pool.SetEngine("a1", pool.Engine{Running: true})
 	g.pool.SetTransport("a1", rtFunc(func(r *http.Request) (*http.Response, error) {
 		f.paths.Add(1)
+		if r.URL.Path == management.LoadPath {
+			a, _ := f.loadAnswer.Load().(string)
+			return reply(200, cmp.Or(a, "{}"))(r)
+		}
 		return reply(200, `{"choices":[{"message":{"role":"assistant","content":"hi"}}]}`)(r)
 	}))
 	s := httptest.NewServer(g.Handler())
@@ -200,4 +212,117 @@ func TestRerouteIsAudited(t *testing.T) {
 		}
 	}
 	t.Fatal("no inference.rerouted event")
+}
+
+func (f *unloadFixture) use(t *testing.T, key string) {
+	t.Helper()
+	req, _ := http.NewRequest("POST", f.url+"/api/generate", strings.NewReader(`{"model":"chat","prompt":"hi","stream":false}`))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Authorization", "Bearer "+key)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != 200 {
+		t.Fatalf("use: %d", resp.StatusCode)
+	}
+}
+
+func (f *unloadFixture) outcomes() string {
+	var got []string
+	for _, e := range f.events("model.unload_requested") {
+		got = append(got, e.Outcome)
+	}
+	return strings.Join(got, " ")
+}
+
+func TestUnloadWaitsWhileOthersUseTheModel(t *testing.T) {
+	f := newUnloadFixture(t)
+	const body = `{"model":"chat","keep_alive":0}`
+	f.use(t, otherKey)
+	paths := f.paths.Load()
+	f.now.Add(60)
+	f.unload(t, testKey, body) // a colleague used the model a minute ago: answered, not forwarded
+	if f.paths.Load() != paths {
+		t.Fatal("unload reached the agent although another key used the model")
+	}
+	f.use(t, testKey) // own use does not count against oneself
+	f.now.Add(61)     // the colleague's last use is now 121 s ago
+	f.unload(t, testKey, body)
+	if f.paths.Load() != paths+2 { // the own request and the unload
+		t.Fatalf("unload after the grace time did not reach the agent: %d", f.paths.Load())
+	}
+	if got := f.outcomes(); got != "in_use_by_others forwarded" {
+		t.Fatalf("outcomes %q", got)
+	}
+}
+
+func TestAdminAndSoleUserUnloadAtOnce(t *testing.T) {
+	f := newUnloadFixture(t)
+	const body = `{"model":"chat","keep_alive":0}`
+	f.use(t, testKey)
+	f.use(t, otherKey)
+	f.unload(t, adminUnloadKey, body)
+	f.unload(t, adminUnloadKey, body)
+	if got := f.outcomes(); got != "forwarded forwarded" {
+		t.Fatalf("admin outcomes %q", got)
+	}
+	g := newUnloadFixture(t)
+	g.use(t, testKey)
+	g.unload(t, testKey, body)
+	if got := g.outcomes(); got != "forwarded" {
+		t.Fatalf("sole user outcomes %q", got)
+	}
+}
+
+func TestInUseUnloadDoesNotConsumeRateLimit(t *testing.T) {
+	f := newUnloadFixture(t)
+	const body = `{"model":"chat","keep_alive":0}`
+	f.use(t, otherKey)
+	f.unload(t, testKey, body)
+	f.now.Add(121)
+	f.unload(t, testKey, body)
+	if got := f.outcomes(); got != "in_use_by_others forwarded" {
+		t.Fatalf("outcomes %q", got)
+	}
+}
+
+func TestUnloadOutcomeFollowsAgentAnswer(t *testing.T) {
+	for answer, want := range map[string]string{
+		`{}`: "forwarded", `{"unloaded":true}`: "unloaded", `{"unloaded":false,"reason":"keep_alive"}`: "ignored_keep_alive",
+		`{"unloaded":false}`: "not_loaded", `nonsense`: "forwarded",
+	} {
+		f := newUnloadFixture(t)
+		f.loadAnswer.Store(answer)
+		f.unload(t, testKey, `{"model":"chat","keep_alive":0}`)
+		if got := f.outcomes(); got != want {
+			t.Errorf("answer %s: outcome %q, want %q", answer, got, want)
+		}
+	}
+}
+
+func TestModelUsageForgetsOldEntries(t *testing.T) {
+	var u modelUsage
+	now := time.Unix(1000, 0)
+	for i := range 1100 {
+		u.note("m", "o"+strconv.Itoa(i), now)
+	}
+	u.note("m", "x", now.Add(unloadGrace))
+	if len(u.last) > 2 || u.usedByOthers("m", "x", now.Add(unloadGrace)) {
+		t.Fatalf("expired entries kept: %d", len(u.last))
+	}
+}
+
+// A remaining time below one second must not be sent as 0, which the agent reads as "unknown".
+func TestLoadDeadlineSecondsIsAtLeastOne(t *testing.T) {
+	if n := loadDeadlineSeconds(time.Now().Add(400 * time.Millisecond)); n != 1 {
+		t.Fatalf("%d", n)
+	}
+	if n := loadDeadlineSeconds(time.Now().Add(-time.Second)); n != 1 {
+		t.Fatalf("%d", n)
+	}
+	if n := loadDeadlineSeconds(time.Now().Add(30*time.Second + 500*time.Millisecond)); n != 30 {
+		t.Fatalf("%d", n)
+	}
 }
