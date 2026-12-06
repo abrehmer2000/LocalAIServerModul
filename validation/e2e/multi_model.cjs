@@ -137,8 +137,8 @@ async function main() {
     await waitFor(async () => (await chat(stack, THIRD)).status === 200, 'deployed model answers', 120000);
     const status = (await admin(stack, 'GET', `/admin/models/${THIRD}/status`)).json;
     assert.ok(['running', 'standby'].includes(status.servers[0].state), JSON.stringify(status));
-    assert.equal((await admin(stack, 'POST', `/admin/models/${THIRD}/deploy`, deployBody)).json.status, 'ready');
-    step('deploy: a single call brings a local model onto the only machine, status follows it, a repeat says ready');
+    assert.equal((await admin(stack, 'POST', `/admin/models/${THIRD}/deploy`, deployBody)).json.status, 'planned');
+    step('deploy: a single call brings a local model onto the only machine, status follows it, a repeat says planned');
   } catch (e) {
     for (const f of ['central', 'agent']) console.error(require('node:fs').readFileSync(path.join(stack.root, f + '.log'), 'utf8').slice(-800));
     throw e;

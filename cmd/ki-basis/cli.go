@@ -29,6 +29,7 @@ type cliApp struct {
 	now         func() time.Time
 	loadHint    time.Duration // how long a preload may take before "Modell wird geladen" appears
 	pollEvery   time.Duration // how often pull asks for the deploy status
+	stallLimit  time.Duration // how long pull waits without progress (0: defaultStallLimit)
 }
 
 // cliOpts are the flags of the commands; each command accepts only its own.
@@ -289,7 +290,7 @@ func (a *cliApp) run(ctx context.Context, model, prompt string) error {
 	return a.chatSession(ctx, model)
 }
 
-// chatSession is the interactive chat. Ctrl+C ends the running answer; at the prompt it ends the session.
+// chatSession is the interactive chat. Ctrl+C ends the running answer; at the prompt it only shows how to leave, like Ollama.
 func (a *cliApp) chatSession(ctx context.Context, model string) error {
 	lines, stopReading, scanErr := a.readLines()
 	defer stopReading()
@@ -355,12 +356,16 @@ func (a *cliApp) wait(lines <-chan string) (line string, ok, interrupted bool) {
 }
 
 // nextInput reads one input: a line, or a block between """ and """ like in Ollama. end is true at the end of the
-// input and at Ctrl+C on the prompt; Ctrl+C inside a block drops the block.
+// input; Ctrl+C on the prompt or inside a block drops the input and shows how to leave.
 func (a *cliApp) nextInput(lines <-chan string) (text string, end bool) {
 	if a.interactive {
 		fmt.Fprint(a.out, ">>> ")
 	}
-	line, ok, _ := a.wait(lines)
+	line, ok, interrupted := a.wait(lines)
+	if interrupted {
+		fmt.Fprintln(a.out, "\nZum Beenden /bye oder Strg+D.")
+		return "", false
+	}
 	if !ok {
 		return "", true
 	}
@@ -466,7 +471,7 @@ func (a *cliApp) stop(ctx context.Context, model string) error {
 
 // remove takes a library model out of the catalog (administrator).
 func (a *cliApp) remove(ctx context.Context, alias string, yes bool) error {
-	if !yes && !a.confirm(fmt.Sprintf("Modell „%s“ aus der Bibliothek entfernen? [j/N] ", alias)) {
+	if !yes && !a.confirm(ctx, fmt.Sprintf("Modell „%s“ aus der Bibliothek entfernen? [j/N] ", alias)) {
 		return errors.New("abgebrochen, nichts entfernt")
 	}
 	err := a.conn.callJSON(ctx, "DELETE", "/admin/hub/"+url.PathEscape(alias), nil, nil)

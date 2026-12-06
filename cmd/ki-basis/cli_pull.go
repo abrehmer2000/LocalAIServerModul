@@ -2,15 +2,20 @@ package main
 
 import (
 	"bufio"
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
 	"localaiserver/internal/catalog"
 	"localaiserver/internal/management"
 	"net/url"
+	"slices"
 	"strings"
 	"time"
 )
+
+// defaultStallLimit is how long pull waits while the line it shows does not change.
+const defaultStallLimit = 30 * time.Minute
 
 // hubCandidate is the answer of /admin/hub/resolve and /admin/hub/approve.
 type hubCandidate struct {
@@ -46,12 +51,12 @@ func (a *cliApp) pull(ctx context.Context, ref string, opts cliOpts) error {
 	fmt.Fprintf(a.out, "Repository:  %s\nDatei:       %s\nGröße:       %s\nCommit:      %s\nSHA-256:     %s\n"+
 		"Lizenz:      %s\nModellname:  %s\n", m.Repository, m.Filename, humanSize(m.Size), m.Commit, m.SHA256, c.Profile.License, m.ID)
 	fmt.Fprintln(a.out, "Hinweis: ungeprüft, nicht von KI-Basis getestet, ohne Bilder. Nur freigeben, wenn Sie der Quelle vertrauen.")
-	if !opts.yes && !a.confirm("Freigeben? [j/N] ") {
+	if !opts.yes && !a.confirm(ctx, "Freigeben? [j/N] ") {
 		return errors.New("abgebrochen, nichts freigegeben")
 	}
 	if c.Profile.License == catalog.LicenseUnknown && !opts.licenseOK {
 		// --yes alone never confirms an unknown licence: the Zentrale refuses it with hub_license_unconfirmed.
-		if opts.yes || !a.confirm("Lizenz unbekannt – trotzdem freigeben? [j/N] ") {
+		if opts.yes || !a.confirm(ctx, "Lizenz unbekannt – trotzdem freigeben? [j/N] ") {
 			return &cliError{code: "hub_license_unconfirmed"}
 		}
 		opts.licenseOK = true
@@ -71,6 +76,7 @@ func (a *cliApp) pull(ctx context.Context, ref string, opts cliOpts) error {
 
 // deployStatus is one server of GET /admin/models/{alias}/status.
 type deployStatus struct {
+	Device     string `json:"device"`
 	NodeID     string `json:"node_id"`
 	State      string `json:"state"`
 	Downloaded int64  `json:"downloaded"`
@@ -82,6 +88,7 @@ type deployStatus struct {
 // Ctrl+C only ends the waiting here; the server keeps downloading.
 func (a *cliApp) deploy(ctx context.Context, alias, sha string, opts cliOpts) error {
 	var started struct {
+		Device     string `json:"device"`
 		NodeID     string `json:"node_id"`
 		StatusPath string `json:"status_path"`
 	}
@@ -95,7 +102,7 @@ func (a *cliApp) deploy(ctx context.Context, alias, sha string, opts cliOpts) er
 		return err
 	}
 	fmt.Fprintf(a.out, "Wird bereitgestellt: %s (Strg+C beendet nur die Anzeige, der Server lädt weiter)\n", alias)
-	last := ""
+	last, lastChange := "", a.now()
 	for {
 		var status struct {
 			Servers []deployStatus `json:"servers"`
@@ -103,10 +110,7 @@ func (a *cliApp) deploy(ctx context.Context, alias, sha string, opts cliOpts) er
 		if err := a.conn.callJSON(ctx, "GET", path+"/status", nil, &status); err != nil {
 			return err
 		}
-		for _, s := range status.Servers {
-			if s.NodeID != started.NodeID {
-				continue
-			}
+		if s, ok := deployEntry(status.Servers, started.NodeID, started.Device); ok {
 			switch s.State {
 			case management.StateRunning, management.StateStandby:
 				fmt.Fprintf(a.out, "Bereit. Loslegen mit: ki-basis run %s\n", alias)
@@ -116,8 +120,11 @@ func (a *cliApp) deploy(ctx context.Context, alias, sha string, opts cliOpts) er
 			}
 			if line := progressLine(s); line != last {
 				fmt.Fprintln(a.out, line)
-				last = line
+				last, lastChange = line, a.now()
 			}
+		}
+		if a.now().Sub(lastChange) > cmp.Or(a.stallLimit, defaultStallLimit) {
+			return errors.New("Bereitstellung kommt nicht voran. Zustand im Dashboard prüfen.") //nolint:staticcheck // German text
 		}
 		select {
 		case <-ctx.Done():
@@ -125,6 +132,18 @@ func (a *cliApp) deploy(ctx context.Context, alias, sha string, opts cliOpts) er
 		case <-time.After(a.pollEvery):
 		}
 	}
+}
+
+// deployEntry finds the server of a deploy: by its node id, else by its machine, because a slot that was issued again
+// (a failed enrollment is repeated by deploy) has a new node id.
+func deployEntry(servers []deployStatus, nodeID, device string) (deployStatus, bool) {
+	if i := slices.IndexFunc(servers, func(s deployStatus) bool { return s.NodeID == nodeID }); i >= 0 {
+		return servers[i], true
+	}
+	if i := slices.IndexFunc(servers, func(s deployStatus) bool { return device != "" && s.Device == device }); i >= 0 {
+		return servers[i], true
+	}
+	return deployStatus{}, false
 }
 
 // progressLine says in words what the server does; a download shows the percentage in steps of 5 so a pipe stays short.
@@ -147,13 +166,26 @@ func progressLine(s deployStatus) string {
 	return "Wartet auf den Server …"
 }
 
-// confirm asks a yes/no question; anything but j, ja, y or yes (and a closed stdin) means no.
-func (a *cliApp) confirm(question string) bool {
+// confirm asks a yes/no question; anything but j, ja, y or yes (and a closed stdin) means no. Ctrl+C answers no at once:
+// the input is read on the side because a terminal read cannot be interrupted.
+func (a *cliApp) confirm(ctx context.Context, question string) bool {
 	fmt.Fprint(a.out, question)
 	if a.inBuf == nil {
 		a.inBuf = bufio.NewReader(a.in)
 	}
-	line, _ := a.inBuf.ReadString('\n')
+	answer := make(chan string, 1)
+	go func() {
+		line, _ := a.inBuf.ReadString('\n')
+		answer <- line
+	}()
+	var line string
+	select {
+	case line = <-answer:
+	case <-a.sigs:
+		fmt.Fprintln(a.out, "\nabgebrochen")
+	case <-ctx.Done(): // cliCommand took the signal and cancelled ctx
+		fmt.Fprintln(a.out, "\nabgebrochen")
+	}
 	switch strings.ToLower(strings.TrimSpace(line)) {
 	case "j", "ja", "y", "yes":
 		return true

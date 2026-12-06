@@ -454,29 +454,86 @@ func TestInterruptEndsOnlyTheAnswer(t *testing.T) {
 	}
 }
 
-func TestInterruptAtPromptEndsSession(t *testing.T) {
+func TestInterruptAtPromptKeepsSessionAndShowsHint(t *testing.T) {
 	loaded := make(chan struct{})
-	app, _, _ := fakeZentrale(t, map[string]http.HandlerFunc{"POST /api/generate": func(w http.ResponseWriter, _ *http.Request) {
+	app, out, _ := fakeZentrale(t, map[string]http.HandlerFunc{"POST /api/generate": func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = io.WriteString(w, `{}`)
 		close(loaded)
 	}})
-	pr, pw := io.Pipe() // no input ever arrives: only Ctrl+C can end the session
+	pr, pw := io.Pipe()
 	defer pw.Close()
 	app.interactive, app.sigs, app.in = true, make(chan os.Signal, 1), pr
 	go func() {
 		<-loaded
 		time.Sleep(100 * time.Millisecond) // the prompt is waiting by now
 		app.sigs <- os.Interrupt
+		time.Sleep(100 * time.Millisecond)
+		_, _ = io.WriteString(pw, "/bye\n") // the session still reads input
 	}()
 	done := make(chan error, 1)
 	go func() { done <- app.run(context.Background(), "m", "") }()
 	select {
 	case err := <-done:
-		if err != nil {
-			t.Fatal(err)
+		if err != nil || !strings.Contains(out.String(), "Zum Beenden /bye oder Strg+D") {
+			t.Fatalf("err %v, output %q", err, out.String())
 		}
 	case <-time.After(5 * time.Second):
-		t.Fatal("Ctrl+C at the prompt did not end the session")
+		t.Fatal("session did not go on after Ctrl+C")
+	}
+}
+
+func TestInterruptDuringQuestionAnswersNo(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		run  func(app *cliApp) error
+	}{
+		{"pull", func(app *cliApp) error { return app.pull(context.Background(), "hf.co/konto/repo", cliOpts{}) }},
+		{"rm", func(app *cliApp) error { return app.remove(context.Background(), "r-q4", false) }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			routes := hubRoutes()
+			app, out, bodies := fakeZentrale(t, routes)
+			pr, pw := io.Pipe() // no answer ever arrives
+			defer pw.Close()
+			app.in, app.sigs = pr, make(chan os.Signal, 1)
+			app.sigs <- os.Interrupt
+			done := make(chan error, 1)
+			go func() { done <- tc.run(app) }()
+			select {
+			case err := <-done:
+				if err == nil || !strings.Contains(out.String(), "abgebrochen") {
+					t.Fatalf("err %v, output %q", err, out.String())
+				}
+			case <-time.After(5 * time.Second):
+				t.Fatal("Ctrl+C did not end the question")
+			}
+			if len((*bodies)["/admin/hub/approve"]) != 0 {
+				t.Fatal("approved after Ctrl+C")
+			}
+		})
+	}
+}
+
+func TestDeployFindsServerByDeviceAfterNewNodeID(t *testing.T) {
+	app, out, _ := fakeZentrale(t, map[string]http.HandlerFunc{
+		"POST /admin/models/gemma-4-e4b/deploy": jsonReply(`{"status":"waiting_for_agent","node_id":"old","device":"dev-1"}`),
+		"GET /admin/models/gemma-4-e4b/status": jsonReply(`{"servers":[{"device":"dev-9","node_id":"x","state":"error","error":"fremd"},` +
+			`{"device":"dev-1","node_id":"new","state":"running"}]}`)})
+	app.pollEvery = time.Millisecond
+	if err := app.pull(context.Background(), "gemma-4-e4b", cliOpts{}); err != nil || !strings.Contains(out.String(), "Bereit.") {
+		t.Fatalf("err %v, output %q", err, out.String())
+	}
+}
+
+func TestDeployGivesUpWithoutProgress(t *testing.T) {
+	app, _, _ := fakeZentrale(t, map[string]http.HandlerFunc{
+		"POST /admin/models/gemma-4-e4b/deploy": jsonReply(`{"status":"waiting_for_agent","node_id":"n","device":"d"}`),
+		"GET /admin/models/gemma-4-e4b/status":  jsonReply(`{"servers":[{"device":"d","node_id":"n","state":"waiting_for_agent"}]}`)})
+	app.pollEvery, app.stallLimit = time.Millisecond, 30*time.Millisecond
+	app.now = time.Now
+	err := app.pull(context.Background(), "gemma-4-e4b", cliOpts{})
+	if err == nil || !strings.Contains(err.Error(), "Dashboard") {
+		t.Fatalf("err = %v", err)
 	}
 }
 

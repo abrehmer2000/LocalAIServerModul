@@ -142,29 +142,42 @@ func (s *Store) DropNodeDemand(ctx context.Context, nodeID string) error {
 	return err
 }
 
+// SlotStart is a pending automatic start: the operator's file hash and, once the start was refused, its error code.
+type SlotStart struct{ Approve, Error string }
+
 // PutSlotStart remembers that the slot device nodeID starts its model as soon as it has joined (approve: see Plan).
+// It clears an earlier error, so a new deploy or retry starts afresh.
 func (s *Store) PutSlotStart(ctx context.Context, nodeID, approve string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	_, err := s.db.ExecContext(ctx, `INSERT INTO slot_starts(node_id,approve) VALUES(?,?)
- ON CONFLICT(node_id) DO UPDATE SET approve=excluded.approve`, nodeID, approve)
+ ON CONFLICT(node_id) DO UPDATE SET approve=excluded.approve, error=''`, nodeID, approve)
 	return err
 }
 
-// SlotStarts returns the pending automatic starts (node id -> approved file hash).
-func (s *Store) SlotStarts(ctx context.Context) (map[string]string, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT node_id,approve FROM slot_starts`)
+// FailSlotStart keeps the pending start of nodeID with the code it was refused with.
+func (s *Store) FailSlotStart(ctx context.Context, nodeID, code string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	_, err := s.db.ExecContext(ctx, `UPDATE slot_starts SET error=? WHERE node_id=?`, code, nodeID)
+	return err
+}
+
+// SlotStarts returns the pending automatic starts by node id.
+func (s *Store) SlotStarts(ctx context.Context) (map[string]SlotStart, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT node_id,approve,error FROM slot_starts`)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	out := map[string]string{}
+	out := map[string]SlotStart{}
 	for rows.Next() {
-		var id, approve string
-		if err = rows.Scan(&id, &approve); err != nil {
+		var id string
+		var st SlotStart
+		if err = rows.Scan(&id, &st.Approve, &st.Error); err != nil {
 			return nil, err
 		}
-		out[id] = approve
+		out[id] = st
 	}
 	return out, rows.Err()
 }

@@ -32,6 +32,10 @@ func PinnedForTest(s *Service, alias string) bool {
 
 // SlotStartsForTest lists the nodes whose model starts by itself once they have joined.
 func SlotStartsForTest(s *Service) map[string]string {
-	m, _ := s.store.SlotStarts(context.Background())
+	starts, _ := s.store.SlotStarts(context.Background())
+	m := map[string]string{}
+	for id, st := range starts {
+		m[id] = st.Approve
+	}
 	return m
 }

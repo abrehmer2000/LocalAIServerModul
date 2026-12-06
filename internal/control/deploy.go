@@ -90,8 +90,8 @@ func (s *Service) deployOn(ctx context.Context, devices []store.Device, machine 
 			continue
 		}
 		plan, _ := s.store.Plan(ctx, n.ID)
-		if plan != nil && plan.Action != "stop" {
-			return 200, map[string]any{"status": "ready", "device": machine.ID, "node_id": n.ID, "status_path": statusPath}
+		if plan != nil && plan.Action != "stop" && !s.failedUnder(n.ID, plan) {
+			return 200, map[string]any{"status": "planned", "device": machine.ID, "node_id": n.ID, "status_path": statusPath}
 		}
 		onDemand := in.OnDemand
 		if n.ID != machine.ID && onDemand == nil { // a further model loads on demand unless the operator says otherwise
@@ -105,14 +105,7 @@ func (s *Service) deployOn(ctx context.Context, devices []store.Device, machine 
 		return status, body
 	}
 	if g, ok := s.pendingGrant(ctx, machine.ID, alias); ok {
-		if g.State == store.SlotFailed {
-			return 409, map[string]any{"error": "slot_grant_failed", "code": g.Error, "node_id": g.NodeID}
-		}
-		if s.store.PutSlotStart(ctx, g.NodeID, in.Approve) != nil {
-			return 503, rejected
-		}
-		return 202, map[string]any{"status": "waiting_for_agent", "device": machine.ID, "node_id": g.NodeID, "slot": g.Slot,
-			"status_path": statusPath}
+		return s.deployPending(ctx, g, machine.ID, statusPath, in.Approve)
 	}
 	onDemand := in.OnDemand
 	if onDemand == nil {
@@ -128,6 +121,63 @@ func (s *Service) deployOn(ctx context.Context, devices []store.Device, machine 
 		out["status"], out["device"], out["status_path"] = "waiting_for_agent", machine.ID, statusPath
 	}
 	return status, body
+}
+
+// failedUnder tells whether the last report of node id is an error of the plan's own generation; an older report is no news.
+func (s *Service) failedUnder(id string, plan *management.Plan) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	rep := s.reports[id]
+	return rep.State == management.StateError && rep.Generation == plan.Generation
+}
+
+// deployPending repeats a deploy whose slot has not joined yet. A failed grant is issued once more with a fresh
+// enrollment; only a second failure is the operator's to see.
+func (s *Service) deployPending(ctx context.Context, g store.SlotGrant, device, statusPath, approve string) (int, any) {
+	if g.State == store.SlotFailed {
+		fresh, ok := s.retryGrant(ctx, g)
+		if !ok {
+			return 409, map[string]any{"error": "slot_grant_failed", "code": g.Error, "node_id": g.NodeID}
+		}
+		g = fresh
+	}
+	if s.store.PutSlotStart(ctx, g.NodeID, approve) != nil {
+		return 503, rejected
+	}
+	return 202, map[string]any{"status": "waiting_for_agent", "device": device, "node_id": g.NodeID, "slot": g.Slot, "status_path": statusPath}
+}
+
+// retryGrant issues the failed grant g again; ok is false when that fails too.
+func (s *Service) retryGrant(ctx context.Context, g store.SlotGrant) (fresh store.SlotGrant, ok bool) {
+	s.hubMu.Lock()
+	defer s.hubMu.Unlock()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	fresh, status, _ := s.reissueSlotGrant(ctx, g)
+	return fresh, status == 202
+}
+
+// plansOf returns the stored plan of each node that has one.
+func (s *Service) plansOf(ctx context.Context, devices []store.Device) map[string]*management.Plan {
+	plans := map[string]*management.Plan{}
+	for _, d := range devices {
+		if p, _ := s.store.Plan(ctx, d.Node.ID); p != nil {
+			plans[d.Node.ID] = p
+		}
+	}
+	return plans
+}
+
+// currentReport is the report if it answers the node's plan; an older one is news of an earlier plan, so the agent
+// has not caught up yet.
+func currentReport(rep management.Report, p *management.Plan) management.Report {
+	switch {
+	case p == nil || rep.Generation == p.Generation:
+		return rep
+	case p.Action == "stop":
+		return management.Report{State: management.StateIdle}
+	}
+	return management.Report{State: management.StateStarting}
 }
 
 // pendingGrant finds the stored slot grant for alias on machine.
@@ -151,8 +201,8 @@ func (s *Service) startPending(n config.Node) {
 		return
 	}
 	starts, err := s.store.SlotStarts(context.Background())
-	approve, ok := starts[n.ID]
-	if err != nil || !ok {
+	start, ok := starts[n.ID]
+	if err != nil || !ok || start.Error != "" { // a refused start waits for the operator's next deploy
 		return
 	}
 	if _, busy := s.autoStarting.LoadOrStore(n.ID, struct{}{}); busy {
@@ -166,7 +216,7 @@ func (s *Service) startPending(n config.Node) {
 			_ = s.store.DropSlotStart(ctx, n.ID)
 			return
 		}
-		status, body := s.applyAction(ctx, n, actionRequest{Action: "start", Approve: approve})
+		status, body := s.applyAction(ctx, n, actionRequest{Action: "start", Approve: start.Approve})
 		code := ""
 		if m, ok := body.(map[string]string); ok {
 			code = m["error"]
@@ -175,24 +225,39 @@ func (s *Service) startPending(n config.Node) {
 			return // Hugging Face unreachable or the agent's file not measured yet: the next heartbeat tries again
 		}
 		if status != 202 {
+			if code == "" {
+				code = "start_rejected"
+			}
 			slog.Warn("Modell konnte nicht automatisch gestartet werden", "node", n.ID, "status", status, "error", code)
+			_ = s.store.FailSlotStart(ctx, n.ID, code)
+			return
 		}
 		_ = s.store.DropSlotStart(ctx, n.ID)
 	}()
 }
 
-// waitingForStart returns the nodes whose automatic start has not produced a plan yet.
-func (s *Service) waitingForStart(ctx context.Context, devices []store.Device) (map[string]bool, error) {
+// pendingStarts returns the nodes whose automatic start has not produced a plan yet, with the error code of a refused one.
+func (s *Service) pendingStarts(ctx context.Context, devices []store.Device) (map[string]store.SlotStart, error) {
 	starts, err := s.store.SlotStarts(ctx)
-	out := map[string]bool{}
+	out := map[string]store.SlotStart{}
 	for _, d := range devices {
-		if _, ok := starts[d.Node.ID]; ok {
+		if st, ok := starts[d.Node.ID]; ok {
 			if plan, _ := s.store.Plan(ctx, d.Node.ID); plan == nil {
-				out[d.Node.ID] = true
+				out[d.Node.ID] = st
 			}
 		}
 	}
 	return out, err
+}
+
+// statusEntry is one server of GET /admin/models/{alias}/status.
+type statusEntry struct {
+	Device     string `json:"device"`
+	NodeID     string `json:"node_id"`
+	State      string `json:"state"`
+	Downloaded int64  `json:"downloaded"`
+	Total      int64  `json:"total"`
+	Error      string `json:"error,omitempty"`
 }
 
 // modelStatus shows, per server that has the model, how far its provision has come.
@@ -212,32 +277,28 @@ func (s *Service) modelStatus(w http.ResponseWriter, r *http.Request) {
 		deny(w, 503)
 		return
 	}
-	waiting, err := s.waitingForStart(r.Context(), devices)
+	pending, err := s.pendingStarts(r.Context(), devices)
 	if err != nil {
 		deny(w, 503)
 		return
 	}
-	type entry struct {
-		Device     string `json:"device"`
-		NodeID     string `json:"node_id"`
-		State      string `json:"state"`
-		Downloaded int64  `json:"downloaded"`
-		Total      int64  `json:"total"`
-		Error      string `json:"error,omitempty"`
-	}
-	out := []entry{}
+	plans := s.plansOf(r.Context(), devices)
+	out := []statusEntry{}
 	s.mu.Lock()
 	for _, d := range devices {
 		if d.Revoked || d.Node.Model != alias {
 			continue
 		}
-		rep := s.reports[d.Node.ID]
-		e := entry{Device: d.Node.ID, NodeID: d.Node.ID, State: rep.State, Downloaded: rep.Downloaded, Total: rep.Total, Error: rep.Error}
+		rep := currentReport(s.reports[d.Node.ID], plans[d.Node.ID])
+		e := statusEntry{Device: d.Node.ID, NodeID: d.Node.ID, State: rep.State, Downloaded: rep.Downloaded, Total: rep.Total, Error: rep.Error}
 		if d.Node.DeviceID != "" {
 			e.Device = d.Node.DeviceID
 		}
-		if waiting[d.Node.ID] {
+		if st, ok := pending[d.Node.ID]; ok {
 			e.State = stateWaiting
+			if st.Error != "" {
+				e.State, e.Error = management.StateError, st.Error
+			}
 		}
 		if e.State == "" {
 			e.State = management.StateIdle
@@ -246,8 +307,8 @@ func (s *Service) modelStatus(w http.ResponseWriter, r *http.Request) {
 	}
 	s.mu.Unlock()
 	for _, v := range grants {
-		if v.Model == alias && !slices.ContainsFunc(out, func(e entry) bool { return e.NodeID == v.NodeID }) {
-			e := entry{Device: v.DeviceID, NodeID: v.NodeID, State: stateWaiting, Error: v.Error}
+		if v.Model == alias && !slices.ContainsFunc(out, func(e statusEntry) bool { return e.NodeID == v.NodeID }) {
+			e := statusEntry{Device: v.DeviceID, NodeID: v.NodeID, State: stateWaiting, Error: v.Error}
 			if v.State == store.SlotFailed {
 				e.State = management.StateError
 			}

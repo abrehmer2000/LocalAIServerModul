@@ -94,7 +94,7 @@ func TestDeployNoFreeSlot(t *testing.T) {
 	}
 }
 
-func TestDeployStartsEmptyPlanThenReportsReady(t *testing.T) {
+func TestDeployStartsEmptyPlanThenReportsPlanned(t *testing.T) {
 	defer catalog.SetHub(nil)
 	f := adminFixture(t)
 	f.approveHub()
@@ -104,10 +104,11 @@ func TestDeployStartsEmptyPlanThenReportsReady(t *testing.T) {
 	if status != 202 || out["status"] != "starting" || plan["action"] != "start" {
 		t.Fatalf("start: %d %v", status, out)
 	}
-	if status, out = f.deploy(hubAlias, ""); status != 200 || out["status"] != "ready" {
+	if status, out = f.deploy(hubAlias, ""); status != 200 || out["status"] != "planned" {
 		t.Fatalf("second call: %d %v", status, out)
 	}
-	control.SetReportForTest(f.control, "dep-hub", management.Report{State: management.StateDownloading, Downloaded: 5, Total: 10})
+	control.SetReportForTest(f.control, "dep-hub", management.Report{State: management.StateDownloading, Downloaded: 5, Total: 10,
+		Generation: plan["generation"].(string)})
 	_, data := f.admin("GET", "/admin/models/"+hubAlias+"/status", "")
 	if !strings.Contains(string(data), `"state":"downloading"`) || !strings.Contains(string(data), `"downloaded":5`) ||
 		!strings.Contains(string(data), `"total":10`) {
@@ -225,7 +226,8 @@ func TestDeployedSlotStartsByItselfOnceAndStatusFollows(t *testing.T) {
 	if len(control.SlotStartsForTest(f.control)) != 0 {
 		t.Fatalf("start not consumed: %v", control.SlotStartsForTest(f.control))
 	}
-	f.beat(slot, management.Heartbeat{Report: &management.Report{State: management.StateDownloading, Downloaded: 1, Total: 4}})
+	f.beat(slot, management.Heartbeat{Report: &management.Report{State: management.StateDownloading, Downloaded: 1, Total: 4,
+		Generation: p.Generation}})
 	_, data := f.admin("GET", "/admin/models/"+hubAlias+"/status", "")
 	if !strings.Contains(string(data), grant.NodeID) || !strings.Contains(string(data), `"state":"downloading"`) {
 		t.Fatalf("status: %s", data)
@@ -259,5 +261,83 @@ func TestPendingStartIsForgottenWithDiscardAndRevoke(t *testing.T) {
 	id := g.NodeID
 	if status, _ := f.admin("POST", "/admin/nodes/"+id+"/revoke", ""); status != 200 || len(control.SlotStartsForTest(f.control)) != 0 {
 		t.Fatalf("revoke: %d %v", status, control.SlotStartsForTest(f.control))
+	}
+}
+
+func (f *fixture) modelStatus(alias string) string {
+	f.t.Helper()
+	_, data := f.admin("GET", "/admin/models/"+alias+"/status", "")
+	return string(data)
+}
+
+func TestDeployRestartsNodeWhoseLastReportFailed(t *testing.T) {
+	defer catalog.SetHub(nil)
+	f := adminFixture(t)
+	f.approveHub()
+	f.enrollOutbound("dep-fail", hubAlias)
+	_, out := f.deploy(hubAlias, "")
+	first := out["plan"].(map[string]any)["generation"].(string)
+	control.SetReportForTest(f.control, "dep-fail", management.Report{State: management.StateError, Error: "boom", Generation: first})
+	if !strings.Contains(f.modelStatus(hubAlias), `"state":"error"`) {
+		t.Fatalf("failure not shown: %s", f.modelStatus(hubAlias))
+	}
+	status, out := f.deploy(hubAlias, "")
+	again, _ := out["plan"].(map[string]any)
+	if status != 202 || out["status"] != "starting" || again["generation"] == first {
+		t.Fatalf("failed node not restarted: %d %v", status, out)
+	}
+	// The old error belongs to the old plan: it is no news until the agent reports under the new generation.
+	if st := f.modelStatus(hubAlias); strings.Contains(st, `"state":"error"`) || !strings.Contains(st, `"state":"starting"`) {
+		t.Fatalf("stale report shown: %s", st)
+	}
+	if status, out = f.deploy(hubAlias, ""); status != 200 || out["status"] != "planned" {
+		t.Fatalf("stale error restarted again: %d %v", status, out)
+	}
+}
+
+func TestRefusedAutoStartShowsAsErrorUntilNextDeploy(t *testing.T) {
+	defer catalog.SetHub(nil)
+	f := adminFixture(t)
+	f.approveHub()
+	_, slot, grant, _ := f.deployJoined("auto-err")
+	f.beat(slot, management.Heartbeat{Report: &management.Report{State: management.StateIdle, NoHubModels: true}})
+	var st string
+	for range 100 {
+		if st = f.modelStatus(hubAlias); strings.Contains(st, `"error":"hub_models_disabled"`) {
+			break
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	if !strings.Contains(st, `"state":"error"`) || !strings.Contains(st, `"error":"hub_models_disabled"`) {
+		t.Fatalf("refusal not shown: %s", st)
+	}
+	if _, ok := control.SlotStartsForTest(f.control)[grant.NodeID]; !ok {
+		t.Fatal("refused start was dropped")
+	}
+	f.beat(slot, management.Heartbeat{Report: &management.Report{State: management.StateIdle}})
+	if p := f.beat(slot, management.Heartbeat{}).Plan; p != nil {
+		t.Fatalf("refused start tried again by itself: %+v", p)
+	}
+	if status, out := f.deploy(hubAlias, `{"device":"auto-err"}`); status != 202 || out["status"] != "starting" {
+		t.Fatalf("deploy after refusal: %d %v", status, out)
+	}
+	if st = f.modelStatus(hubAlias); strings.Contains(st, `"state":"error"`) {
+		t.Fatalf("error survived the new deploy: %s", st)
+	}
+}
+
+func TestDeployRetriesFailedSlotGrantOnce(t *testing.T) {
+	f := adminFixture(t)
+	parent := f.enrollWithCapacity("dep-grant", 1)
+	f.capable(parent)
+	_, out := f.deploy("gemma-4-e2b", "")
+	old := out["node_id"].(string)
+	f.beat(parent, management.Heartbeat{SlotAcks: []management.SlotAck{{NodeID: old, ErrorCode: management.SlotErrorJoin}}})
+	status, out := f.deploy("gemma-4-e2b", "")
+	if status != 202 || out["status"] != "waiting_for_agent" || out["node_id"] == old || out["slot"] != float64(2) {
+		t.Fatalf("failed grant not issued again: %d %v", status, out)
+	}
+	if st := f.modelStatus("gemma-4-e2b"); strings.Contains(st, `"state":"error"`) || strings.Contains(st, old) {
+		t.Fatalf("status: %s", st)
 	}
 }

@@ -64,8 +64,8 @@ func TestFreshDatabaseReachesLatestVersion(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer s.Close()
-	if v := schemaVersion(t, s); v != 8 {
-		t.Fatalf("version = %d, want 8", v)
+	if v := schemaVersion(t, s); v != 9 {
+		t.Fatalf("version = %d, want 9", v)
 	}
 	for _, table := range []string{"api_keys", "settings", "audit", "devices"} {
 		if !tableExists(t, s, table) {
@@ -82,13 +82,13 @@ func TestMigrationFromV3KeepsChainAndWritesBackup(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer s.Close()
-	if v := schemaVersion(t, s); v != 8 || !tableExists(t, s, "api_keys") || !tableExists(t, s, "settings") {
+	if v := schemaVersion(t, s); v != 9 || !tableExists(t, s, "api_keys") || !tableExists(t, s, "settings") {
 		t.Fatalf("not migrated: version %d", v)
 	}
 	if head, err := s.Verify(context.Background(), nil); err != nil || head.Sequence != 3 {
 		t.Fatalf("chain head = %d, err = %v", head.Sequence, err)
 	}
-	if _, err = os.Stat(path + ".pre-v8.bak"); err != nil {
+	if _, err = os.Stat(path + ".pre-v9.bak"); err != nil {
 		t.Fatalf("backup missing: %v", err)
 	}
 }
@@ -100,7 +100,7 @@ func TestFutureSchemaIsRejected(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err = db.Exec(`UPDATE schema_version SET version=9`); err != nil {
+	if _, err = db.Exec(`UPDATE schema_version SET version=10`); err != nil {
 		t.Fatal(err)
 	}
 	db.Close()
@@ -126,7 +126,7 @@ func TestMigrationFromV5AddsNodeDemandAndKeepsGrants(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer s.Close()
-	if v := schemaVersion(t, s); v != 8 || !tableExists(t, s, "node_demand") {
+	if v := schemaVersion(t, s); v != 9 || !tableExists(t, s, "node_demand") {
 		t.Fatalf("not migrated: version %d", v)
 	}
 	if g, err := s.SlotGrants(context.Background()); err != nil || len(g) != 1 || g[0].NodeID != "n" {
@@ -147,5 +147,42 @@ func TestMigrationFromV5AddsNodeDemandAndKeepsGrants(t *testing.T) {
 	}
 	if d, _ := s.NodeDemands(ctx); len(d) != 0 {
 		t.Fatalf("not dropped: %v", d)
+	}
+}
+
+func TestMigrationFromV8KeepsSlotStartsAndAddsError(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "gateway.db")
+	seedLegacy(t, path, 8)
+	db, err := sql.Open("sqlite", "file:"+filepath.ToSlash(path))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = db.Exec(`INSERT INTO slot_starts(node_id,approve) VALUES('n','abc')`); err != nil {
+		t.Fatal(err)
+	}
+	db.Close()
+	s, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	ctx := context.Background()
+	if got, err := s.SlotStarts(ctx); err != nil || got["n"] != (SlotStart{Approve: "abc"}) {
+		t.Fatalf("starts %v, err %v", got, err)
+	}
+	if err = s.FailSlotStart(ctx, "n", "hub_models_disabled"); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := s.SlotStarts(ctx); got["n"].Error != "hub_models_disabled" {
+		t.Fatalf("error not stored: %v", got)
+	}
+	if err = s.PutSlotStart(ctx, "n", "def"); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := s.SlotStarts(ctx); got["n"] != (SlotStart{Approve: "def"}) {
+		t.Fatalf("new start kept the error: %v", got)
+	}
+	if _, err = os.Stat(path + ".pre-v9.bak"); err != nil {
+		t.Fatalf("backup missing: %v", err)
 	}
 }

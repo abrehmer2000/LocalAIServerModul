@@ -274,39 +274,41 @@ func (s *Service) retrySlotGrant(w http.ResponseWriter, r *http.Request) {
 		deny(w, 404)
 		return
 	}
+	_, status, body := s.reissueSlotGrant(r.Context(), g)
+	respond(w, status, body)
+}
+
+// reissueSlotGrant replaces grant g by a new one for the same slot and model and answers like the retry endpoint.
+// hubMu and s.mu must be held.
+func (s *Service) reissueSlotGrant(ctx context.Context, g store.SlotGrant) (fresh store.SlotGrant, status int, body any) {
 	if _, found := catalog.Lookup(g.Model); !found {
-		respond(w, 409, map[string]string{"error": "model_not_in_catalog"})
-		return
+		return fresh, 409, map[string]string{"error": "model_not_in_catalog"}
 	}
-	devices, err := s.store.Devices(r.Context())
+	devices, err := s.store.Devices(ctx)
 	if err != nil {
-		deny(w, 503)
-		return
+		return fresh, 503, rejected
 	}
 	parent := activeNode(devices, g.Parent)
 	if parent.ID == "" {
-		deny(w, 404)
-		return
+		return fresh, 404, rejected
 	}
 	if code := s.slotHostError(parent); code != "" {
-		respond(w, 409, map[string]string{"error": code})
-		return
+		return fresh, 409, map[string]string{"error": code}
 	}
-	demands, _ := s.store.NodeDemands(r.Context())
-	starts, _ := s.store.SlotStarts(r.Context())
-	s.discardGrant(r.Context(), devices, g, event.FromContext(r.Context()).Actor)
-	fresh, code := s.issueSlotGrant(r.Context(), parent, g.Slot, slotRequest{Model: g.Model, ExistingModel: g.ExistingModel})
+	demands, _ := s.store.NodeDemands(ctx)
+	starts, _ := s.store.SlotStarts(ctx)
+	s.discardGrant(ctx, devices, g, event.FromContext(ctx).Actor)
+	fresh, code := s.issueSlotGrant(ctx, parent, g.Slot, slotRequest{Model: g.Model, ExistingModel: g.ExistingModel})
 	if code != "" {
-		respond(w, 409, map[string]string{"error": code})
-		return
+		return fresh, 409, map[string]string{"error": code}
 	}
 	if d, ok := demands[g.NodeID]; ok { // the choice belongs to the slot, not to the old enrollment
-		_ = s.store.PutNodeDemand(r.Context(), fresh.NodeID, d)
+		_ = s.store.PutNodeDemand(ctx, fresh.NodeID, d)
 	}
-	if approve, ok := starts[g.NodeID]; ok {
-		_ = s.store.PutSlotStart(r.Context(), fresh.NodeID, approve)
+	if st, ok := starts[g.NodeID]; ok {
+		_ = s.store.PutSlotStart(ctx, fresh.NodeID, st.Approve)
 	}
-	respond(w, 202, map[string]any{"node_id": fresh.NodeID, "device_id": parent.ID, "slot": g.Slot, "model": g.Model, "state": "pending"})
+	return fresh, 202, map[string]any{"node_id": fresh.NodeID, "device_id": parent.ID, "slot": g.Slot, "model": g.Model, "state": "pending"}
 }
 
 // discardSlotGrant forgets a grant for good; its token and a device it may have enrolled stop working.

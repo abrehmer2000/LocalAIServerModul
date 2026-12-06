@@ -45,6 +45,9 @@ func migrations() []migration {
 		// A slot that deploy added starts by itself once its device has joined; approve is the operator's file hash.
 		{version: 8, sql: `
  CREATE TABLE IF NOT EXISTS slot_starts(node_id TEXT PRIMARY KEY, approve TEXT NOT NULL DEFAULT '');`},
+		// The error code of an automatic start that was refused; the entry stays so the dashboard can show it.
+		{version: 9, sql: `
+ ALTER TABLE slot_starts ADD COLUMN error TEXT NOT NULL DEFAULT '';`},
 	}
 }
 
