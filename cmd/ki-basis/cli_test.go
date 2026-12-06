@@ -327,7 +327,8 @@ func TestConnectVerifiesTLSWithInstallationCA(t *testing.T) {
 
 func TestConnectExplainsMissingCredentials(t *testing.T) {
 	empty := func(string) string { return "" }
-	if _, err := cliConnect(t.TempDir(), empty, io.Discard); err == nil || !strings.Contains(err.Error(), "KI_BASIS_API_KEY") {
+	if _, err := cliConnect(t.TempDir(), empty, io.Discard); err == nil || !strings.Contains(err.Error(), "KI_BASIS_API_KEY") ||
+		!strings.Contains(err.Error(), "ki-basis login") {
 		t.Fatalf("missing key: %v", err)
 	}
 	env := map[string]string{"KI_BASIS_API_KEY": testKey}

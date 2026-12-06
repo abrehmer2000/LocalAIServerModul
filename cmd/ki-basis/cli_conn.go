@@ -52,48 +52,85 @@ func checkBaseURL(base string, warn io.Writer) error {
 		"(http ist nur für localhost erlaubt): %s", base)
 }
 
-// cliConnect resolves address, API key and CA from the environment first, then from the local installation in dir.
-// TLS is always verified; without a CA file only an explicit KI_BASIS_URL may fall back to the system trust store.
-func cliConnect(dir string, getenv func(string) string, warn io.Writer) (*cliConn, error) {
+// cliAccess is where a client command connects: address, key and CA, from the first source that has them.
+type cliAccess struct {
+	base, key, caPath string
+	explicitURL       bool // the address was set by the user, so a missing CA falls back to the system trust store
+	explicitCA        bool // the CA path was set by the user, so it must be readable
+}
+
+// resolveAccess looks for the connection data in this order: environment variables, the per-user access file
+// (ki-basis login), the local installation in dir (needs administrator rights).
+func resolveAccess(dir string, getenv func(string) string, warn io.Writer) (cliAccess, error) {
 	if dir == "" {
 		dir = getenv("KI_BASIS_DIR")
 	}
 	if dir == "" {
 		dir = defaultZentraleDir()
 	}
-	base := strings.TrimRight(getenv("KI_BASIS_URL"), "/")
-	explicit := base != ""
-	if !explicit {
-		base = "https://" + localGatewayAddress(dir)
-	} else if err := checkBaseURL(base, warn); err != nil {
-		return nil, err
+	user, err := readUserAccess()
+	if err != nil {
+		return cliAccess{}, err
 	}
-	key := getenv("KI_BASIS_API_KEY")
-	if key == "" {
-		key = readAdminKey(dir)
+	var a cliAccess
+	a.base = strings.TrimRight(getenv("KI_BASIS_URL"), "/")
+	if a.base == "" {
+		a.base = strings.TrimRight(user.URL, "/")
 	}
-	if key == "" {
-		return nil, fmt.Errorf("kein API-Schlüssel lesbar. Setzen Sie KI_BASIS_API_KEY (Dashboard, Bereich „API-Schlüssel“) "+
+	a.explicitURL = a.base != ""
+	if !a.explicitURL {
+		a.base = "https://" + localGatewayAddress(dir)
+	} else if err = checkBaseURL(a.base, warn); err != nil {
+		return a, err
+	}
+	if a.key = getenv("KI_BASIS_API_KEY"); a.key == "" {
+		a.key = user.Key
+	}
+	if a.key == "" {
+		a.key = readAdminKey(dir)
+	}
+	if a.key == "" {
+		return a, fmt.Errorf("keine Zugangsdaten gefunden. Melden Sie sich einmalig mit „ki-basis login“ an, "+
+			"oder setzen Sie KI_BASIS_API_KEY (Dashboard, Bereich „API-Schlüssel“), "+
 			"oder starten Sie den Befehl %s, damit die Zugangsdatei in %s gelesen werden kann", elevateHint(), dir)
 	}
-	caPath := getenv("KI_BASIS_CA")
-	if caPath == "" {
-		caPath = filepath.Join(dir, "pki", "ca.crt")
+	a.caPath = getenv("KI_BASIS_CA")
+	if a.caPath == "" {
+		a.caPath = user.CAFile
 	}
+	a.explicitCA = a.caPath != ""
+	if !a.explicitCA {
+		a.caPath = filepath.Join(dir, "pki", "ca.crt")
+	}
+	return a, nil
+}
+
+// cliConnect connects with the data of resolveAccess. TLS is always verified; without a CA file only an explicit
+// address may fall back to the system trust store.
+func cliConnect(dir string, getenv func(string) string, warn io.Writer) (*cliConn, error) {
+	a, err := resolveAccess(dir, getenv, warn)
+	if err != nil {
+		return nil, err
+	}
+	return a.connect()
+}
+
+func (a cliAccess) connect() (*cliConn, error) {
 	tlsConfig := &tls.Config{MinVersion: tls.VersionTLS12}
-	if raw, err := os.ReadFile(caPath); err == nil {
+	if raw, err := os.ReadFile(a.caPath); err == nil {
 		if tlsConfig.RootCAs, err = pki.Roots(raw); err != nil {
-			return nil, fmt.Errorf("das CA-Zertifikat %s ist ungültig", caPath)
+			return nil, fmt.Errorf("das CA-Zertifikat %s ist ungültig", a.caPath)
 		}
-	} else if !explicit || getenv("KI_BASIS_CA") != "" {
+	} else if !a.explicitURL || a.explicitCA {
 		return nil, fmt.Errorf("CA-Zertifikat nicht lesbar (%s). Setzen Sie KI_BASIS_CA auf die CA-Datei "+
-			"(Dashboard, „Im Netzwerk freigeben“, „CA-Zertifikat herunterladen“) oder starten Sie den Befehl %s", caPath, elevateHint())
+			"(Dashboard, „Im Netzwerk freigeben“, „CA-Zertifikat herunterladen“), melden Sie sich mit „ki-basis login --ca <datei>“ an "+
+			"oder starten Sie den Befehl %s", a.caPath, elevateHint())
 	}
 	// No overall timeout: answers stream for minutes. Cancellation comes from the request context.
 	transport := &http.Transport{TLSClientConfig: tlsConfig, TLSHandshakeTimeout: 10 * time.Second}
 	// A redirect must never carry the key to another address.
 	client := &http.Client{Transport: transport, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-	return &cliConn{base: base, key: key, client: client}, nil
+	return &cliConn{base: a.base, key: a.key, client: client}, nil
 }
 
 // localGatewayAddress is the loopback address of the installation's gateway (default 127.0.0.1:8443).
