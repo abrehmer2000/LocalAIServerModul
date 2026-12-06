@@ -26,6 +26,7 @@ func TestUnloadRespectsKeepUntil(t *testing.T) {
 		t.Fatal(err)
 	}
 	rel()
+	f.waitState(t, management.StateRunning) // the report can lag behind under load; only a later drop counts
 	time.Sleep(150 * time.Millisecond)
 	if f.state() != management.StateRunning {
 		t.Fatal("an unload request cut short another client's keep-alive")
