@@ -37,9 +37,13 @@ type localFile struct {
 	pc  probeCache
 }
 
-// probeTTL keeps a hanging network path from blocking the heartbeat: the file is looked at every probeTTL in
-// the background, and a report never waits for it.
-var probeTTL = 30 * time.Second
+// probeTTL and probeTimeout keep a hanging network path from blocking the heartbeat: the file is looked at every
+// probeTTL in the background, and only the very first look waits, at most probeTimeout. Without that short wait the
+// first report would carry no file fields and the central would refuse the operator's start as "not ready".
+var (
+	probeTTL     = 30 * time.Second
+	probeTimeout = 2 * time.Second
+)
 
 type probeCache struct {
 	path          string
@@ -47,24 +51,38 @@ type probeCache struct {
 	at            time.Time
 	info          os.FileInfo
 	ok            bool
+	done          chan struct{}
 }
 
 // probe returns the cached usableGGUF result of path and starts a background refresh when it is older than probeTTL.
-// known is false until the first look has finished.
+// known is false only if the first look did not finish within probeTimeout.
 func (l *localFile) probe(path string) (info os.FileInfo, ok, known bool) {
 	l.pmu.Lock()
-	defer l.pmu.Unlock()
 	if l.pc.path != path {
 		l.pc = probeCache{path: path}
 	}
 	if !l.pc.running && (!l.pc.have || time.Since(l.pc.at) > probeTTL) {
-		l.pc.running = true
-		go l.runProbe(path)
+		l.pc.running, l.pc.done = true, make(chan struct{})
+		go l.runProbe(path, l.pc.done)
+	}
+	have, done := l.pc.have, l.pc.done
+	l.pmu.Unlock()
+	if !have {
+		select {
+		case <-done:
+		case <-time.After(probeTimeout):
+		}
+	}
+	l.pmu.Lock()
+	defer l.pmu.Unlock()
+	if l.pc.path != path {
+		return nil, false, false
 	}
 	return l.pc.info, l.pc.ok, l.pc.have
 }
 
-func (l *localFile) runProbe(path string) {
+func (l *localFile) runProbe(path string, done chan struct{}) {
+	defer close(done)
 	info, ok := usableGGUF(path)
 	l.pmu.Lock()
 	defer l.pmu.Unlock()
@@ -87,7 +105,7 @@ func (l *localFile) overlay(path string, r *management.Report) {
 	}
 	info, ok, known := l.probe(path)
 	if !known {
-		return // first look still running: report nothing rather than block the heartbeat
+		return // first look hangs (network share): report nothing rather than block the heartbeat
 	}
 	if !ok {
 		l.mu.Lock()

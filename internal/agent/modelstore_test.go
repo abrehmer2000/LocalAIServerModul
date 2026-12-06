@@ -209,14 +209,13 @@ func TestVerifiedDownloadIsNotRehashed(t *testing.T) {
 	}
 }
 
-func TestReportDoesNotWaitForTheLocalFile(t *testing.T) {
+// A fast file must be in the very first report: a report without it made the central refuse the operator's start.
+func TestFirstReportCarriesAFastLocalFile(t *testing.T) {
 	m, _, original, _ := copyFixture(t)
 	_ = os.WriteFile(original, append([]byte("GGUF"), make([]byte, 32)...), 0o600)
-	r := m.Report()
-	if r.LocalName != "" || r.LocalError != "" {
-		t.Fatalf("first report guessed before the probe finished: %+v", r)
+	if r := m.Report(); r.LocalName == "" {
+		t.Fatalf("first report has no local file: %+v", r)
 	}
-	waitFor(t, func() bool { return m.Report().LocalName != "" })
 }
 
 func TestSlotHostPrunesRecordsOfMissingSlots(t *testing.T) {

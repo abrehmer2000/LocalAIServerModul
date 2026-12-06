@@ -73,7 +73,12 @@ async function embeddingScene(page, stack, model) {
   await waitFor(async () => {
     await page.locator('#refresh-top').click();
     return /Bereit/.test(await card2.innerText());
-  }, 'second node ready', 60000);
+  }, 'second node ready', 60000).catch(async (e) => {
+    console.error('card:', await card2.innerText().catch(() => '?'));
+    const ov = await page.evaluate((k) => fetch('/admin/overview', { headers: { Authorization: 'Bearer ' + k } }).then((r) => r.text()), stack.key).catch((x) => String(x));
+    console.error('overview:', ov.slice(0, 8000));
+    throw e;
+  });
   const embed = () => flows.gatewayJSON(stack, '/v1/embeddings', stack.key, {
     model: 'local-embedding-gguf', input: 'Once upon a time',
   }, flows.bearer);
