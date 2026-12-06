@@ -30,7 +30,7 @@ func copyFixture(t *testing.T) (m *ModelManager, p management.Plan, original, de
 		t.Fatal(err)
 	}
 	m = NewModelManager(dir, "", "http://127.0.0.1:8082", catalog.DefaultAlias, 1,
-		withPolicy(func(p *policy) { p.DownloadStall = 100 * time.Millisecond }))
+		withPolicy(func(p *policy) { p.DownloadStall = 2 * time.Second })) // slow CI disks (Windows virus scan) pause longer than 100 ms
 	t.Cleanup(m.Close)
 	m.ExistingModel = original
 	m.modelCheck = func(string) error { return nil }
@@ -108,6 +108,7 @@ func blockOpen(m *ModelManager, release chan struct{}) {
 
 func TestCopyStallFailsWithClearCodeAndLeavesNoPart(t *testing.T) {
 	m, p, _, dest := copyFixture(t)
+	m.policy.DownloadStall = 100 * time.Millisecond
 	release := make(chan struct{})
 	blockOpen(m, release)
 	if m.copyLocal(context.Background(), p, dest) {

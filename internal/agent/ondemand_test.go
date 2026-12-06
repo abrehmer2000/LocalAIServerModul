@@ -89,7 +89,8 @@ func TestOnDemandLoadsOnFirstRequestAndReturnsToStandby(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if f.starts() != 1 || f.state() != management.StateRunning || f.ledger.Others(1) == (MemClaim{}) {
+	waitFor(t, func() bool { return f.starts() == 1 }) // the health seam may answer before the script has run
+	if f.state() != management.StateRunning || f.ledger.Others(1) == (MemClaim{}) {
 		t.Fatalf("not loaded: starts=%d state=%s", f.starts(), f.state())
 	}
 	time.Sleep(400 * time.Millisecond) // longer than the idle time, but a request is still running
@@ -102,9 +103,10 @@ func TestOnDemandLoadsOnFirstRequestAndReturnsToStandby(t *testing.T) {
 		t.Fatalf("standby still holds %+v", held)
 	}
 	release2, err := f.m.EnsureLoaded(context.Background())
-	if err != nil || f.starts() != 2 {
-		t.Fatalf("second load: err=%v starts=%d", err, f.starts())
+	if err != nil {
+		t.Fatalf("second load: %v", err)
 	}
+	waitFor(t, func() bool { return f.starts() == 2 })
 	release2()
 }
 
@@ -128,6 +130,7 @@ func TestOnDemandConcurrentRequestsShareOneLoad(t *testing.T) {
 	time.Sleep(100 * time.Millisecond)
 	f.healthy.Store(true)
 	wg.Wait()
+	waitFor(t, func() bool { return f.starts() >= 1 })
 	if f.starts() != 1 {
 		t.Fatalf("%d engine starts for one load", f.starts())
 	}
