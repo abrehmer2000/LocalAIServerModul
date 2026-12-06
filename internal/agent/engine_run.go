@@ -86,30 +86,34 @@ func (m *ModelManager) failEngine(p management.Plan, code string) {
 	m.update(p.Generation, u)
 }
 
-// beginRun plans the instances from the current hardware, checks their ports and publishes the run.
-// It returns false when the run must not start (cancelled or a foreign engine owns a port).
-func (m *ModelManager) beginRun(
-	ctx context.Context, p management.Plan, path string, overrides engine.Overrides,
-) (*engineRun, context.Context, bool) {
-	// Other slots plan concurrently: reading what they hold and claiming ours is one step in the ledger, and the
-	// main model plans before the others so it gets the memory it was sized for.
+// planInstances plans the instances and claims their memory. Other slots plan concurrently: reading what they hold
+// and claiming ours is one step in the ledger, and the main model plans before the others so it gets the memory
+// it was sized for. fit is false when the instances do not fit next to the other models.
+func (m *ModelManager) planInstances(
+	ctx context.Context, p management.Plan, overrides engine.Overrides,
+) (profs []engine.Profile, claim MemClaim, fit bool) {
 	if m.ledger != nil {
 		m.ledger.waitForMain(ctx, m.slot)
 	}
-	var (
-		profs []engine.Profile
-		claim MemClaim
-	)
 	m.mu.Lock()
 	hw := m.hw.Info()
 	m.mu.Unlock()
-	fit := m.tryPlanMemory(func(others MemClaim) (MemClaim, bool) {
+	fit = m.tryPlanMemory(func(others MemClaim) (MemClaim, bool) {
 		info := withoutMemory(hw, others)
 		profs = engine.PlanInstances(info, p.Model.Size, overrides)
 		var ok bool
 		claim, ok = footprintNextTo(profs, p.Model.Size, overrides.Model, info, hw, others)
 		return claim, ok
 	})
+	return profs, claim, fit
+}
+
+// beginRun plans the instances from the current hardware, checks their ports and publishes the run.
+// It returns false when the run must not start (cancelled or a foreign engine owns a port).
+func (m *ModelManager) beginRun(
+	ctx context.Context, p management.Plan, path string, overrides engine.Overrides,
+) (*engineRun, context.Context, bool) {
+	profs, claim, fit := m.planInstances(ctx, p, overrides)
 	if !fit {
 		m.update(p.Generation, stateUpdate{State: management.StateError, Error: management.ErrInsufficientMemorySlot})
 		return nil, nil, false
