@@ -286,6 +286,18 @@ Der Downloadkatalog ist eine feste Allowlist. Eingebaut ist die Gemma-4-Familie 
 - Das Dashboard zeigt den Katalog nach Klasse (Standard / Groß) mit Mindestanforderungen und warnt, wenn ein Server weniger RAM/VRAM meldet. Die Allowlist des Agenten bleibt lokal: Die Zentrale kann ihm kein Modell aufzwingen, das dort nicht freigegeben ist.
 - Ein integrierter Hugging-Face-Login für geschützte Dateien ist nicht vorhanden; eine vom Modellanbieter geforderte Zugangsfreigabe wird nicht umgangen.
 
+## Sicherheitsgrenzen im Betrieb
+
+Diese Punkte sind bekannt und bewusst so; planen Sie sie im Betrieb ein.
+
+- **Eigene CA der Zentrale**: Der private Schlüssel `pki/ca.key` liegt im Datenverzeichnis und in jeder Sicherung. Das CA-Zertifikat daher nur anwendungsbezogen vertrauen (`NODE_EXTRA_CA_CERTS`, `SSL_CERT_FILE`, `ki-basis env`), nicht im Zertifikatsspeicher des Betriebssystems verteilen. Sicherungen wie Schlüsselmaterial aufbewahren (verschlüsselter Speicher, beschränkter Zugriff).
+- **Gemeinsames Dienstkonto**: Zentrale und Agent laufen auf demselben Rechner unter demselben Dienstkonto (Linux `ki-basis`, Windows LocalService). Die Engine liest Modelldateien; geben Sie Modelle der offenen Bibliothek nur von vertrauenswürdigen Anbietern frei, oder betreiben Sie Agenten mit Bibliotheksmodellen auf eigenen Rechnern.
+- **Audit-Protokoll wächst**: Das Audit ist manipulationssicher verkettet und wird nie gekürzt; Datenbank und Sicherungen wachsen mit der Nutzung (grob 1–2 KB je Anfrage). Speicherplatz einplanen und `audit-export` samt Prüfanker regelmäßig extern ablegen.
+- **Installationspakete unsigniert, Updates manuell**: Windows SmartScreen und macOS Gatekeeper warnen. Die Zentrale meldet neue Versionen nur (signiertes Manifest), installiert aber nichts.
+- **GPU-Betrieb**: Vulkan, CUDA und Metal sind in CI nur mit Software-GPU geprüft. Vor dem Produktivbetrieb `validation/gpu/` auf der Kundenhardware ausführen.
+- **Agentenzertifikate** gelten 90 Tage und erneuern sich selbst; ein Agent, der länger offline ist, muss neu verbunden werden. Rechnerzeit per NTP synchron halten.
+- **Ollama-Port** (optional, Standard aus): unverschlüsseltes HTTP; jeder Client im erlaubten Netz handelt als der eingestellte Schlüssel. Nur in vertrauenswürdigen Netzen einschalten.
+
 ## Sicherung und Wiederherstellung
 
 - **Zentrale sichern** (Dashboard): privater ZIP-Download mit Konfiguration, PKI und konsistenter SQLite-Sicherung einschließlich WAL und Einstellungen (also auch Schlüssel und Netzwerkfreigabe), nur für Administratoren. Alternativ bei beendeter Zentrale das gesamte Datenverzeichnis kopieren.

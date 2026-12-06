@@ -21,7 +21,7 @@ Hinweis zum ersten Login: Auf Linux und macOS kann nur ein Administrator die Dat
 
 ## Im Netzwerk erreichbar machen
 
-Standardmäßig lauscht die Zentrale nur lokal. Für andere Rechner und Anwender: Dashboard, Bereich **Im Netzwerk freigeben**, den Namen oder die IP angeben, unter der Clients die Zentrale erreichen, und übernehmen. Danach den Port in der Firewall des Rechners öffnen und das CA-Zertifikat (Schaltfläche „CA-Zertifikat herunterladen“) auf den Clients als vertrauenswürdig eintragen. Die Verbindung ist immer TLS-gesichert; das Dashboard bleibt nur lokal erreichbar. Einzelheiten: [BETRIEB.md](BETRIEB.md#netzwerk-freigeben).
+Standardmäßig lauscht die Zentrale nur lokal. Für andere Rechner und Anwender: Dashboard, Bereich **Im Netzwerk freigeben**, den Namen oder die IP angeben, unter der Clients die Zentrale erreichen, und übernehmen. Danach den Port in der Firewall des Rechners öffnen und das CA-Zertifikat (Schaltfläche „CA-Zertifikat herunterladen“) den Clients mitgeben. Tragen Sie es möglichst nur in den Anwendungen ein, die die Zentrale nutzen (z. B. `NODE_EXTRA_CA_CERTS`, `SSL_CERT_FILE`, siehe `ki-basis env`), nicht im Zertifikatsspeicher des Betriebssystems: Wer den privaten CA-Schlüssel der Zentrale hat, könnte sonst Zertifikate für beliebige Websites ausstellen ([BETRIEB.md](BETRIEB.md#sicherheitsgrenzen-im-betrieb)). Die Verbindung ist immer TLS-gesichert; das Dashboard bleibt nur lokal erreichbar. Einzelheiten: [BETRIEB.md](BETRIEB.md#netzwerk-freigeben).
 
 ## Claude Code verbinden
 

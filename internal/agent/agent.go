@@ -34,7 +34,14 @@ func client(ca []byte, pair *tls.Certificate) (*http.Client, error) {
 	if err != nil {
 		return nil, err
 	}
-	tc := &tls.Config{MinVersion: tls.VersionTLS12, RootCAs: roots}
+	// Device certificates come from the same CA, so the CA alone would let a node registered under the
+	// Zentrale's host name pose as the Zentrale; only the gateway identity is accepted.
+	tc := &tls.Config{MinVersion: tls.VersionTLS12, RootCAs: roots, VerifyConnection: func(cs tls.ConnectionState) error {
+		if len(cs.PeerCertificates) == 0 || cs.PeerCertificates[0].Subject.CommonName != pki.GatewayIdentity {
+			return errors.New("gateway identity required")
+		}
+		return nil
+	}}
 	if pair != nil {
 		tc.Certificates = []tls.Certificate{*pair}
 	}
