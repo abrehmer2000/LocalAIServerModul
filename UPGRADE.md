@@ -35,7 +35,7 @@ Frühere Versionen stellten CA, Gateway- und Knotenzertifikate mit Ed25519 aus. 
 
 ### 1. Sichern
 
-Zentrale beenden oder im Dashboard **Zentrale sichern** wählen und das komplette Datenverzeichnis aufheben: Konfiguration, `pki/` und die Datenbank mit WAL-Dateien. Ein Rückweg ohne diese Sicherung ist nicht vorgesehen. Siehe [BETRIEB.md](BETRIEB.md#sicherung-und-wiederherstellung).
+Zentrale beenden oder im Dashboard **Zentrale sichern** wählen und das komplette Datenverzeichnis aufheben: Konfiguration, `pki/` und die Datenbank mit WAL-Dateien. Ein Rückweg ohne diese Sicherung ist nicht vorgesehen. Die Sicherung wächst mit dem Audit-Protokoll; vorher ausreichend freien Platz einplanen. Siehe [BETRIEB.md](BETRIEB.md#sicherung-und-wiederherstellung).
 
 ### 2. Zentrale ersetzen
 

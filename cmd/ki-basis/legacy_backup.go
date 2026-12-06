@@ -48,8 +48,9 @@ func (l *legacyFiles) target(name string, centralNames map[string]bool) (map[str
 	return nil, ""
 }
 
+// Pilot archives are held in memory, so they keep the small limits; a larger one is no pilot backup.
 func (l *legacyFiles) add(reader *tar.Reader, header *tar.Header, target map[string][]byte, relative string) error {
-	if header.Typeflag != tar.TypeReg || header.Size < 0 || header.Size > 128<<20 || l.total+header.Size > 256<<20 {
+	if header.Typeflag != tar.TypeReg || header.Size < 0 || header.Size > backup.MaxFileBytes || l.total+header.Size > 2*backup.MaxFileBytes {
 		return errors.New("invalid_backup")
 	}
 	if _, duplicate := target[relative]; duplicate {

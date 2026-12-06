@@ -708,7 +708,9 @@
         throw Error(
           data.error === "restore_destination_must_be_empty"
             ? "Der Zielordner enthält Daten. Einen anderen leeren Ordner auswählen. Es wurde nichts überschrieben."
-            : "Sicherung konnte nicht wiederhergestellt werden. KI-Basis-Zentralen-ZIP, Prüfsummen, Audit-Kette, Zugriffsrechte und Zielordner prüfen.",
+            : data.error === "restore_not_enough_space"
+              ? "Im Zielordner ist nicht genug freier Speicher für die Sicherung. Platz schaffen oder einen anderen Ordner wählen. Es wurde nichts überschrieben."
+              : "Sicherung konnte nicht wiederhergestellt werden. KI-Basis-Zentralen-ZIP, Prüfsummen, Audit-Kette, Zugriffsrechte und Zielordner prüfen.",
         );
       $("central-restore-result").textContent =
         data.message + " Ziel: " + data.directory;

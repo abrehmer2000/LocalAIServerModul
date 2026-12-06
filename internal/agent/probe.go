@@ -8,3 +8,6 @@ func HostResources(existingDirectory string) (gpu string, vram, free uint64) {
 	free, _ = freeSpace(existingDirectory)
 	return
 }
+
+// FreeSpace returns the bytes available to unprivileged writers on the volume holding path.
+func FreeSpace(path string) (uint64, error) { return freeSpace(path) }

@@ -59,17 +59,43 @@ func extractBackupEntry(f *zip.File, destination string) (string, error) {
 	return hex.EncodeToString(hash.Sum(nil)), e
 }
 
-// extractBackupEntries enforces the name allowlist and size limits before writing anything.
-func extractBackupEntries(z *zip.ReadCloser, destination string) (seen map[string]bool, digests map[string]string, err error) {
+// Limits and free-space probe are variables so tests can shrink them.
+var (
+	restoreLimit     = backup.FileLimit
+	restoreFreeSpace = agent.FreeSpace
+)
+
+// restoreReserve stays free on top of the unpacked data for the integrity check and the database's own writes.
+const restoreReserve = 256 << 20
+
+var errNotEnoughSpace = errors.New("restore_not_enough_space")
+
+// checkBackupEntries enforces the name allowlist and size limits and checks free space before anything is written.
+func checkBackupEntries(z *zip.ReadCloser, destination string) error {
 	var total uint64
-	seen, digests = map[string]bool{}, map[string]string{}
+	seen := map[string]bool{}
 	for _, f := range z.File {
-		if !backupEntryAllowed(f.Name) || seen[f.Name] || !f.Mode().IsRegular() || f.UncompressedSize64 > 128<<20 ||
-			total+f.UncompressedSize64 > 256<<20 {
-			return nil, nil, errors.New("invalid_backup")
+		if !backupEntryAllowed(f.Name) || seen[f.Name] || !f.Mode().IsRegular() || f.UncompressedSize64 > restoreLimit(f.Name) ||
+			total+f.UncompressedSize64 > backup.MaxArchiveBytes {
+			return errors.New("invalid_backup")
 		}
 		seen[f.Name] = true
 		total += f.UncompressedSize64
+	}
+	if free, e := restoreFreeSpace(destination); e == nil && free < total+restoreReserve {
+		return errNotEnoughSpace
+	}
+	return nil
+}
+
+// extractBackupEntries validates all entries first, then unpacks them and returns their digests.
+func extractBackupEntries(z *zip.ReadCloser, destination string) (seen map[string]bool, digests map[string]string, err error) {
+	if err = checkBackupEntries(z, destination); err != nil {
+		return nil, nil, err
+	}
+	seen, digests = map[string]bool{}, map[string]string{}
+	for _, f := range z.File {
+		seen[f.Name] = true
 		digest, e := extractBackupEntry(f, destination)
 		if e != nil {
 			return nil, nil, e
@@ -310,7 +336,7 @@ func (a *localAgent) restoreCentral(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer os.Remove(f.Name())
-	_, err = io.Copy(f, http.MaxBytesReader(w, r.Body, 256<<20))
+	_, err = io.Copy(f, http.MaxBytesReader(w, r.Body, backup.MaxArchiveBytes))
 	closeErr := f.Close()
 	if err != nil || closeErr != nil {
 		writeLocalJSON(w, 400, map[string]string{"error": "invalid_backup"})
@@ -318,7 +344,7 @@ func (a *localAgent) restoreCentral(w http.ResponseWriter, r *http.Request) {
 	}
 	if err = restoreArchive(f.Name(), destination, backup.Central); err != nil {
 		code := "invalid_backup"
-		if err.Error() == "restore_destination_must_be_empty" {
+		if err.Error() == "restore_destination_must_be_empty" || err == errNotEnoughSpace {
 			code = err.Error()
 		}
 		writeLocalJSON(w, 409, map[string]string{"error": code})
