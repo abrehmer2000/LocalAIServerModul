@@ -26,7 +26,7 @@ func TestOverlayReportsNothingForUnusableFiles(t *testing.T) {
 	} {
 		var l localFile
 		var r management.Report
-		l.overlay(path, &r)
+		overlayAfterProbe(&l, path, &r)
 		if r.LocalError != management.ErrLocalUnusable || r.LocalName != "" || r.LocalSize != 0 {
 			t.Errorf("%s: %+v", name, r)
 		}

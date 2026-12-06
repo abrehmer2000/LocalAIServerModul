@@ -37,12 +37,9 @@ type localFile struct {
 	pc  probeCache
 }
 
-// probeTTL and probeTimeout keep a hanging network path from blocking the heartbeat: the file is looked at
-// every probeTTL in the background, and the very first look waits at most probeTimeout.
-var (
-	probeTTL     = 30 * time.Second
-	probeTimeout = 2 * time.Second
-)
+// probeTTL keeps a hanging network path from blocking the heartbeat: the file is looked at every probeTTL in
+// the background, and a report never waits for it.
+var probeTTL = 30 * time.Second
 
 type probeCache struct {
 	path          string
@@ -50,40 +47,30 @@ type probeCache struct {
 	at            time.Time
 	info          os.FileInfo
 	ok            bool
-	done          chan struct{}
 }
 
-// probe returns the cached usableGGUF result of path, refreshing it in the background when it is older than probeTTL.
-func (l *localFile) probe(path string) (os.FileInfo, bool) {
+// probe returns the cached usableGGUF result of path and starts a background refresh when it is older than probeTTL.
+// known is false until the first look has finished.
+func (l *localFile) probe(path string) (info os.FileInfo, ok, known bool) {
 	l.pmu.Lock()
+	defer l.pmu.Unlock()
 	if l.pc.path != path {
 		l.pc = probeCache{path: path}
 	}
 	if !l.pc.running && (!l.pc.have || time.Since(l.pc.at) > probeTTL) {
-		l.pc.running, l.pc.done = true, make(chan struct{})
-		go l.runProbe(path, l.pc.done)
+		l.pc.running = true
+		go l.runProbe(path)
 	}
-	have, done := l.pc.have, l.pc.done
-	l.pmu.Unlock()
-	if !have {
-		select {
-		case <-done:
-		case <-time.After(probeTimeout):
-		}
-	}
-	l.pmu.Lock()
-	defer l.pmu.Unlock()
-	return l.pc.info, l.pc.ok && l.pc.path == path
+	return l.pc.info, l.pc.ok, l.pc.have
 }
 
-func (l *localFile) runProbe(path string, done chan struct{}) {
+func (l *localFile) runProbe(path string) {
 	info, ok := usableGGUF(path)
 	l.pmu.Lock()
+	defer l.pmu.Unlock()
 	if l.pc.path == path {
 		l.pc.info, l.pc.ok, l.pc.have, l.pc.at, l.pc.running = info, ok, true, time.Now(), false
 	}
-	l.pmu.Unlock()
-	close(done)
 }
 
 // markVerified remembers that the private copy of path with this hash is verified.
@@ -98,7 +85,10 @@ func (l *localFile) overlay(path string, r *management.Report) {
 	if path == "" {
 		return
 	}
-	info, ok := l.probe(path)
+	info, ok, known := l.probe(path)
+	if !known {
+		return // first look still running: report nothing rather than block the heartbeat
+	}
 	if !ok {
 		l.mu.Lock()
 		defer l.mu.Unlock()

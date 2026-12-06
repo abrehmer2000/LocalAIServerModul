@@ -55,7 +55,7 @@ func TestVerifiedCopyNeedsNoOriginalAndTornCopyIsRedone(t *testing.T) {
 		t.Fatal("verified copy refused after the original was deleted")
 	}
 	var r management.Report
-	m.local.overlay(original, &r)
+	overlayAfterProbe(&m.local, original, &r)
 	if !r.LocalCopyVerified || r.LocalError != "" || r.LocalSHA256 != p.Model.SHA256 {
 		t.Fatalf("report %+v", r)
 	}
@@ -259,7 +259,7 @@ func TestOverlayCachesOriginalAndNoticesItsDeletion(t *testing.T) {
 	var l localFile
 	defer l.stop()
 	var r management.Report
-	l.overlay(original, &r)
+	overlayAfterProbe(&l, original, &r)
 	if r.LocalName == "" || r.LocalError == management.ErrLocalUnusable {
 		t.Fatalf("%+v", r)
 	}

@@ -327,6 +327,18 @@ func NewSlotHost(dir, engineURL, binary, models string) *SlotHost {
 	return h
 }
 
+// pruneModels tells the model folder which slots exist: it forgets the models of removed slots and holds the cleanup
+// back until every slot with an identity on disk has started.
+func (h *SlotHost) pruneModels() {
+	var slots []int
+	for k := 0; k < MaxSlots; k++ {
+		if h.HasState(k) {
+			slots = append(slots, k)
+		}
+	}
+	storeFor(h.models).retainSlots(slots)
+}
+
 // HasState reports whether slot k has an enrolled identity.
 func (h *SlotHost) HasState(k int) bool {
 	_, err := os.Stat(SlotStatePath(h.dir, k))
@@ -350,6 +362,7 @@ func (h *SlotHost) StartAll(ctx context.Context, specs []SlotSpec) error {
 	for _, s := range specs {
 		h.Ledger.Register(s.Index, s.Estimate)
 	}
+	h.pruneModels()
 	sort.SliceStable(specs, func(i, j int) bool { return specs[i].Index < specs[j].Index })
 	for _, s := range specs {
 		if err := h.start(ctx, s); err != nil {

@@ -67,9 +67,13 @@ func (m *ModelManager) download(ctx context.Context, p management.Plan, path str
 	gen := p.Generation
 	total := spec.Size + projectorSize(spec) // one job, two parts: the progress bar covers model and projector
 	if info, err := os.Stat(path); err == nil && info.Size() == spec.Size {
+		if verifiedCopy(path, spec.Size) { // verified by an earlier download or copy: no rehash of many GB at every start
+			return nil
+		}
 		m.update(gen, stateUpdate{State: management.StateVerifying, Downloaded: spec.Size, Total: total})
 		h, e := fileHash(ctx, path)
 		if e == nil && h == spec.SHA256 {
+			_ = writeMarker(path) // best effort: without it the next start hashes again
 			return nil
 		}
 		if e != nil {
@@ -78,8 +82,9 @@ func (m *ModelManager) download(ctx context.Context, p management.Plan, path str
 		// Complete file with a wrong hash: delete it and fall through to download it once more.
 		// A mismatch of that fresh download is reported as hash_mismatch below.
 		_ = os.Remove(path)
+		_ = os.Remove(path + ".ok")
 	}
-	return fetch.File(ctx, fetch.Request{
+	err := fetch.File(ctx, fetch.Request{
 		Client:       m.client,
 		URL:          catalog.DownloadURL(spec),
 		Size:         spec.Size,
@@ -97,4 +102,8 @@ func (m *ModelManager) download(ctx context.Context, p management.Plan, path str
 			m.update(gen, stateUpdate{State: management.StateVerifying, Downloaded: done, Total: total})
 		},
 	})
+	if err == nil {
+		_ = writeMarker(path) // fetch verified the hash; the marker spares the next start a rehash
+	}
+	return err
 }

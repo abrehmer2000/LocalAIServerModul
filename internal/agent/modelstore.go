@@ -2,7 +2,9 @@ package agent
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -27,9 +29,12 @@ type modelStore struct {
 	dir  string
 	once sync.Once
 
-	mu       sync.Mutex
-	managers map[*ModelManager]bool // registered manager -> has recorded the model it uses
-	inflight map[*ModelManager]int64
+	mu         sync.Mutex
+	managers   map[*ModelManager]bool // registered manager -> has recorded the model it uses (or that it needs none)
+	preparing  map[string]int         // model hashes being verified or copied right now
+	expected   map[int]bool           // slots whose directories exist on disk (set by the slot host)
+	keepWarned bool
+	inflight   map[*ModelManager]int64
 }
 
 var (
@@ -42,7 +47,7 @@ func storeFor(dir string) *modelStore {
 	defer storesMu.Unlock()
 	key := filepath.Clean(dir)
 	if stores[key] == nil {
-		stores[key] = &modelStore{dir: key, managers: map[*ModelManager]bool{}, inflight: map[*ModelManager]int64{}}
+		stores[key] = &modelStore{dir: key, managers: map[*ModelManager]bool{}, preparing: map[string]int{}, inflight: map[*ModelManager]int64{}}
 	}
 	return stores[key]
 }
@@ -105,32 +110,124 @@ func (s *modelStore) cleanup() {
 // keepPath holds slot -> {current, previous} model hash; the previous model stays for a quick rollback.
 func (s *modelStore) keepPath() string { return filepath.Join(s.dir, "keep.json") }
 
-func (s *modelStore) readKeep() map[int][2]string {
+// readKeep returns the recorded models per slot. A missing file is an empty record; an unreadable one is reported
+// as not ok, because deleting models by a record that could not be read would wipe the other slots' models.
+func (s *modelStore) readKeep() (map[int][2]string, bool) {
 	keep := map[int][2]string{}
-	if b, err := os.ReadFile(s.keepPath()); err == nil {
-		_ = json.Unmarshal(b, &keep)
+	b, err := os.ReadFile(s.keepPath())
+	if errors.Is(err, os.ErrNotExist) {
+		return keep, true
 	}
-	return keep
+	if err == nil {
+		err = json.Unmarshal(b, &keep)
+	}
+	if err != nil {
+		if !s.keepWarned {
+			s.keepWarned = true
+			slog.Error("keep.json unreadable, model cleanup is skipped", "dir", s.dir, "error", err)
+		}
+		return nil, false
+	}
+	return keep, true
 }
 
-// noteUsed records that m runs model sha and, once every manager of the folder has done so, deletes the model files
-// no slot uses any more. Waiting for all managers keeps a slot that has not planned yet from losing its model.
+func (s *modelStore) writeKeep(keep map[int][2]string) {
+	b, err := json.Marshal(keep)
+	if err != nil {
+		return
+	}
+	tmp := s.keepPath() + ".tmp"
+	if os.WriteFile(tmp, b, 0o600) == nil && os.Rename(tmp, s.keepPath()) != nil {
+		_ = os.Remove(tmp)
+	}
+}
+
+// beginPreparing and endPreparing protect the model sha while it is verified or copied, which takes minutes.
+func (s *modelStore) beginPreparing(sha string) {
+	s.mu.Lock()
+	s.preparing[sha]++
+	s.mu.Unlock()
+}
+
+func (s *modelStore) endPreparing(sha string) {
+	s.mu.Lock()
+	if s.preparing[sha]--; s.preparing[sha] <= 0 {
+		delete(s.preparing, sha)
+	}
+	s.mu.Unlock()
+}
+
+// expect names the slots whose directories exist on disk. Cleanup waits until each has a registered manager, so a
+// slot that has not started yet cannot lose its model.
+func (s *modelStore) expect(slots []int) {
+	s.mu.Lock()
+	s.expected = map[int]bool{}
+	for _, k := range slots {
+		s.expected[k] = true
+	}
+	s.mu.Unlock()
+}
+
+// retainSlots drops the records of slots that no longer exist (removed grant, disabled companion) and cleans up.
+func (s *modelStore) retainSlots(slots []int) {
+	s.expect(slots)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	keep, ok := s.readKeep()
+	if !ok {
+		return
+	}
+	for k := range keep {
+		if !s.expected[k] {
+			delete(keep, k)
+		}
+	}
+	s.writeKeep(keep)
+	s.sweepLocked(keep)
+}
+
+// noteUsed records that m runs model sha and deletes the model files no slot uses any more.
 func (s *modelStore) noteUsed(m *ModelManager, sha string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.managers[m] = true
-	keep := s.readKeep()
+	keep, ok := s.readKeep()
+	if !ok {
+		return
+	}
 	if cur := keep[m.slot]; cur[0] != sha {
 		keep[m.slot] = [2]string{sha, cur[0]}
-		if b, err := json.Marshal(keep); err == nil {
-			tmp := s.keepPath() + ".tmp"
-			if os.WriteFile(tmp, b, 0o600) == nil && os.Rename(tmp, s.keepPath()) != nil {
-				_ = os.Remove(tmp)
-			}
-		}
+		s.writeKeep(keep)
 	}
-	for _, ready := range s.managers {
+	s.sweepLocked(keep)
+}
+
+// noteIdle records that m needs no model now (stop plan, no plan, download only, failed preparation), so it does not
+// hold back the cleanup. What the slot used before stays protected by its keep entry.
+func (s *modelStore) noteIdle(m *ModelManager) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if _, known := s.managers[m]; !known {
+		return
+	}
+	s.managers[m] = true
+	if keep, ok := s.readKeep(); ok {
+		s.sweepLocked(keep)
+	}
+}
+
+// sweepLocked deletes the model files that no slot keeps, once every registered manager has said what it needs and
+// every slot directory on disk has a manager; the s.mu lock must be held.
+func (s *modelStore) sweepLocked(keep map[int][2]string) {
+	registered := map[int]bool{}
+	for m, ready := range s.managers {
 		if !ready {
+			return
+		}
+		registered[m.slot] = true
+	}
+	for k := range s.expected {
+		if !registered[k] {
 			return
 		}
 	}
@@ -141,7 +238,7 @@ func (s *modelStore) noteUsed(m *ModelManager, sha string) {
 	entries, _ := os.ReadDir(s.dir)
 	for _, e := range entries {
 		g := modelFileName.FindStringSubmatch(e.Name())
-		if g == nil || used[g[1]] {
+		if g == nil || used[g[1]] || s.preparing[g[1]] > 0 {
 			continue
 		}
 		if info, err := e.Info(); err == nil && time.Since(info.ModTime()) > freshFileAge {

@@ -2,6 +2,7 @@ package agent
 
 import (
 	"context"
+	"localaiserver/internal/management"
 	"net/http"
 	"testing"
 	"time"
@@ -34,4 +35,16 @@ func waitFor(t *testing.T, cond func() bool) {
 		}
 		time.Sleep(5 * time.Millisecond)
 	}
+}
+
+// overlayAfterProbe is overlay once the first, asynchronous look at the file has finished.
+func overlayAfterProbe(l *localFile, path string, r *management.Report) {
+	l.probe(path)
+	for {
+		if _, _, known := l.probe(path); known {
+			break
+		}
+		time.Sleep(time.Millisecond)
+	}
+	l.overlay(path, r)
 }

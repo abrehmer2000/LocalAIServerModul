@@ -202,6 +202,7 @@ func (h *SlotHost) dropSlot(id string) {
 		}
 		h.stopSlot(k)
 		_ = os.RemoveAll(filepath.Dir(SlotStatePath(h.dir, k)))
+		h.pruneModels() // frees the removed slot's models
 	}
 }
 

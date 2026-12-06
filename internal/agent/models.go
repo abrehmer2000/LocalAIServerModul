@@ -210,6 +210,7 @@ func (m *ModelManager) capacityLimit() int {
 // Apply starts executing plan p unless its generation is already current; a previous plan is cancelled first.
 func (m *ModelManager) Apply(ctx context.Context, p *management.Plan) {
 	if p == nil {
+		m.store.noteIdle(m) // nothing planned: this slot must not hold back the model cleanup
 		return
 	}
 	m.mu.Lock()
@@ -252,6 +253,12 @@ func (m *ModelManager) fail(p management.Plan, code string, downloaded int64, ha
 
 // execute reconciles the plan generation against local state: prepareModel, then startEngine for "start".
 func (m *ModelManager) execute(ctx context.Context, p management.Plan) {
+	used := false
+	defer func() {
+		if !used {
+			m.store.noteIdle(m)
+		}
+	}()
 	if p.Action == "stop" {
 		m.update(p.Generation, stateUpdate{State: management.StateStopped})
 		return
@@ -270,8 +277,11 @@ func (m *ModelManager) execute(ctx context.Context, p management.Plan) {
 	}
 	switch p.Action {
 	case "download":
+		// A pre-download must not push the running model out of the keep list; its fresh files are not cleaned up for a day.
 		m.update(p.Generation, modelUpdate(p, management.StateDownloaded))
 	case "start":
+		used = true
+		m.store.noteUsed(m, p.Model.SHA256)
 		if m.ensureRuntime(ctx, p) {
 			m.startEngine(ctx, p, path)
 		}
@@ -282,6 +292,8 @@ func (m *ModelManager) execute(ctx context.Context, p management.Plan) {
 func (m *ModelManager) prepareModel(ctx context.Context, p management.Plan) (string, bool) {
 	m.store.cleanup()
 	defer m.store.setInflight(m, 0)
+	m.store.beginPreparing(p.Model.SHA256)
+	defer m.store.endPreparing(p.Model.SHA256)
 	path := filepath.Join(m.dir, p.Model.SHA256+".gguf")
 	if m.ExistingModel == "" && catalog.IsLocalCommit(p.Model.Commit) {
 		m.fail(p, management.ErrModelNotDownloaded, 0, "")
@@ -292,7 +304,6 @@ func (m *ModelManager) prepareModel(ctx context.Context, p management.Plan) (str
 		if !m.copyLocal(ctx, p, path) {
 			return "", false
 		}
-		m.store.noteUsed(m, p.Model.SHA256)
 		return path, true
 	}
 	downloadContext, cancelDownload := context.WithTimeout(ctx, 6*time.Hour)
@@ -304,7 +315,6 @@ func (m *ModelManager) prepareModel(ctx context.Context, p management.Plan) (str
 		return "", false
 	}
 	m.fetchProjector(downloadContext, p, path)
-	m.store.noteUsed(m, p.Model.SHA256)
 	return path, true
 }
 
