@@ -28,6 +28,7 @@ var knownOutcomes = map[string]bool{
 	"invalid_content_type": true, "invalid_upstream": true, "invalid_user_id": true, "model_busy": true,
 	"model_not_found": true, "model_unavailable": true, "not_found": true, "shutting_down": true,
 	"client_cancelled": true, "user_mismatch": true, "not_supported": true,
+	"too_many_auth_failures": true,
 }
 
 type histogram struct {

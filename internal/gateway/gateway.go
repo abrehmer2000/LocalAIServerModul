@@ -24,7 +24,7 @@ import (
 	"time"
 )
 
-// Auditor persists audit events; an Append failure disables the gateway until restart.
+// Auditor persists audit events; a real Append failure (not a timeout, see event.ErrTransient) disables the gateway until restart.
 type Auditor interface {
 	Append(context.Context, event.Event) error
 }
@@ -48,6 +48,7 @@ type Gateway struct {
 	modelSeen   sync.Map // model name -> time it was first listed over the Ollama API
 	unloads     unloadLimiter
 	usage       modelUsage
+	authFail    authFailures
 }
 
 // New validates c and builds a gateway whose key ring starts with c.Keys; central replaces
@@ -79,7 +80,7 @@ func (g *Gateway) Keys() *apikey.Ring { return g.keys }
 func (g *Gateway) Pool() *pool.Pool { return g.pool }
 
 // Close stops accepting queued work and releases the pool.
-func (g *Gateway) Close() { g.shutCancel(); g.pool.Close() }
+func (g *Gateway) Close() { g.shutCancel(); g.authFail.stop(); g.pool.Close() }
 
 // Handler returns the HTTP routes of the gateway.
 func (g *Gateway) Handler() http.Handler {
@@ -139,7 +140,9 @@ func (g *Gateway) append(e event.Event) error {
 	defer cancel()
 	err := g.audit.Append(ctx, e)
 	g.recordTerminal(e)
-	if err != nil {
+	// Only a real write or integrity failure latches. A timeout (ours or a lock wait) wrote nothing and says
+	// nothing about the store: that request fails with 503, the next one may succeed.
+	if err != nil && !errors.Is(err, event.ErrTransient) && ctx.Err() == nil {
 		g.auditFailed.Store(true)
 	}
 	return err
@@ -192,7 +195,7 @@ func (g *Gateway) identifyKey(w http.ResponseWriter, r *http.Request) (event.Eve
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	key, found := g.lookupKey(r)
 	if !found {
-		g.reject(w, e, 401, "invalid_api_key", "Gültiger API-Schlüssel als Bearer-Token erforderlich (Header Authorization: Bearer <Schlüssel>)")
+		g.rejectUnauthenticated(w, r, e)
 		return e, key, false
 	}
 	e.KeyID = key.ID

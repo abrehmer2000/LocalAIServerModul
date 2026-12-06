@@ -27,9 +27,21 @@ type Record struct {
 func digest(payload []byte) string { v := sha256.Sum256(payload); return hex.EncodeToString(v[:]) }
 
 // Append adds e to the hash chain in its own transaction.
+// A wait for the store lock that outlasts ctx, or for a lock held by another process, fails with an
+// error matching event.ErrTransient: nothing was written and the store itself is fine.
 func (s *Store) Append(ctx context.Context, e Event) error {
-	s.mu.Lock()
+	if err := s.mu.LockCtx(ctx); err != nil {
+		return fmt.Errorf("%w: %w", event.ErrTransient, err)
+	}
 	defer s.mu.Unlock()
+	err := s.appendLocked(ctx, e)
+	if err != nil && isBusy(err) {
+		err = fmt.Errorf("%w: %w", event.ErrTransient, err)
+	}
+	return err
+}
+
+func (s *Store) appendLocked(ctx context.Context, e Event) error {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err

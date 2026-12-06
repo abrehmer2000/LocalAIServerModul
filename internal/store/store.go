@@ -23,7 +23,39 @@ type Store struct {
 	// mode readers are not blocked by the writer connection, so a long backup or append
 	// on db never stalls request routing.
 	ro *sql.DB
-	mu sync.Mutex
+	mu ctxMutex
+	// snapDSN opens a read-only connection that may run VACUUM INTO (the ro pool is query_only).
+	snapDSN string
+}
+
+// ctxMutex is a mutex whose waiters can give up when their context ends (a channel semaphore;
+// the zero value works). Append uses it so a long holder cannot make requests wait past their deadline.
+type ctxMutex struct {
+	once sync.Once
+	ch   chan struct{}
+}
+
+func (m *ctxMutex) init() { m.once.Do(func() { m.ch = make(chan struct{}, 1) }) }
+
+func (m *ctxMutex) Lock() { m.init(); m.ch <- struct{}{} }
+
+func (m *ctxMutex) Unlock() {
+	select {
+	case <-m.ch:
+	default:
+		panic("store: unlock of unlocked mutex")
+	}
+}
+
+// LockCtx acquires the mutex or returns ctx's error.
+func (m *ctxMutex) LockCtx(ctx context.Context) error {
+	m.init()
+	select {
+	case m.ch <- struct{}{}:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
 }
 
 const (
@@ -89,6 +121,7 @@ func openOnce(path string, busy time.Duration) (*Store, error) {
 		return nil, fmt.Errorf("store: open read pool: %w", err)
 	}
 	s.ro.SetMaxOpenConns(4)
+	s.snapDSN = (&url.URL{Scheme: "file", Path: uriPath, RawQuery: "mode=ro&_pragma=busy_timeout(5000)"}).String()
 	if _, err = s.Verify(context.Background(), nil); err != nil {
 		s.ro.Close()
 		db.Close()

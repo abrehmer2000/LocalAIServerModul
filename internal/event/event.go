@@ -1,7 +1,14 @@
 // Package event defines the metadata-only audit contract independently of storage.
 package event
 
-import "context"
+import (
+	"context"
+	"errors"
+)
+
+// ErrTransient marks an Append failure that wrote nothing and says nothing about the store's health
+// (waiting for a lock timed out); the request fails, but the audit is not considered broken.
+var ErrTransient = errors.New("audit temporarily unavailable")
 
 // Event carries the metadata of one request for audit and logs; it never holds content.
 type Event struct {
@@ -23,6 +30,9 @@ type Event struct {
 	CompletionTokens *int64 `json:"completion_tokens,omitempty"`
 	// IgnoredFields names request fields that were accepted but dropped; never their values.
 	IgnoredFields string `json:"ignored_fields,omitempty"`
+	// Count and SourceIPs are set only by the auth.rejected_summary event (rejections in the window, a few source IPs).
+	Count     int    `json:"count,omitempty"`
+	SourceIPs string `json:"source_ips,omitempty"`
 }
 
 type contextKey struct{}
