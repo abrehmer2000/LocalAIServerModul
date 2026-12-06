@@ -48,7 +48,9 @@ KB.register("setup", (ctx) => {
     const box = byId("model-catalog");
     if (!box) return;
     box.replaceChildren();
-    const list = S.latestOverview?.catalog || [];
+    // A server that switched off the open library is not offered its models.
+    const noHub = Boolean(targetReport()?.no_hub_models);
+    const list = (S.latestOverview?.catalog || []).filter((p) => !(noHub && p.source === "huggingface"));
     const chosen = byId("server-model").value;
     for (const cls of ["standard", "gross"]) {
       const items = list.filter((p) => p.class === cls);
@@ -72,6 +74,15 @@ KB.register("setup", (ctx) => {
           updateModelWarning();
         });
         box.append(b);
+        if (p.source === "huggingface") {
+          box.append(
+            ctx.hubRemoveButton(
+              p,
+              () => void load(),
+              (text) => (byId("model-warning").textContent = text),
+            ),
+          );
+        }
       }
     }
   }

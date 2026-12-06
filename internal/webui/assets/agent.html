@@ -330,6 +330,16 @@
               <label for="engine">Lokale Modellserver-Adresse</label
               ><input id="engine" value="http://127.0.0.1:8082" />
               <label for="models">Modellverzeichnis</label><input id="models" />
+              <label for="hub-models"
+                ><input id="hub-models" type="checkbox" checked />
+                Modelle aus der offenen Bibliothek erlauben</label
+              >
+              <small
+                >Erlaubt der Zentrale, vom Administrator freigegebene
+                Hugging-Face-Modelle auf diesem Server zu laden. Für hohe
+                Sicherheit ausschalten: dann nur geprüfte Katalogmodelle und
+                eigene Dateien.</small
+              >
             </details>
           </section>
           <section data-agent-step="2" hidden>

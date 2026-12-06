@@ -81,6 +81,9 @@ type Report struct {
 	// SlotGrants marks an agent that applies and acknowledges slot grants (further models on this machine).
 	SlotGrants bool `json:"slot_grants,omitempty"`
 
+	// NoHubModels: the operator switched off models of the open library on this agent. Older agents never set it and accept them.
+	NoHubModels bool `json:"no_hub_models,omitempty"`
+
 	// Ledger is the memory all model slots of this machine hold; only the machine's main node reports it.
 	Ledger *Ledger `json:"ledger,omitempty"`
 
@@ -124,6 +127,7 @@ const (
 	ErrModelLoading           = "model_loading"            // request answer: the on-demand engine is not up yet
 	ErrInsufficientMemorySlot = "insufficient_memory_slot" // another model slot of this server leaves too little memory
 	ErrInvalidModel           = "invalid_model"
+	ErrHubModelsDisabled      = "hub_models_disabled" // this agent does not accept models of the open library
 	ErrModelNotDownloaded     = "model_not_downloaded"
 	ErrLocalInvalid           = "local_model_invalid"     // Report.LocalError: the chosen file is not a usable GGUF
 	ErrLocalUnreadable        = "local_model_unreadable"  // Report.LocalError: the chosen file cannot be read

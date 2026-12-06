@@ -95,7 +95,7 @@ func newProxy(target *url.URL, tc *tls.Config) *httputil.ReverseProxy {
 }
 
 func forwardManagement(proxy *httputil.ReverseProxy, w http.ResponseWriter, r *http.Request) {
-	if r.Method != "GET" && r.Method != "POST" {
+	if r.Method != "GET" && r.Method != "POST" && !(r.Method == "DELETE" && strings.HasPrefix(r.URL.Path, "/admin/hub/")) {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
 	}

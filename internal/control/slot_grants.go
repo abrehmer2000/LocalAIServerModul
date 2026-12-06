@@ -64,6 +64,10 @@ func (s *Service) addSlotModel(w http.ResponseWriter, r *http.Request) {
 		respond(w, 409, map[string]string{"error": code})
 		return
 	}
+	if p, _ := catalog.Lookup(in.Model); p.Source == catalog.HubSource && s.reports[parent.ID].NoHubModels {
+		respond(w, 409, map[string]string{"error": "hub_models_disabled"})
+		return
+	}
 	slot, err := s.freeSlot(r.Context(), devices, parent.ID)
 	if err != nil {
 		deny(w, 503)

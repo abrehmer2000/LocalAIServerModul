@@ -43,7 +43,7 @@ var validStates = map[string]bool{StateIdle: true, StateExternal: true, StateDow
 var validErrors = map[string]bool{ErrDownloadFailed: true, ErrDownloadStalled: true, ErrDiskFull: true,
 	ErrLocalCopyNoSpace: true, ErrLocalCopyStalled: true, ErrLocalCopyFailed: true, ErrHashMismatch: true,
 	ErrEngineMissing: true, ErrEngineFailed: true, ErrEngineTooOld: true, ErrEngineOutOfMemory: true, ErrModelLoadFailed: true,
-	ErrExternalEngineRunning: true, ErrInvalidModel: true, ErrModelNotDownloaded: true,
+	ErrExternalEngineRunning: true, ErrInvalidModel: true, ErrHubModelsDisabled: true, ErrModelNotDownloaded: true,
 	ErrRuntimeUnsupported: true, ErrRuntimeDownloadFailed: true, ErrRuntimeHashMismatch: true}
 
 var validBackends = map[string]bool{BackendCPU: true, BackendCUDA: true, BackendROCm: true, BackendVulkan: true, BackendMetal: true}

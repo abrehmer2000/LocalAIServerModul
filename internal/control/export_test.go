@@ -16,3 +16,16 @@ func SetResolverForTest(s *Service, f func(ctx context.Context, c *http.Client, 
 
 // SetHubBaseForTest points library lookups at a fake Hugging Face.
 func SetHubBaseForTest(s *Service, base string) { s.hubBase = base }
+
+// SetReportForTest stores the last report of node id, as a heartbeat would.
+func SetReportForTest(s *Service, id string, r management.Report) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.reports[id] = r
+}
+
+// PinnedForTest reports whether alias still has a pinned artifact.
+func PinnedForTest(s *Service, alias string) bool {
+	_, err := s.store.PinnedModel(context.Background(), alias)
+	return err == nil
+}

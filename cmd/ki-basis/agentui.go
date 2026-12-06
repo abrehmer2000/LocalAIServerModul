@@ -29,6 +29,8 @@ type agentSettings struct {
 	Engine         string `json:"engine"`
 	Binary         string `json:"binary"`
 	Models         string `json:"models"`
+	// NoHubModels refuses models of the open library (hub_models_disabled); the default allows them.
+	NoHubModels bool `json:"no_hub_models,omitempty"`
 }
 
 type localAgent struct {
@@ -52,6 +54,7 @@ func (a *localAgent) start() error {
 		return nil
 	}
 	host := agent.NewSlotHost(a.dir, a.settings.Engine, a.settings.Binary, a.settings.Models)
+	host.NoHub = a.settings.NoHubModels
 	specs := []agent.SlotSpec{{Index: 0, ExistingModel: a.settings.ExistingModel, Estimate: host.SavedEstimate(0)}}
 	if host.HasState(embeddingSlot) {
 		estimate := host.SavedEstimate(embeddingSlot)

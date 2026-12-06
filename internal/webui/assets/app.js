@@ -203,6 +203,16 @@ window.KB = {
     hub_missing_integrity: "Für diese Datei liefert Hugging Face keine Prüfsumme. Sie kann nicht freigegeben werden.",
     hub_approval_required: "Die Prüfsumme stimmt nicht mit der Freigabe überein. Bitte erneut prüfen.",
     hub_alias_taken: "Der Modellname ist bereits vergeben (anderes Modell oder andere Datei).",
+    hub_private:
+      "Das Repository ist privat oder existiert nicht. Nur öffentliche Repositories ohne Zustimmungspflicht können freigegeben werden.",
+    hub_quant_mismatch:
+      "Die gewählte Datei passt nicht zur angegebenen Quantisierung. Referenz oder Dateiname korrigieren.",
+    hub_license_unconfirmed: "Die Lizenz ist unbekannt. Bitte ausdrücklich bestätigen, dass Sie die Nutzung geprüft haben.",
+    hub_model_in_use:
+      "Das Modell wird noch verwendet. Zuerst die Server oder Modellaufträge entfernen, die es nutzen.",
+    hub_model_not_found: "Dieses Modell gehört nicht zur offenen Bibliothek.",
+    hub_models_disabled:
+      "Dieser Server nimmt keine Modelle aus der offenen Bibliothek an. Im lokalen Agenten unter ‚Erweiterte Einstellungen‘ erlauben oder ein Katalogmodell wählen.",
     catalog_invalid: "Hugging Face lieferte unerwartete Daten. Später erneut versuchen.",
     catalog_access_required:
       "Die Modellquelle verlangt eine Freigabe. Download wurde nicht gestartet.",
@@ -221,9 +231,9 @@ window.KB = {
     model_hash_conflict:
       "Die Modelldatei stimmt nicht mit der Anmeldung überein.",
   };
-  async function adminRequest(path, body) {
+  async function adminRequest(path, body, method = body ? "POST" : "GET") {
     const response = await fetch(path, {
-      method: body ? "POST" : "GET",
+      method,
       headers: {
         ...authHeaders(),
         "Content-Type": "application/json",
@@ -240,7 +250,7 @@ window.KB = {
         errorMessages[code] ||
           "Verwaltungsaktion fehlgeschlagen (HTTP " + response.status + ").",
       );
-      failure.data = data; // e.g. the file choices of hub_ambiguous
+      failure.data = data; // e.g. the file choices of hub_ambiguous, the users of hub_model_in_use
       throw failure;
     }
     return data;
@@ -275,6 +285,8 @@ window.KB = {
     insufficient_memory_slot:
       "Nicht genug Arbeitsspeicher für ein weiteres Modell auf diesem Server.",
     invalid_model: "Modellauftrag ungültig.",
+    hub_models_disabled:
+      "Dieser Server nimmt keine Modelle aus der offenen Bibliothek an. Im lokalen Agenten unter ‚Erweiterte Einstellungen‘ erlauben oder ein Katalogmodell wählen.",
     model_not_downloaded: "Modell ist noch nicht heruntergeladen.",
     download_stalled:
       "Download kommt nicht voran. Der Agent versucht es erneut; Netzwerkverbindung zu Hugging Face prüfen.",

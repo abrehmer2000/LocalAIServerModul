@@ -52,6 +52,7 @@ type ModelManager struct {
 	demand                     *demand                    // the on-demand plan being served, nil otherwise (ondemand.go)
 	evict                      func(context.Context) bool // unloads another on-demand slot to free memory; set by the slot host
 	loadTimeout                time.Duration
+	noHub                      bool // the operator switched off models of the open library
 	idleTick, healthTick       time.Duration
 	healthy                    func(context.Context, *url.URL) bool // health check of an engine instance (test seam)
 }
@@ -90,6 +91,10 @@ type stateUpdate struct {
 	SHA256     string
 }
 
+// WithoutHubModels makes the manager refuse plans for models of the open library (hub_models_disabled), so a compromised
+// central cannot make this machine download and parse arbitrary GGUF files.
+func WithoutHubModels(off bool) Option { return func(m *ModelManager) { m.noHub = off } }
+
 // WithReservedRAM leaves bytes of RAM to another model on the same machine when sizing the engine.
 func WithReservedRAM(bytes uint64) Option { return func(m *ModelManager) { m.reservedRAM = bytes } }
 
@@ -125,6 +130,7 @@ func NewModelManager(dir, binary, engineURL, alias string, capacity int, opts ..
 		AgentVersion: buildinfo.Version, SlotGrants: true, OS: runtime.GOOS, Arch: runtime.GOARCH, CPUs: runtime.NumCPU(), GPU: hw.GPU,
 		VRAMBytes: hw.VRAMBytes, RAMBytes: hw.RAMBytes, Backend: hw.Backend, State: management.StateIdle,
 	}
+	m.report.NoHubModels = m.noHub
 	m.store = storeFor(dir)
 	m.store.register(m)
 	m.startWatch()
@@ -274,6 +280,10 @@ func (m *ModelManager) execute(ctx context.Context, p management.Plan) {
 	}()
 	if p.Action == "stop" {
 		m.update(p.Generation, stateUpdate{State: management.StateStopped})
+		return
+	}
+	if p.Model.Hub && m.noHub {
+		m.update(p.Generation, stateUpdate{State: management.StateError, Error: management.ErrHubModelsDisabled})
 		return
 	}
 	if !catalog.ValidModel(p.Model) || p.Model.ID != m.alias {

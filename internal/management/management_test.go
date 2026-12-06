@@ -42,6 +42,7 @@ func TestValidStateAndError(t *testing.T) {
 		ErrModelLoadFailed,
 		ErrExternalEngineRunning,
 		ErrInvalidModel,
+		ErrHubModelsDisabled,
 		ErrModelNotDownloaded,
 		ErrRuntimeUnsupported,
 		ErrRuntimeDownloadFailed,

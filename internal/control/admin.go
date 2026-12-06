@@ -234,8 +234,8 @@ func (s *Service) action(w http.ResponseWriter, r *http.Request) {
 		p.GPU = "auto"
 	}
 	if in.Action != "stop" {
-		if _, ok := catalog.Lookup(n.Model); !ok {
-			respond(w, 409, map[string]string{"error": "model_not_in_catalog"})
+		if code := s.modelRefusal(n); code != "" {
+			respond(w, 409, map[string]string{"error": code})
 			return
 		}
 		m, status, code := s.pinModel(r.Context(), n, in.Approve)

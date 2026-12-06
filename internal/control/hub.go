@@ -6,11 +6,14 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
 	"localaiserver/internal/catalog"
+	"localaiserver/internal/config"
 	"localaiserver/internal/event"
+	"localaiserver/internal/store"
 )
 
 // loadHub restores the approved open-library entries into the catalog; an unreadable entry is skipped, not trusted.
@@ -28,7 +31,9 @@ func (s *Service) loadHub(ctx context.Context) error {
 		}
 		profiles = append(profiles, p)
 	}
-	catalog.SetHub(profiles)
+	for _, alias := range catalog.SetHub(profiles) {
+		slog.Warn("Modellbibliothek: Eintrag kollidiert mit einem anderen Modell oder ist unvollständig, übersprungen", "alias", alias)
+	}
 	return nil
 }
 
@@ -38,6 +43,8 @@ type hubRequest struct {
 	// Approve confirms the SHA-256 shown by the resolve step; Commit pins the revision that was shown.
 	Commit  string `json:"commit"`
 	Approve string `json:"approve_sha256"`
+	// AcceptUnknownLicense confirms a model whose repository names no licence.
+	AcceptUnknownLicense bool `json:"accept_unknown_license"`
 }
 
 // hubResolve looks up a library reference at Hugging Face and shows what would be installed; it changes nothing.
@@ -70,12 +77,23 @@ func (s *Service) hubApprove(w http.ResponseWriter, r *http.Request) {
 		respond(w, 409, map[string]string{"error": "hub_approval_required"})
 		return
 	}
+	if c.Profile.License == catalog.LicenseUnknown && !in.AcceptUnknownLicense {
+		respond(w, 409, map[string]string{"error": "hub_license_unconfirmed"})
+		return
+	}
+	// Two approvals of one alias must not interleave between the check, the database and the catalog.
+	s.hubMu.Lock()
+	defer s.hubMu.Unlock()
 	if _, err := catalog.CheckHub(c.Profile); err != nil {
 		respond(w, 409, map[string]string{"error": err.Error()})
 		return
 	}
 	profile, _ := json.Marshal(c.Profile)
-	if s.store.AddHubModel(ctx, c.Model, string(profile)) != nil {
+	switch err := s.store.AddHubModel(ctx, c.Model, string(profile)); {
+	case errors.Is(err, store.ErrHubAliasTaken):
+		respond(w, 409, map[string]string{"error": "hub_alias_taken"})
+		return
+	case err != nil:
 		deny(w, 503)
 		return
 	}
@@ -88,6 +106,63 @@ func (s *Service) hubApprove(w http.ResponseWriter, r *http.Request) {
 		"model.hub_approved", c.Model.ID, c.Model.Repository+"/"+c.Model.Filename, c.Model.Commit, c.Model.SHA256, "hub", 201
 	_ = s.store.Append(ctx, e)
 	respond(w, 201, c)
+}
+
+// hubRemove takes a library model out of the catalog, but only while no server, plan or pending slot grant uses it.
+func (s *Service) hubRemove(w http.ResponseWriter, r *http.Request) {
+	alias := r.PathValue("alias")
+	ctx := r.Context()
+	s.hubMu.Lock()
+	defer s.hubMu.Unlock()
+	if p, ok := catalog.Lookup(alias); !ok || p.Source != catalog.HubSource {
+		respond(w, 404, map[string]string{"error": "hub_model_not_found"})
+		return
+	}
+	users, err := s.hubModelUsers(ctx, alias)
+	switch {
+	case err != nil:
+		deny(w, 503)
+		return
+	case len(users) > 0:
+		respond(w, 409, map[string]any{"error": "hub_model_in_use", "used_by": users})
+		return
+	}
+	if _, err = s.store.RemoveHubModel(ctx, alias); err != nil {
+		deny(w, 503)
+		return
+	}
+	catalog.RemoveHub(alias)
+	e := event.FromContext(ctx)
+	e.Type, e.Model, e.Outcome, e.Status = "model.hub_removed", alias, "hub", 200
+	_ = s.store.Append(ctx, e)
+	respond(w, 200, map[string]string{"removed": alias})
+}
+
+// hubModelUsers lists the servers whose model, plan or pending slot grant is alias.
+func (s *Service) hubModelUsers(ctx context.Context, alias string) ([]string, error) {
+	devices, err := s.store.Devices(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var users []string
+	for _, d := range devices {
+		if d.Revoked {
+			continue
+		}
+		if plan, _ := s.store.Plan(ctx, d.Node.ID); d.Node.Model == alias || plan != nil && plan.Model.ID == alias {
+			users = append(users, d.Node.ID)
+		}
+	}
+	grants, err := s.store.SlotGrants(ctx)
+	if err != nil {
+		return nil, err
+	}
+	for _, g := range grants {
+		if g.Model == alias && !slices.Contains(users, g.NodeID) {
+			users = append(users, g.NodeID)
+		}
+	}
+	return users, nil
 }
 
 // resolveHub parses and resolves the request; it has answered the caller itself when ok is false.
@@ -114,4 +189,19 @@ func (s *Service) resolveHub(ctx context.Context, w http.ResponseWriter, in hubR
 		return c, true
 	}
 	return c, false
+}
+
+// modelRefusal names why node n cannot run its catalog model ("" = it can): the model is unknown, or it belongs to the
+// open library and the agent has switched those off.
+func (s *Service) modelRefusal(n config.Node) string {
+	p, ok := catalog.Lookup(n.Model)
+	if !ok {
+		return "model_not_in_catalog"
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if p.Source == catalog.HubSource && s.reports[n.ID].NoHubModels {
+		return "hub_models_disabled"
+	}
+	return ""
 }

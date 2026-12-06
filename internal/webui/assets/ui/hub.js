@@ -9,6 +9,23 @@ KB.register("hub", (ctx) => {
     if (text) e.textContent = text;
     return Object.assign(e, attrs);
   };
+  // Removes an approved library model after confirmation; onRemoved runs afterwards, errors go to onError.
+  ctx.hubRemoveButton = (profile, onRemoved, onError) => {
+    const b = el("button", "Aus Bibliothek entfernen", { type: "button", className: "secondary" });
+    b.addEventListener("click", async () => {
+      if (!confirm(profile.name + " aus der Bibliothek entfernen? Heruntergeladene Dateien auf den Servern bleiben bis zur Aufräumung liegen.")) return;
+      b.disabled = true;
+      try {
+        await adminRequest("/admin/hub/" + encodeURIComponent(profile.alias), undefined, "DELETE");
+        onRemoved();
+      } catch (e) {
+        const users = e.data?.used_by;
+        onError(users ? e.message + " (" + users.join(", ") + ")" : e.message);
+        b.disabled = false;
+      }
+    });
+    return b;
+  };
   ctx.hubForm = (onApproved) => {
     const box = el("details", "", { className: "hub-form" });
     box.append(el("summary", "Modell von Hugging Face"));
@@ -69,7 +86,14 @@ KB.register("hub", (ctx) => {
       const label = el("label", " Ich habe Repository, Datei und Prüfsumme geprüft und gebe dieses Modell frei.");
       label.prepend(ok);
       const approve = el("button", "Freigeben", { type: "button", disabled: true });
-      ok.addEventListener("change", () => (approve.disabled = !ok.checked));
+      // An unknown licence needs its own confirmation, so it is not approved by the checkbox above by accident.
+      const unknown = p.license === "unbekannt";
+      const licenseOk = el("input", "", { type: "checkbox" });
+      const licenseLabel = el("label", " Die Lizenz ist unbekannt. Ich habe sie selbst geprüft und übernehme die Verantwortung.");
+      licenseLabel.prepend(licenseOk);
+      const ready = () => (approve.disabled = !ok.checked || (unknown && !licenseOk.checked));
+      ok.addEventListener("change", ready);
+      licenseOk.addEventListener("change", ready);
       approve.addEventListener("click", async () => {
         approve.disabled = true;
         try {
@@ -78,6 +102,7 @@ KB.register("hub", (ctx) => {
             file: m.filename,
             commit: m.commit,
             approve_sha256: m.sha256,
+            accept_unknown_license: unknown && licenseOk.checked,
           });
           say("Freigegeben: " + m.id);
           onApproved(m.id);
@@ -85,7 +110,7 @@ KB.register("hub", (ctx) => {
           say(e.message);
         }
       });
-      out.replaceChildren(dl, warn, label, approve);
+      out.replaceChildren(dl, warn, label, ...(unknown ? [licenseLabel] : []), approve);
     }
     look.addEventListener("click", () => void lookup());
     box.append(ref, file, look, out);

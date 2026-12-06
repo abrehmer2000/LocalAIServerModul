@@ -57,6 +57,7 @@
       engine: $("engine").value.trim(),
       models: $("models").value.trim(),
       existing_model: $("existing-model").value.trim(),
+      no_hub_models: !$("hub-models").checked,
     };
   }
   function show(next) {
@@ -90,6 +91,7 @@
       ["existing-model", "existing_model"],
     ])
       $(id).value = s[key] || "";
+    $("hub-models").checked = !s.no_hub_models;
     $("runtime-note").textContent = runtimeText({
       mode: s.binary ? "manual" : "",
     });

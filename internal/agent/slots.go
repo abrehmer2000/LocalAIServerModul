@@ -304,6 +304,8 @@ type SlotHost struct {
 	engine string
 	binary string
 	models string
+	// NoHub makes every slot refuse models of the open library; set before StartAll.
+	NoHub  bool
 	mu     sync.Mutex
 	slots  map[int]*Slot
 	ctx    context.Context // lives as long as the agent; slots granted later run under it
@@ -395,7 +397,7 @@ func (h *SlotHost) start(ctx context.Context, s SlotSpec) error {
 	node := st.Identity.Node
 	r.Manager = NewModelManager(h.models, h.binary, engineURL, node.UpstreamModel, node.Capacity,
 		WithRuntimeDir(filepath.Join(h.dir, "runtimes")), WithLedger(h.Ledger, s.Index),
-		WithOnPlanned(func(c MemClaim) { h.rememberPlanned(s.Index, c) }), WithEvictor(h.evictFor(s.Index)))
+		WithOnPlanned(func(c MemClaim) { h.rememberPlanned(s.Index, c) }), WithEvictor(h.evictFor(s.Index)), WithoutHubModels(h.NoHub))
 	r.Manager.ExistingModel = s.ExistingModel
 	if s.Index == 0 {
 		h.Ledger.mu.Lock()

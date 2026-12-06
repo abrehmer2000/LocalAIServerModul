@@ -28,6 +28,9 @@ var (
 	licensePattern = regexp.MustCompile(`^[A-Za-z0-9._:+ -]{1,100}$`)
 )
 
+// LicenseUnknown is the licence of a library model whose repository names none; approving it needs explicit confirmation.
+const LicenseUnknown = "unbekannt"
+
 // HubRef is a parsed library reference: a repository plus a quantization or an exact file name.
 type HubRef struct {
 	Repo  string
@@ -126,6 +129,8 @@ func ResolveHub(ctx context.Context, client *http.Client, base string, ref HubRe
 	switch {
 	case status == http.StatusNotFound:
 		return HubCandidate{}, errors.New("hub_not_found")
+	case status == http.StatusUnauthorized || status == http.StatusForbidden:
+		return HubCandidate{}, errors.New("hub_private") // Hugging Face answers 401 for private and for unknown repositories
 	case err != nil:
 		return HubCandidate{}, err
 	case meta.Gated != nil && meta.Gated != false:
@@ -139,6 +144,9 @@ func ResolveHub(ctx context.Context, client *http.Client, base string, ref HubRe
 			names = append(names, f.Filename)
 		}
 	}
+	if ref.Quant == "" && ref.File == "" {
+		names = preferDefaultQuant(names)
+	}
 	switch {
 	case len(names) == 0:
 		return HubCandidate{}, errors.New("hub_no_match")
@@ -147,6 +155,20 @@ func ResolveHub(ctx context.Context, client *http.Client, base string, ref HubRe
 		return HubCandidate{}, &HubAmbiguousError{Files: names}
 	}
 	return hubCandidate(ref, meta, names[0])
+}
+
+// defaultQuant is what Ollama pulls for a reference without ":<quant>" when the repository has it.
+const defaultQuant = "Q4_K_M"
+
+// preferDefaultQuant narrows several files to those of the default quantization, if there are any.
+func preferDefaultQuant(names []string) []string {
+	if len(names) < 2 {
+		return names
+	}
+	if q := slices.DeleteFunc(slices.Clone(names), func(n string) bool { return !matchesQuant(n, defaultQuant) }); len(q) > 0 {
+		return q
+	}
+	return names
 }
 
 // hubSelected reports whether file is a candidate for ref: an exact name, else the quantization token, else any file.
@@ -170,8 +192,12 @@ func hubCandidate(ref HubRef, meta hubMeta, file string) (HubCandidate, error) {
 			}
 		}
 	}
+	// The quantization comes from the file: a named quant that the chosen file does not carry would label the wrong model.
 	quant := ref.Quant
-	if quant == "" {
+	switch {
+	case quant != "" && !matchesQuant(file, quant):
+		return HubCandidate{}, errors.New("hub_quant_mismatch")
+	case quant == "":
 		quant = hubFileQuant(file)
 	}
 	if quant == "" {
@@ -208,7 +234,7 @@ func hubLicense(meta hubMeta) string {
 			return l
 		}
 	}
-	return "unbekannt"
+	return LicenseUnknown
 }
 
 // validHubModel checks a library model. p/ok is the local catalog entry, if any: it must be the same artifact.
@@ -257,14 +283,29 @@ func checkHub(p Profile) (bool, error) {
 	return false, nil
 }
 
+// RemoveHub deletes an open-library entry from the catalog; it reports whether the alias was one.
+func RemoveHub(alias string) bool {
+	mu.Lock()
+	defer mu.Unlock()
+	n := len(hub)
+	hub = slices.DeleteFunc(hub, func(p Profile) bool { return p.Alias == alias })
+	return len(hub) != n
+}
+
 // SetHub replaces the open-library entries (the control plane restores them from its database at start).
-func SetHub(in []Profile) {
+// It returns the aliases it could not take over (alias taken by a built-in entry, or incomplete).
+func SetHub(in []Profile) (skipped []string) {
 	mu.Lock()
 	defer mu.Unlock()
 	hub = nil
 	for _, p := range in {
-		if exists, err := checkHub(p); err == nil && !exists {
+		exists, err := checkHub(p)
+		switch {
+		case err != nil:
+			skipped = append(skipped, p.Alias)
+		case !exists:
 			hub = append(hub, p)
 		}
 	}
+	return skipped
 }

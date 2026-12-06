@@ -517,7 +517,9 @@ KB.register("nodes", (ctx) => {
     }
     const select = document.createElement("select");
     select.setAttribute("aria-label", "Modell für " + parent.id);
-    const catalog = (data.catalog || []).filter((p) => !p.embedding);
+    // A server that switched off the open library is not offered its models.
+    const noHub = Boolean(parent.report?.no_hub_models);
+    const catalog = (data.catalog || []).filter((p) => !p.embedding && !(noHub && p.source === "huggingface"));
     for (const p of catalog) {
       const option = document.createElement("option");
       option.value = p.alias;
@@ -539,6 +541,16 @@ KB.register("nodes", (ctx) => {
       hint.textContent = modelSizeHint(p, ledger);
       addForms.set(parent.id, { open: form.open, model: select.value, path: path.value });
     };
+    const removeSlot = document.createElement("span");
+    const syncRemove = () => {
+      const p = ctx.catalogProfile(select.value);
+      removeSlot.replaceChildren(
+        ...(p?.source === "huggingface"
+          ? [ctx.hubRemoveButton(p, () => void load(), (text) => (note.textContent = text))]
+          : []),
+      );
+    };
+    select.addEventListener("change", syncRemove);
     select.addEventListener("change", sync);
     path.addEventListener("input", sync);
     sync();
@@ -575,7 +587,8 @@ KB.register("nodes", (ctx) => {
       addForms.set(parent.id, { open: true, model: alias, path: path.value });
       void load();
     });
-    form.append(select, path, hint, demand.el, add, note, hub);
+    syncRemove();
+    form.append(select, removeSlot, path, hint, demand.el, add, note, hub);
     return form;
   }
   function renderDevices(data) {
