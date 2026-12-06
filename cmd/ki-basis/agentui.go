@@ -52,11 +52,13 @@ func (a *localAgent) start() error {
 		return nil
 	}
 	host := agent.NewSlotHost(a.dir, a.settings.Engine, a.settings.Binary, a.settings.Models)
-	specs := []agent.SlotSpec{{Index: 0, ExistingModel: a.settings.ExistingModel}}
+	specs := []agent.SlotSpec{{Index: 0, ExistingModel: a.settings.ExistingModel, Estimate: host.SavedEstimate(0)}}
 	if host.HasState(embeddingSlot) {
-		specs = append(specs, agent.SlotSpec{
-			Index: embeddingSlot, ExistingModel: a.settings.EmbeddingModel, Estimate: agent.MemClaim{RAM: embeddingRAMReserve},
-		})
+		estimate := host.SavedEstimate(embeddingSlot)
+		if estimate == (agent.MemClaim{}) {
+			estimate = agent.MemClaim{RAM: embeddingRAMReserve}
+		}
+		specs = append(specs, agent.SlotSpec{Index: embeddingSlot, ExistingModel: a.settings.EmbeddingModel, Estimate: estimate})
 	}
 	specs = append(specs, host.SavedSlots()...)
 	if err := host.StartAll(a.ctx, specs); err != nil {

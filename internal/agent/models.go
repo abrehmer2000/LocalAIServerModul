@@ -173,6 +173,12 @@ func (m *ModelManager) update(gen string, u stateUpdate) {
 	}
 	m.report.State = u.State
 	m.report.Error = u.Error
+	switch u.State {
+	case management.StateError, management.StateStopped, management.StateDownloaded, management.StateIdle:
+		if m.ledger != nil {
+			m.ledger.Release(m.slot) // a slot that does not run holds no memory
+		}
+	}
 	m.report.Downloaded = u.Downloaded
 	m.report.Total = u.Total
 	m.report.SHA256 = u.SHA256

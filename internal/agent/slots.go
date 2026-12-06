@@ -48,12 +48,15 @@ type MemClaim struct{ RAM, VRAM uint64 }
 type MemoryLedger struct {
 	mu    sync.Mutex
 	slots map[int]*ledgerEntry
+	// changed is closed (and replaced) whenever claims are given back, so slots waiting for memory plan again.
+	changed chan struct{}
+	// mainReport tells the state of slot 0; set by the slot host.
+	mainReport func() management.Report
 }
 
 type ledgerEntry struct {
 	estimate, planned MemClaim
 	hasPlanned        bool
-	everPlanned       bool // the slot has planned at least once since it was registered
 }
 
 // entry returns slot k's entry, creating it; l.mu must be held.
@@ -99,34 +102,68 @@ func (l *MemoryLedger) TryPlan(k int, reserved MemClaim, plan func(others MemCla
 	claim, ok := plan(others)
 	if ok {
 		e := l.entry(k)
-		e.planned, e.hasPlanned, e.everPlanned = claim, true, true
+		e.planned, e.hasPlanned = claim, true
 	}
 	return ok
 }
 
-// planPriority is how long slot k > 0 waits for slot 0 to plan first: the main model gets its memory before
-// the others take theirs.
-var planPriority = 2 * time.Minute
-
-// waitForMain blocks a slot other than 0 until slot 0 has planned, it is gone, or planPriority has passed.
-func (l *MemoryLedger) waitForMain(ctx context.Context, k int) {
-	if k == 0 {
-		return
+// Changed returns a channel that is closed the next time memory is given back.
+func (l *MemoryLedger) Changed() <-chan struct{} {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.changed == nil {
+		l.changed = make(chan struct{})
 	}
-	deadline := time.Now().Add(planPriority)
-	for time.Now().Before(deadline) {
-		l.mu.Lock()
-		e := l.slots[0]
-		done := e == nil || e.everPlanned
-		l.mu.Unlock()
-		if done {
-			return
-		}
-		select {
-		case <-ctx.Done():
-			return
-		case <-time.After(200 * time.Millisecond):
-		}
+	return l.changed
+}
+
+// notify wakes the slots waiting for memory; l.mu must be held.
+func (l *MemoryLedger) notify() {
+	if l.changed != nil {
+		close(l.changed)
+		l.changed = nil
+	}
+}
+
+// waitChange blocks until memory was given back, d has passed (the safety net) or ctx ended; false = ctx ended.
+func (l *MemoryLedger) waitChange(ctx context.Context, d time.Duration) bool {
+	changed := l.Changed()
+	timer := time.NewTimer(d)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return false
+	case <-changed:
+	case <-timer.C:
+	}
+	return true
+}
+
+// mainBusy reports whether slot 0 still has to get its memory: it prepares its model (download, copy, check) or
+// starts without a claim yet, or it waits for memory itself. A slot without model, running, stopped or failed does not.
+func (l *MemoryLedger) mainBusy() bool {
+	l.mu.Lock()
+	report := l.mainReport
+	e := l.slots[0]
+	planned := e != nil && e.hasPlanned
+	l.mu.Unlock()
+	if report == nil {
+		return false
+	}
+	r := report()
+	switch r.State {
+	case management.StateDownloading, management.StateVerifying, management.StateCopying, management.StateStarting:
+		return !planned
+	case management.StateError:
+		return r.Error == management.ErrInsufficientMemorySlot
+	}
+	return false
+}
+
+// waitForMain blocks a slot other than 0 while slot 0 has not got its memory yet, so the main model is never
+// pushed out by a slot that happens to be ready earlier.
+func (l *MemoryLedger) waitForMain(ctx context.Context, k int) {
+	for k != 0 && l.mainBusy() && l.waitChange(ctx, 500*time.Millisecond) {
 	}
 }
 
@@ -137,20 +174,24 @@ func (e *ledgerEntry) claim() MemClaim {
 	return e.estimate
 }
 
-// Release drops the planned claim (engine stopped); the slot falls back to its estimate.
+// Release drops every claim of slot k (stopped or failed): such a slot holds no memory, not even its estimate.
 func (l *MemoryLedger) Release(k int) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	if e := l.slots[k]; e != nil {
-		e.hasPlanned = false
+	if e := l.slots[k]; e != nil && (e.hasPlanned || e.estimate != MemClaim{}) {
+		e.hasPlanned, e.estimate = false, MemClaim{}
+		l.notify()
 	}
 }
 
 // Remove forgets slot k entirely.
 func (l *MemoryLedger) Remove(k int) {
 	l.mu.Lock()
-	delete(l.slots, k)
-	l.mu.Unlock()
+	defer l.mu.Unlock()
+	if e := l.slots[k]; e != nil {
+		delete(l.slots, k)
+		l.notify()
+	}
 }
 
 // Report is the split of the machine's memory between the slots; hw is what the machine has in total.
@@ -343,6 +384,11 @@ func (h *SlotHost) start(ctx context.Context, s SlotSpec) error {
 		WithRuntimeDir(filepath.Join(h.dir, "runtimes")), WithLedger(h.Ledger, s.Index),
 		WithOnPlanned(func(c MemClaim) { h.rememberPlanned(s.Index, c) }))
 	r.Manager.ExistingModel = s.ExistingModel
+	if s.Index == 0 {
+		h.Ledger.mu.Lock()
+		h.Ledger.mainReport = r.Manager.Report
+		h.Ledger.mu.Unlock()
+	}
 	work, cancel := context.WithCancel(ctx)
 	slot := &Slot{Index: s.Index, Runner: r, cancel: cancel, done: make(chan struct{})}
 	h.mu.Lock()

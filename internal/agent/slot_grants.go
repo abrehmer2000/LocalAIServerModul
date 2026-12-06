@@ -59,6 +59,9 @@ func (h *SlotHost) loadMeta(k int) slotMeta {
 	return m
 }
 
+// SavedEstimate is the memory slot k took last time (zero when unknown), to be registered at startup.
+func (h *SlotHost) SavedEstimate(k int) MemClaim { return h.loadMeta(k).Planned }
+
 // SavedSlots lists the granted slots (2 and up) that were enrolled in an earlier run and must start again.
 func (h *SlotHost) SavedSlots() []SlotSpec {
 	var specs []SlotSpec
@@ -182,11 +185,8 @@ func (h *SlotHost) hostContext() context.Context {
 	return h.ctx
 }
 
-// rememberPlanned stores what granted slot k took, so that after a restart the other slots count with it at once.
+// rememberPlanned stores what slot k took, so that after a restart the other slots count with it at once.
 func (h *SlotHost) rememberPlanned(k int, c MemClaim) {
-	if k < 2 {
-		return
-	}
 	if m := h.loadMeta(k); m.Planned != c {
 		m.Planned = c
 		_ = h.saveMeta(k, m) // best effort: without it the slot just starts without an estimate

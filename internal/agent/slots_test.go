@@ -141,6 +141,9 @@ func TestMainSlotPlansBeforeOthers(t *testing.T) {
 	l := &MemoryLedger{}
 	l.Register(0, MemClaim{})
 	l.Register(2, MemClaim{})
+	state := management.StateDownloading
+	var mu sync.Mutex
+	l.mainReport = func() management.Report { mu.Lock(); defer mu.Unlock(); return management.Report{State: state} }
 	released := make(chan struct{})
 	go func() {
 		l.waitForMain(context.Background(), 2)
@@ -148,14 +151,122 @@ func TestMainSlotPlansBeforeOthers(t *testing.T) {
 	}()
 	select {
 	case <-released:
-		t.Fatal("slot 2 planned before slot 0")
+		t.Fatal("slot 2 planned while slot 0 still downloads")
 	case <-time.After(300 * time.Millisecond):
 	}
-	l.TryPlan(0, MemClaim{}, func(MemClaim) (MemClaim, bool) { return MemClaim{RAM: 1}, true })
+	mu.Lock()
+	state = management.StateError // the download failed: nothing left to wait for
+	mu.Unlock()
 	select {
 	case <-released:
 	case <-time.After(3 * time.Second):
-		t.Fatal("slot 2 still waiting after slot 0 planned")
+		t.Fatal("slot 2 still waiting after slot 0 failed")
+	}
+}
+
+// TestSlowMainDownloadKeepsItsMemory: slot 2 is ready long before slot 0 has downloaded; it must not take the memory
+// slot 0 needs, however long the download takes.
+func TestSlowMainDownloadKeepsItsMemory(t *testing.T) {
+	l := &MemoryLedger{}
+	base := freeEngineURL(t)
+	main, second := slotManager(t, base, 0, l), slotManager(t, base, 2, l)
+	l.Register(0, MemClaim{})
+	l.Register(2, MemClaim{})
+	main.report.State = management.StateDownloading
+	l.mainReport = main.Report
+	second.report.Generation = "2"
+	p := management.Plan{Generation: "2", Action: "start", Model: management.Model{Size: 9 * testGiB}}
+	result := make(chan bool, 1)
+	go func() {
+		run, _, ok := second.beginRunWaiting(context.Background(), p, "", engine.Overrides{ForceCPU: true})
+		if ok {
+			run.cancel()
+		}
+		result <- ok
+	}()
+	select {
+	case <-result:
+		t.Fatal("slot 2 planned while slot 0 was still downloading")
+	case <-time.After(1200 * time.Millisecond):
+	}
+	main.mu.Lock()
+	main.report.State = management.StateStarting
+	main.mu.Unlock()
+	if !beginSlot(main, "1", 9*testGiB) {
+		t.Fatal("main model did not get its memory")
+	}
+	waitFor(t, func() bool { return second.shortOfMemory("2") }) // refused next to the main model, now waiting
+	select {
+	case <-result:
+		t.Fatal("slot 2 started next to the main model on 16 GiB")
+	default:
+	}
+	main.update("1", stateUpdate{State: management.StateStopped}) // the main model stops and gives its memory back
+	if !<-result {
+		t.Fatal("slot 2 did not start after the main model gave its memory back")
+	}
+}
+
+// TestWaitingSlotStartsWhenMemoryReturns: slot 3 found no memory next to slot 2; when slot 2 is revoked it plans again
+// by itself.
+func TestWaitingSlotStartsWhenMemoryReturns(t *testing.T) {
+	l := &MemoryLedger{}
+	base := freeEngineURL(t)
+	holder, waiter := slotManager(t, base, 2, l), slotManager(t, base, 3, l)
+	l.Register(2, MemClaim{})
+	l.Register(3, MemClaim{})
+	if !beginSlot(holder, "1", 9*testGiB) {
+		t.Fatal("slot 2 must fit")
+	}
+	waiter.report.Generation = "3"
+	p := management.Plan{Generation: "3", Action: "start", Model: management.Model{Size: 9 * testGiB}}
+	result := make(chan bool, 1)
+	go func() {
+		run, _, ok := waiter.beginRunWaiting(context.Background(), p, "", engine.Overrides{ForceCPU: true})
+		if ok {
+			run.cancel()
+		}
+		result <- ok
+	}()
+	waitFor(t, func() bool { return waiter.shortOfMemory("3") })
+	start := time.Now()
+	l.Remove(2) // revoked
+	if !<-result {
+		t.Fatal("slot 3 gave up")
+	}
+	if time.Since(start) > memoryRetryMin/2 {
+		t.Fatal("slot 3 waited for its timer instead of the notification")
+	}
+	if got := waiter.Report(); got.State != management.StateStarting || got.Error != "" {
+		t.Fatalf("report after retry = %s/%q", got.State, got.Error)
+	}
+}
+
+// TestStoppedSlotHoldsNothingAfterRestart: the persisted claim is only the start-time estimate; once the slot is
+// stopped or failed it reserves nothing, as before a restart.
+func TestStoppedSlotHoldsNothingAfterRestart(t *testing.T) {
+	dir := t.TempDir()
+	h := NewSlotHost(dir, "http://127.0.0.1:1", "", "")
+	for _, k := range []int{0, 1, 2} {
+		if err := os.MkdirAll(filepath.Dir(SlotStatePath(dir, k)), 0700); err != nil {
+			t.Fatal(err)
+		}
+		h.rememberPlanned(k, MemClaim{RAM: uint64(k+1) * testGiB})
+	}
+	restarted := NewSlotHost(dir, "http://127.0.0.1:1", "", "")
+	for _, k := range []int{0, 1, 2} {
+		est := restarted.SavedEstimate(k)
+		if est.RAM != uint64(k+1)*testGiB {
+			t.Fatalf("slot %d estimate = %+v", k, est)
+		}
+		restarted.Ledger.Register(k, est)
+	}
+	if got := restarted.Ledger.Others(-1).RAM; got != 6*testGiB {
+		t.Fatalf("estimates hold %d before the slots planned", got)
+	}
+	restarted.Ledger.Release(2) // slot 2 is stopped by the central
+	if got := restarted.Ledger.Others(0).RAM; got != 2*testGiB {
+		t.Fatalf("stopped slot still holds memory: %d", got)
 	}
 }
 

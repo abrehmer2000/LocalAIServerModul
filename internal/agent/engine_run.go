@@ -31,7 +31,7 @@ func (m *ModelManager) startEngine(ctx context.Context, p management.Plan, path 
 	}
 	code := ""
 	for ctx.Err() == nil {
-		run, runCtx, ok := m.beginRun(ctx, p, path, overrides)
+		run, runCtx, ok := m.beginRunWaiting(ctx, p, path, overrides)
 		if !ok {
 			return
 		}
@@ -108,6 +108,37 @@ func (m *ModelManager) planInstances(
 	return profs, claim, fit
 }
 
+// Pauses between two planning attempts of a slot that found no memory; memory given back wakes it earlier.
+const (
+	memoryRetryMin = 5 * time.Second
+	memoryRetryMax = time.Minute
+)
+
+// beginRunWaiting is beginRun, but a slot that does not fit next to the other models keeps its error visible and
+// plans again whenever another slot gave memory back, so nobody has to restart it.
+func (m *ModelManager) beginRunWaiting(
+	ctx context.Context, p management.Plan, path string, overrides engine.Overrides,
+) (*engineRun, context.Context, bool) {
+	wait, retried := memoryRetryMin, false
+	for {
+		run, runCtx, ok := m.beginRun(ctx, p, path, overrides)
+		if ok && retried {
+			m.updateStarting(p) // the memory error is over
+		}
+		if ok || m.ledger == nil || !m.shortOfMemory(p.Generation) || !m.ledger.waitChange(ctx, wait) {
+			return run, runCtx, ok
+		}
+		wait, retried = min(2*wait, memoryRetryMax), true
+	}
+}
+
+// shortOfMemory reports whether the last planning of generation gen failed for lack of memory.
+func (m *ModelManager) shortOfMemory(gen string) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.report.Generation == gen && m.report.Error == management.ErrInsufficientMemorySlot
+}
+
 // beginRun plans the instances from the current hardware, checks their ports and publishes the run.
 // It returns false when the run must not start (cancelled or a foreign engine owns a port).
 func (m *ModelManager) beginRun(
@@ -115,7 +146,9 @@ func (m *ModelManager) beginRun(
 ) (*engineRun, context.Context, bool) {
 	profs, claim, fit := m.planInstances(ctx, p, overrides)
 	if !fit {
-		m.update(p.Generation, stateUpdate{State: management.StateError, Error: management.ErrInsufficientMemorySlot})
+		if ctx.Err() == nil {
+			m.update(p.Generation, stateUpdate{State: management.StateError, Error: management.ErrInsufficientMemorySlot})
+		}
 		return nil, nil, false
 	}
 	if m.onPlanned != nil {
