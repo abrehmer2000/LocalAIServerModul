@@ -195,66 +195,78 @@ func (s *Service) enroll(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Disposition", `attachment; filename="connection.json"`)
 	respond(w, 201, Bundle{1, in.Gateway, string(s.authority.PEM), token, expiry.UTC().Format(time.RFC3339), n.ID})
 }
+
+// actionRequest is the body of a model action: what the dashboard sends and what deploy builds.
+type actionRequest struct {
+	Action string `json:"action"`
+	GPU    string `json:"gpu"`
+	Slots  int    `json:"slots"`
+	Ctx    int    `json:"ctx_per_slot"`
+	// OnDemand loads the model with the first request and unloads it after IdleSeconds (0 = default) without requests.
+	// Left out, both keep what the node's plan has; a node without plan loads on demand from slot 1 on.
+	OnDemand    *bool `json:"on_demand"`
+	IdleSeconds *int  `json:"idle_seconds"`
+	// Approve is the SHA-256 of an agent-supplied local file the operator confirms in the GUI.
+	Approve string `json:"approve_sha256"`
+}
+
 func (s *Service) action(w http.ResponseWriter, r *http.Request) {
-	var in struct {
-		Action string `json:"action"`
-		GPU    string `json:"gpu"`
-		Slots  int    `json:"slots"`
-		Ctx    int    `json:"ctx_per_slot"`
-		// OnDemand loads the model with the first request and unloads it after IdleSeconds (0 = default) without requests.
-		// Left out, both keep what the node's plan has; a node without plan loads on demand from slot 1 on.
-		OnDemand    *bool `json:"on_demand"`
-		IdleSeconds *int  `json:"idle_seconds"`
-		// Approve is the SHA-256 of an agent-supplied local file the operator confirms in the GUI.
-		Approve string `json:"approve_sha256"`
-	}
+	var in actionRequest
 	if decode(w, r, &in) != nil || !validAction(in.Action, in.GPU, in.Slots, in.Ctx) ||
 		in.IdleSeconds != nil && !validIdle(*in.IdleSeconds) {
 		deny(w, 400)
 		return
 	}
-	id := r.PathValue("id")
 	devices, err := s.store.Devices(r.Context())
 	if err != nil {
 		deny(w, 503)
 		return
 	}
-	n := activeNode(devices, id)
+	n := activeNode(devices, r.PathValue("id"))
 	if n.ID == "" {
 		deny(w, 404)
 		return
 	}
+	status, body := s.applyAction(r.Context(), n, in)
+	respond(w, status, body)
+}
+
+// rejected is the body of a bare deny.
+var rejected = map[string]string{"error": "control request rejected"}
+
+// applyAction stores the plan for node n; the dashboard's action and deploy both end here.
+func (s *Service) applyAction(ctx context.Context, n config.Node, in actionRequest) (int, any) {
 	if n.Connection != "outbound" {
-		respond(w, 409, map[string]string{"error": "outbound_agent_required"})
-		return
+		return 409, map[string]string{"error": "outbound_agent_required"}
+	}
+	if p, ok := catalog.Lookup(n.Model); ok && p.Source == catalog.HubSource && in.Action != "stop" {
+		// A library model must not be removed between this check and the stored plan (hubRemove looks at the plans).
+		s.hubMu.Lock()
+		defer s.hubMu.Unlock()
 	}
 	p := management.Plan{Generation: randomID("op_"), Action: in.Action, GPU: in.GPU, Slots: in.Slots, CtxPerSlot: in.Ctx}
-	p.OnDemand, p.IdleSeconds = s.demandChoice(r.Context(), n, in.OnDemand, in.IdleSeconds)
+	p.OnDemand, p.IdleSeconds = s.demandChoice(ctx, n, in.OnDemand, in.IdleSeconds)
 	if p.GPU == "" {
 		p.GPU = "auto"
 	}
 	if in.Action != "stop" {
 		if code := s.modelRefusal(n); code != "" {
-			respond(w, 409, map[string]string{"error": code})
-			return
+			return 409, map[string]string{"error": code}
 		}
-		m, status, code := s.pinModel(r.Context(), n, in.Approve)
-		if status != 0 {
-			if code == "" {
-				deny(w, status)
-			} else {
-				respond(w, status, map[string]string{"error": code})
-			}
-			return
+		m, status, code := s.pinModel(ctx, n, in.Approve)
+		switch {
+		case status != 0 && code == "":
+			return status, rejected
+		case status != 0:
+			return status, map[string]string{"error": code}
 		}
 		p.Model = m
 	}
-	e := event.FromContext(r.Context())
-	if s.store.SetPlan(r.Context(), id, p, e.Actor, e.KeyID, e.UserID) != nil {
-		deny(w, 503)
-		return
+	e := event.FromContext(ctx)
+	if s.store.SetPlan(ctx, n.ID, p, e.Actor, e.KeyID, e.UserID) != nil {
+		return 503, rejected
 	}
-	respond(w, 202, p)
+	return 202, p
 }
 
 // demandChoice is the on-demand setting of a new plan: the request's value, else the node's current plan, else the

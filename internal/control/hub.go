@@ -114,7 +114,8 @@ func (s *Service) hubRemove(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	s.hubMu.Lock()
 	defer s.hubMu.Unlock()
-	if p, ok := catalog.Lookup(alias); !ok || p.Source != catalog.HubSource {
+	p, inCatalog := catalog.Lookup(alias)
+	if inCatalog && p.Source != catalog.HubSource {
 		respond(w, 404, map[string]string{"error": "hub_model_not_found"})
 		return
 	}
@@ -127,8 +128,14 @@ func (s *Service) hubRemove(w http.ResponseWriter, r *http.Request) {
 		respond(w, 409, map[string]any{"error": "hub_model_in_use", "used_by": users})
 		return
 	}
-	if _, err = s.store.RemoveHubModel(ctx, alias); err != nil {
+	// An entry skipped at start exists only in the database; it must stay removable or it blocks its alias for good.
+	existed, err := s.store.RemoveHubModel(ctx, alias)
+	switch {
+	case err != nil:
 		deny(w, 503)
+		return
+	case !existed && !inCatalog:
+		respond(w, 404, map[string]string{"error": "hub_model_not_found"})
 		return
 	}
 	catalog.RemoveHub(alias)

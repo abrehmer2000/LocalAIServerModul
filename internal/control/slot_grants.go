@@ -58,41 +58,48 @@ func (s *Service) addSlotModel(w http.ResponseWriter, r *http.Request) {
 		deny(w, 404)
 		return
 	}
+	status, body := s.addSlot(r.Context(), devices, parent, in)
+	respond(w, status, body)
+}
+
+// addSlot issues the grant for the next free slot of parent; the dashboard's add form and deploy both end here.
+func (s *Service) addSlot(ctx context.Context, devices []store.Device, parent config.Node, in slotRequest) (int, any) {
+	// A library model must not be removed between this check and the stored grant (hubRemove looks at the grants).
+	s.hubMu.Lock()
+	defer s.hubMu.Unlock()
+	if code := slotModelError(in); code != "" {
+		return 400, map[string]string{"error": code}
+	}
+	p, _ := catalog.Lookup(in.Model)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if code := s.slotHostError(parent); code != "" {
-		respond(w, 409, map[string]string{"error": code})
-		return
+		return 409, map[string]string{"error": code}
 	}
-	if p, _ := catalog.Lookup(in.Model); p.Source == catalog.HubSource && s.reports[parent.ID].NoHubModels {
-		respond(w, 409, map[string]string{"error": "hub_models_disabled"})
-		return
+	if p.Source == catalog.HubSource && s.reports[parent.ID].NoHubModels {
+		return 409, map[string]string{"error": "hub_models_disabled"}
 	}
-	slot, err := s.freeSlot(r.Context(), devices, parent.ID)
+	slot, err := s.freeSlot(ctx, devices, parent.ID)
 	if err != nil {
-		deny(w, 503)
-		return
+		return 503, rejected
 	}
 	if slot == 0 {
-		respond(w, 409, map[string]string{"error": "no_free_slot"})
-		return
+		return 409, map[string]string{"error": "no_free_slot"}
 	}
-	g, code := s.issueSlotGrant(r.Context(), parent, slot, in)
+	g, code := s.issueSlotGrant(ctx, parent, slot, in)
 	if code != "" {
-		respond(w, 409, map[string]string{"error": code})
-		return
+		return 409, map[string]string{"error": code}
 	}
 	out := map[string]any{"node_id": g.NodeID, "device_id": parent.ID, "slot": slot, "model": in.Model, "state": "pending"}
 	if in.OnDemand != nil { // stored for the slot's first plan; without a choice the default of that start applies
 		d := store.NodeDemand{OnDemand: *in.OnDemand, IdleSeconds: in.IdleSeconds}
-		if s.store.PutNodeDemand(r.Context(), g.NodeID, d) != nil {
-			s.discardGrant(r.Context(), devices, g, event.FromContext(r.Context()).Actor)
-			deny(w, 503)
-			return
+		if s.store.PutNodeDemand(ctx, g.NodeID, d) != nil {
+			s.discardGrant(ctx, devices, g, event.FromContext(ctx).Actor)
+			return 503, rejected
 		}
 		out["on_demand"], out["idle_seconds"] = d.OnDemand, d.IdleSeconds
 	}
-	respond(w, 202, out)
+	return 202, out
 }
 
 // issueSlotGrant creates the join token and the stored grant for slot of parent; code is "" on success.
@@ -132,20 +139,25 @@ func readSlotRequest(w http.ResponseWriter, r *http.Request) (in slotRequest, ok
 		deny(w, 400)
 		return in, false
 	}
+	if code := slotModelError(in); code != "" {
+		respond(w, 400, map[string]string{"error": code})
+		return in, false
+	}
+	return in, true
+}
+
+// slotModelError names why the model of the request cannot be a slot ("" = it can).
+func slotModelError(in slotRequest) string {
 	p, found := catalog.Lookup(in.Model)
-	code := ""
 	switch {
 	case !found:
-		code = "model_not_in_catalog"
+		return "model_not_in_catalog"
 	case p.Local && in.ExistingModel == "":
-		code = "existing_model_required"
+		return "existing_model_required"
 	case !p.Local && in.ExistingModel != "":
-		code = "existing_model_only_for_local_models"
+		return "existing_model_only_for_local_models"
 	}
-	if code != "" {
-		respond(w, 400, map[string]string{"error": code})
-	}
-	return in, code == ""
+	return ""
 }
 
 // validExistingPath bounds the machine-local file path; the agent checks that it is a usable GGUF.
@@ -253,11 +265,17 @@ func (s *Service) slotGrantViews(ctx context.Context) ([]slotGrantView, error) {
 
 // retrySlotGrant issues the grant again for the same slot and model; the old token and device stop working.
 func (s *Service) retrySlotGrant(w http.ResponseWriter, r *http.Request) {
+	s.hubMu.Lock() // the model must still exist when the grant is issued again (see addSlot)
+	defer s.hubMu.Unlock()
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	g, ok := s.findSlotGrant(r.Context(), r.PathValue("id"))
 	if !ok {
 		deny(w, 404)
+		return
+	}
+	if _, found := catalog.Lookup(g.Model); !found {
+		respond(w, 409, map[string]string{"error": "model_not_in_catalog"})
 		return
 	}
 	devices, err := s.store.Devices(r.Context())

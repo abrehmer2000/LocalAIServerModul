@@ -85,6 +85,10 @@ Jeder Befehl nimmt nur seine eigenen Optionen an (`ls` und `ps` keine `--yes`).
 
 Verbindung: `KI_BASIS_URL` (Standard: `https://127.0.0.1:8443`, sonst Port aus der `config.json`), `KI_BASIS_API_KEY` und `KI_BASIS_CA` (Pfad der CA-Datei, Dashboard „Im Netzwerk freigeben“). Ohne diese Variablen liest der Befehl `access.json` und `pki/ca.crt` aus dem Datenverzeichnis der Zentrale (`--dir` oder `KI_BASIS_DIR`); das gelingt nur mit Administratorrechten (`sudo ki-basis ls`, unter Windows eine Konsole „Als Administrator ausführen“), weil die Dateien dem Dienstbenutzer gehören. Sonst nennt der Befehl, welche Variable zu setzen ist. `KI_BASIS_URL` muss `https://` nutzen; `http://` ist nur für `localhost` erlaubt (mit Warnung), damit der Schlüssel nie im Klartext übers Netz geht. Die TLS-Prüfung gegen die Installations-CA ist nie abschaltbar. `pull` und `rm` brauchen einen Administratorschlüssel.
 
+### Modell in einem Schritt bereitstellen (Admin-API)
+
+`POST /admin/models/{modell}/deploy` (Administratorschlüssel; Body optional: `{"device":"<id>","on_demand":true,"idle_seconds":300}`) bringt ein freigegebenes Katalog-, Bibliotheks- oder lokales Modell auf einen Server. Ohne `device` wird der einzige angemeldete Server genommen, bei mehreren antwortet `409 device_required` mit der Liste. Hat der Server das Modell als Hauptmodell, startet der Aufruf es (`202`, `status: starting`); sonst legt er einen Modellplatz an (`202`, `status: waiting_for_agent`, Standard „bei Bedarf laden“, `409 no_free_slot` ohne freien Platz). Der Aufruf ist wiederholbar: sobald der neue Platz angemeldet ist, startet der nächste Aufruf das Modell; läuft es schon, antwortet er `200` mit `status: ready`. Lokale Modelle brauchen zusätzlich `existing_model` (Dateipfad auf dem Server). `GET /admin/models/{modell}/status` zeigt je Server `state` (`pending`, `downloading`, `verifying`, `starting`, `running`, `standby`, `error`), `downloaded`, `total` und den Fehlercode.
+
 ## Weitere Dokumentation
 
 | Dokument | Inhalt |

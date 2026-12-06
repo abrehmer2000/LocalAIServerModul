@@ -13,6 +13,8 @@ func (s *Service) adminRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /admin/hub/resolve", s.hubResolve)
 	mux.HandleFunc("POST /admin/hub/approve", s.hubApprove)
 	mux.HandleFunc("DELETE /admin/hub/{alias}", s.hubRemove)
+	mux.HandleFunc("POST /admin/models/{alias}/deploy", s.deployModel)
+	mux.HandleFunc("GET /admin/models/{alias}/status", s.modelStatus)
 	mux.HandleFunc("POST /admin/devices/{id}/models", s.addSlotModel)
 	mux.HandleFunc("POST /admin/slot-grants/{id}/retry", s.retrySlotGrant)
 	mux.HandleFunc("POST /admin/slot-grants/{id}/discard", s.discardSlotGrant)

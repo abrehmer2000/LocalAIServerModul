@@ -26,6 +26,42 @@ KB.register("hub", (ctx) => {
     });
     return b;
   };
+  // "Jetzt bereitstellen": the deploy call is repeatable, so it is repeated until the model runs; errors stay readable.
+  function deployButton(alias) {
+    const b = el("button", "Jetzt auf diesem Rechner bereitstellen", { type: "button" });
+    const note = el("small");
+    note.setAttribute("aria-live", "polite");
+    const wrap = el("div");
+    wrap.append(b, note);
+    const states = {
+      pending: "wartet auf den Server",
+      downloading: "wird heruntergeladen",
+      verifying: "wird geprüft",
+      starting: "startet",
+    };
+    b.addEventListener("click", async () => {
+      b.disabled = true;
+      try {
+        for (let i = 0; i < 400; i++) {
+          const d = await adminRequest("/admin/models/" + encodeURIComponent(alias) + "/deploy", {});
+          const s = (await adminRequest("/admin/models/" + encodeURIComponent(alias) + "/status")).servers[0] || {};
+          if (s.state === "error") throw new Error("Fehler: " + (s.error || "unbekannt"));
+          if (d.status === "ready" && (s.state === "running" || s.state === "standby")) {
+            note.textContent = " Das Modell ist bereit.";
+            return;
+          }
+          const done = s.total ? " (" + Math.round((100 * s.downloaded) / s.total) + " %)" : "";
+          note.textContent = " " + (states[s.state] || "wird eingerichtet") + done;
+          await new Promise((r) => setTimeout(r, 3000));
+        }
+        throw new Error("Das dauert ungewöhnlich lange; der Fortschritt steht im Dashboard.");
+      } catch (e) {
+        note.textContent = " " + (e.data?.error === "device_required" ? "Mehrere Server: bitte im Dashboard einen wählen." : e.message);
+        b.disabled = false;
+      }
+    });
+    return wrap;
+  }
   ctx.hubForm = (onApproved) => {
     const box = el("details", "", { className: "hub-form" });
     box.append(el("summary", "Modell von Hugging Face"));
@@ -105,6 +141,7 @@ KB.register("hub", (ctx) => {
             accept_unknown_license: unknown && licenseOk.checked,
           });
           say("Freigegeben: " + m.id);
+          out.append(deployButton(m.id));
           onApproved(m.id);
         } catch (e) {
           say(e.message);

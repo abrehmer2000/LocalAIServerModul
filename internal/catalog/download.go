@@ -20,6 +20,9 @@ func ValidModel(m management.Model) bool {
 	if m.Hub {
 		return validHubModel(m, p, ok)
 	}
+	if ok && p.Source == HubSource { // library entries are valid only with Hub set (a central and an agent may share a process)
+		return false
+	}
 	if ok && p.Commit != "" && m.Commit != p.Commit {
 		return false
 	}

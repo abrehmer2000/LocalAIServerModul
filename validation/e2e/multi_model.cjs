@@ -4,12 +4,15 @@
 // Revoking the slot device stops it again while the main model keeps answering.
 // Env: KI_BASIS_BIN (ki-basis binary), KI_ENGINE_BIN (llama-server), KI_TEST_MODEL (.gguf); optional E2E_TMP.
 const assert = require('node:assert/strict');
+const crypto = require('node:crypto');
+const fs = require('node:fs');
 const path = require('node:path');
 const { chromium } = require('playwright');
 const { env, startStack, waitFor } = require('./harness.cjs');
 const flows = require('./flows.cjs');
 
 const SECOND = 'zweites-modell';
+const THIRD = 'drittes-modell';
 const step = (name) => console.log(`ok - ${name}`);
 
 async function admin(stack, method, urlPath, payload) {
@@ -34,6 +37,9 @@ async function main() {
     catalog: [{
       name: 'Zweites Modell', alias: SECOND, class: 'standard', repository: 'local/gguf',
       filename: 'second.gguf', license: 'Betreiber', local: true,
+    }, {
+      name: 'Drittes Modell', alias: THIRD, class: 'standard', repository: 'local/gguf',
+      filename: 'third.gguf', license: 'Betreiber', local: true,
     }],
   });
   const browser = await chromium.launch({ args: ['--no-sandbox'] });
@@ -117,6 +123,24 @@ async function main() {
       return o.devices.some((d) => d.id === again.json.node_id && !d.revoked) && !o.slot_grants.some((g) => g.node_id === again.json.node_id);
     }, 'slot enrolled and grant acknowledged after the central restart', 90000);
     step('a grant issued before a central restart still reaches the agent and is acknowledged');
+
+    // One call per step brings an approved model onto the only machine: it adds a slot, the repeated call starts the
+    // model once the slot has joined, and the status shows the progress.
+    const sha = crypto.createHash('sha256').update(fs.readFileSync(model)).digest('hex');
+    const deployBody = { existing_model: model, approve_sha256: sha };
+    const first = await admin(stack, 'POST', `/admin/models/${THIRD}/deploy`, deployBody);
+    assert.equal(first.status, 202, first.text);
+    assert.equal(first.json.device, machine.id);
+    assert.equal(first.json.on_demand, true);
+    await waitFor(async () => {
+      const r = await admin(stack, 'POST', `/admin/models/${THIRD}/deploy`, deployBody);
+      return r.status === 200 || (r.status === 202 && r.json.status === 'starting');
+    }, 'deploy starts the model after the slot joined', 90000);
+    await waitFor(async () => (await chat(stack, THIRD)).status === 200, 'deployed model answers', 120000);
+    const status = (await admin(stack, 'GET', `/admin/models/${THIRD}/status`)).json;
+    assert.ok(['running', 'standby'].includes(status.servers[0].state), JSON.stringify(status));
+    assert.equal((await admin(stack, 'POST', `/admin/models/${THIRD}/deploy`, deployBody)).json.status, 'ready');
+    step('deploy: one call per step brings a local model onto the only machine, status reports it, a repeat says ready');
   } catch (e) {
     for (const f of ['central', 'agent']) console.error(require('node:fs').readFileSync(path.join(stack.root, f + '.log'), 'utf8').slice(-800));
     throw e;

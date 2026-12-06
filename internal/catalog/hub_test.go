@@ -243,6 +243,20 @@ func TestHubEntriesJoinTheCatalog(t *testing.T) {
 	}
 }
 
+func TestValidModelRefusesLibraryEntryWithoutHubFlag(t *testing.T) {
+	defer SetHub(nil)
+	srv := hubAPI(t, []map[string]any{sib("Tiny-Q4_0.gguf", 7, hubSHA)}, nil)
+	c, _ := resolveHub(t, srv, "acme/Tiny-GGUF:Q4_0", "", "")
+	if err := AddHub(c.Profile); err != nil {
+		t.Fatal(err)
+	}
+	m := c.Model
+	m.Hub = false // the same artifact, passed off as an ordinary catalog model
+	if ValidModel(m) {
+		t.Error("library entry accepted without Hub")
+	}
+}
+
 func TestValidModelForLibraryModels(t *testing.T) {
 	defer SetHub(nil)
 	srv := hubAPI(t, []map[string]any{sib("Tiny-Q4_0.gguf", 7, hubSHA)}, nil)
