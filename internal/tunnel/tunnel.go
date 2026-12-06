@@ -29,8 +29,10 @@ type Task struct {
 	Affinity string `json:"affinity,omitempty"`
 	// KeepAlive is the requested minimum time in seconds the on-demand engine stays loaded; 0 = none,
 	// management.KeepAliveUnload = unload it after this task.
-	KeepAlive int    `json:"keep_alive,omitempty"`
-	Body      []byte `json:"body"`
+	KeepAlive int `json:"keep_alive,omitempty"`
+	// LoadDeadline is the seconds the gateway still waits for the answer; 0 = unknown (older gateway).
+	LoadDeadline int    `json:"load_deadline,omitempty"`
+	Body         []byte `json:"body"`
 }
 
 // AllowedPath reports whether p is an endpoint an agent may serve.
@@ -151,6 +153,15 @@ func keepAlive(h http.Header) int {
 	return min(n, management.MaxKeepAliveSeconds)
 }
 
+// loadDeadline reads the gateway's load-deadline header; anything but a positive number is none.
+func loadDeadline(h http.Header) int {
+	n, err := strconv.Atoi(h.Get(management.LoadDeadlineHeader))
+	if err != nil || n <= 0 {
+		return 0
+	}
+	return n
+}
+
 // RoundTrip queues req for the node and waits for its response headers.
 func (t *transport) RoundTrip(req *http.Request) (*http.Response, error) {
 	body, err := io.ReadAll(io.LimitReader(req.Body, 16<<20+1))
@@ -172,7 +183,8 @@ func (t *transport) RoundTrip(req *http.Request) (*http.Response, error) {
 	}
 	ctx, cancel := context.WithCancel(req.Context())
 	j := &job{
-		task:     Task{ID: hex.EncodeToString(random[:]), Path: path, Affinity: affinity, KeepAlive: keepAlive(req.Header), Body: body},
+		task: Task{ID: hex.EncodeToString(random[:]), Path: path, Affinity: affinity, KeepAlive: keepAlive(req.Header),
+			LoadDeadline: loadDeadline(req.Header), Body: body},
 		node:     t.node,
 		ctx:      ctx,
 		cancel:   cancel,

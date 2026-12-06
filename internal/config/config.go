@@ -148,7 +148,7 @@ func (c Config) validate(externalKeys bool) error {
 }
 
 func (c Config) limitsValid() bool {
-	return c.TimeoutSeconds >= 1 && c.TimeoutSeconds <= 3600 &&
+	return c.TimeoutSeconds >= 60 && c.TimeoutSeconds <= 3600 &&
 		c.MaxBodyBytes >= 1 && c.MaxBodyBytes <= 16<<20 &&
 		c.MaxOutputTokens >= 1 && c.MaxOutputTokens <= 131072
 }

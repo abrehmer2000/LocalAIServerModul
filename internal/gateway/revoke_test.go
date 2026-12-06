@@ -20,7 +20,7 @@ func TestRevokeFailsQueuedWaitersAndLetsRunningFinish(t *testing.T) {
 	defer up.Close()
 	a := &memoryAudit{}
 	c := cfg(node("n", up.URL))
-	c.TimeoutSeconds, c.QueueWaitSeconds = 30, 30
+	c.TimeoutSeconds, c.QueueWaitSeconds = 60, 30
 	g, err := New(c, a)
 	if err != nil {
 		t.Fatal(err)

@@ -62,7 +62,7 @@ func setupPKI(t *testing.T, initPKI func(dir string) error) *fixture {
 		ControlCACert:    filepath.Join(pkiDir, "ca.crt"),
 		ControlCAKey:     filepath.Join(pkiDir, "ca.key"),
 		Keys:             []config.Key{{ID: "app", SHA256: hex.EncodeToString(h[:])}},
-		TimeoutSeconds:   10,
+		TimeoutSeconds:   60,
 		QueueWaitSeconds: 1,
 		MaxBodyBytes:     4096,
 		MaxOutputTokens:  128,

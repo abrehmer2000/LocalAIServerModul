@@ -80,16 +80,26 @@ async function main() {
     await waitFor(async () => (await state()) === 'standby', 'standby again', 30000);
 
     const kept = await flows.gatewayJSON(stack, '/api/generate', stack.key, {
-      model: 'local-gguf', prompt: 'Once upon a time', stream: false, keep_alive: '1m', options: { num_predict: 4 },
+      model: 'local-gguf', prompt: 'Once upon a time', stream: false, keep_alive: '12s', options: { num_predict: 4 },
     }, flows.bearer);
     assert.equal(kept.status, 200, kept.text);
     await new Promise((r) => setTimeout(r, 8000));
     assert.equal(await state(), 'running', 'keep_alive 1m must hold the engine past the 5 s idle time');
     assert.ok(await loaded(stack));
-    step('keep_alive "1m": still loaded and listed after 8 s with a 5 s limit');
+    step('keep_alive "12s": still loaded and listed after 8 s with a 5 s limit');
 
-    // Ollama clients unload with keep_alive 0 (even while keep_alive held the model) and preload with an empty prompt.
+    // Ollama clients unload with keep_alive 0 and preload with an empty prompt. An unload must not cut short a
+    // keep_alive that is still running: it is answered like Ollama does, but the model stays loaded.
     const gen = (body) => flows.gatewayJSON(stack, '/api/generate', stack.key, { model: 'local-gguf', stream: false, ...body }, flows.bearer);
+    const ignored = await gen({ keep_alive: 0 });
+    assert.equal(ignored.status, 200, ignored.text);
+    assert.equal(ignored.json().done_reason, 'unload');
+    await new Promise((r) => setTimeout(r, 1000));
+    assert.equal(await state(), 'running', 'keep_alive 0 must respect a running keep_alive');
+    step('keep_alive 0 during a running keep_alive is ignored: model stays loaded');
+    await waitFor(async () => (await state()) === 'standby', 'standby after the keep_alive ran out', 30000);
+    await gen({});
+    await waitFor(async () => (await state()) === 'running', 'running after the empty request', 30000);
     const unload = await gen({ keep_alive: 0 });
     assert.equal(unload.status, 200, unload.text);
     assert.equal(unload.json().done_reason, 'unload');
@@ -100,6 +110,13 @@ async function main() {
     assert.deepEqual([preload.json().done, preload.json().done_reason, preload.json().response], [true, 'load', '']);
     await waitFor(async () => (await state()) === 'running', 'running after the empty request', 30000);
     step('/api/generate without prompt preloads the model (done_reason load) -> running');
+    // Regression: a real chat right after a preload must be inferred, not answered like another empty request.
+    const real = await flows.gatewayJSON(stack, '/api/chat', stack.key, {
+      model: 'local-gguf', stream: false, messages: [{ role: 'user', content: 'Once upon a time' }], options: { num_predict: 8 },
+    }, flows.bearer);
+    assert.equal(real.status, 200, real.text);
+    assert.ok(real.json().message.content.length > 0, `empty answer after preload: ${real.text}`);
+    step('/api/chat with a message after a preload returns a non-empty answer');
     const chatUnload = await flows.gatewayJSON(stack, '/api/chat', stack.key, { model: 'local-gguf', keep_alive: 0 }, flows.bearer);
     assert.equal(chatUnload.json().done_reason, 'unload');
     assert.equal(chatUnload.json().message.role, 'assistant');

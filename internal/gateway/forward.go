@@ -18,6 +18,7 @@ import (
 	"net/http"
 	"os"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -124,10 +125,6 @@ func (g *Gateway) acquire(
 	if g.shutCtx.Err() != nil {
 		return nil, nil, errShuttingDown
 	}
-	class := pool.Interactive
-	if strings.EqualFold(strings.TrimSpace(r.Header.Get("X-Priority")), "background") {
-		class = pool.Background
-	}
 	arrived := time.Now()
 	ctx, cancel := context.WithCancel(r.Context())
 	defer cancel()
@@ -136,7 +133,7 @@ func (g *Gateway) acquire(
 	n, rel, err := g.pool.AcquireWait(ctx, model, pool.Request{
 		Key:          e.KeyID,         // fairness level 1: API key (one application)
 		User:         fairnessUser(e), // fairness level 2: pseudonymous user within that key
-		Class:        class,
+		Class:        priorityClass(r),
 		Affinity:     affinity,
 		PromptTokens: tokens, // conservative text-only estimate, see analyze
 		NeedVision:   vision,
@@ -146,6 +143,35 @@ func (g *Gateway) acquire(
 		err = errShuttingDown
 	}
 	return n, rel, err
+}
+
+func priorityClass(r *http.Request) pool.Class {
+	if strings.EqualFold(strings.TrimSpace(r.Header.Get("X-Priority")), "background") {
+		return pool.Background
+	}
+	return pool.Interactive
+}
+
+// rerouteLoading takes a free slot on another node for a request whose node still loads, as fair as a queued request:
+// it never jumps the queue. On success it closes the first answer and audits the move.
+func (g *Gateway) rerouteLoading(r *http.Request, e event.Event, model, affinity string, tokens int, vision bool,
+	from *pool.Node, resp *http.Response) (*pool.Node, func(pool.Outcome)) {
+	req := pool.Request{Key: e.KeyID, User: fairnessUser(e), Class: priorityClass(r), Affinity: affinity,
+		PromptTokens: tokens, NeedVision: vision}
+	n, rel := g.pool.AcquireOther(model, req, from)
+	if n != nil {
+		reason := loadingCode(peekBody(resp))
+		resp.Body.Close()
+		g.auditReroute(e, n.Config.ID, reason)
+	}
+	return n, rel
+}
+
+// auditReroute records that a request moved away from the node in e.NodeID to node to; the outcome names the reason.
+func (g *Gateway) auditReroute(e event.Event, to, reason string) {
+	from := e.NodeID
+	e.Type, e.NodeID, e.Outcome, e.Status = "inference.rerouted", to, reason+" from "+from, 200
+	_ = g.append(e)
 }
 
 // estimateTokens turns a count of text characters into a deliberately low token estimate:
@@ -294,6 +320,9 @@ func (g *Gateway) forward(w http.ResponseWriter, r *http.Request, e event.Event,
 	e.NodeID = n.Config.ID
 	e.Revision = n.Config.Revision
 	g.annotatePin(r.Context(), &e, n.Config.Model)
+	if unloadRequested(r.Header.Get(management.KeepAliveHeader)) {
+		g.auditUnload(e, "forwarded") // the agent decides: it ignores the request while a keep-alive runs
+	}
 	e.Type = "inference.accepted"
 	if err = g.append(e); err != nil {
 		slog.Error("accepted audit write failed", "request_id", e.RequestID, "err", err)
@@ -316,9 +345,7 @@ func (g *Gateway) forward(w http.ResponseWriter, r *http.Request, e event.Event,
 	}
 	if n.Agent() && resp.StatusCode == 503 && loadingCode(peekBody(resp)) != "" {
 		// Nothing was written to the client yet: try one other node before passing the 503 on.
-		req := pool.Request{Affinity: affinity, PromptTokens: tokens, NeedVision: vision}
-		if n2, rel2 := g.pool.AcquireOther(model, req, n); n2 != nil {
-			resp.Body.Close()
+		if n2, rel2 := g.rerouteLoading(r, e, model, affinity, tokens, vision, n, resp); n2 != nil {
 			release(pool.OutcomeNeutral) // loading is no fault of the first node
 			n, release = n2, rel2
 			e.NodeID, e.Revision = n.Config.ID, n.Config.Revision
@@ -409,6 +436,9 @@ func (g *Gateway) sendUpstream(
 	}
 	if up.keepAlive != "" && n.Agent() {
 		req.Header.Set(management.KeepAliveHeader, up.keepAlive)
+	}
+	if dl, ok := ctx.Deadline(); ok && n.Agent() { // the agent must not wait for a load longer than the gateway does
+		req.Header.Set(management.LoadDeadlineHeader, strconv.Itoa(int(time.Until(dl).Seconds())))
 	}
 	if n.Config.KeyEnv != "" {
 		req.Header.Set("Authorization", "Bearer "+os.Getenv(n.Config.KeyEnv))

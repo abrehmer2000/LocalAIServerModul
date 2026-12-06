@@ -474,7 +474,7 @@ func (g *Gateway) ollama(kind string) http.HandlerFunc {
 		ow := &ollamaWriter{ResponseWriter: w, kind: kind}
 		defer ow.finish()
 		// The key is checked before the body is read, so unauthenticated clients cannot make us buffer it.
-		e, ok := g.identify(ow, r)
+		e, key, ok := g.identifyKey(ow, r)
 		if !ok {
 			return
 		}
@@ -490,6 +490,16 @@ func (g *Gateway) ollama(kind string) http.HandlerFunc {
 			return
 		}
 		g.met.endpoints.Delete(e.RequestID) // the inner handler identifies again and registers its own id
+		if keepAlive == management.KeepAliveUnload && !key.Admin && !g.unloads.allow(e.KeyID, ow.model, g.now()) {
+			e.Model = ow.model
+			g.auditUnload(e, "rate_limited")
+			keepAlive = 0 // an ignored unload: a real request still runs, an empty one only answers
+			if loadOnly {
+				ow.reason = "unload"
+				ow.WriteHeader(http.StatusOK)
+				return
+			}
+		}
 		r2, _ := http.NewRequestWithContext(r.Context(), http.MethodPost, target, bytes.NewReader(body))
 		r2.Header = r.Header.Clone()
 		r2.Header.Set("Content-Type", "application/json")

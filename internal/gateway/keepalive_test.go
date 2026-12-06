@@ -129,11 +129,13 @@ func TestOllamaPsLongRunningEngineExpiresFarAway(t *testing.T) {
 // An empty generate/chat request only loads or unloads: the agent's load endpoint is called and no inference runs.
 func TestOllamaEmptyRequestLoadsOrUnloads(t *testing.T) {
 	var path, header atomic.Value
-	url, _ := visionGateway(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	url, g := visionGateway(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		path.Store(r.URL.Path)
 		header.Store(r.Header.Get(management.KeepAliveHeader))
 		_, _ = w.Write([]byte("{}"))
 	}))
+	clock := time.Now()
+	g.now = func() time.Time { return clock }
 	for _, c := range []struct{ api, body, reason, keep string }{
 		{"/api/generate", `{"model":"chat","keep_alive":"10m"}`, "load", "600"},
 		{"/api/chat", `{"model":"chat:latest","messages":[]}`, "load", ""},
@@ -141,6 +143,7 @@ func TestOllamaEmptyRequestLoadsOrUnloads(t *testing.T) {
 		{"/api/chat", `{"model":"chat","keep_alive":"0s"}`, "unload", "-1"},
 	} {
 		path.Store("")
+		clock = clock.Add(time.Minute) // keep_alive 0 is limited per key and model
 		status, out := post(t, url, c.api, c.body)
 		var v map[string]any
 		_ = json.Unmarshal([]byte(out), &v)

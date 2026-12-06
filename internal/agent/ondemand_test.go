@@ -91,7 +91,7 @@ func TestOnDemandLoadsOnFirstRequestAndReturnsToStandby(t *testing.T) {
 	if !f.m.Loadable() {
 		t.Fatal("a standby node must stay routable")
 	}
-	release, err := f.m.EnsureLoaded(context.Background(), 0)
+	release, err := f.m.EnsureLoaded(context.Background(), 0, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -108,7 +108,7 @@ func TestOnDemandLoadsOnFirstRequestAndReturnsToStandby(t *testing.T) {
 	if held := f.ledger.Others(1); held != (MemClaim{}) {
 		t.Fatalf("standby still holds %+v", held)
 	}
-	release2, err := f.m.EnsureLoaded(context.Background(), 0)
+	release2, err := f.m.EnsureLoaded(context.Background(), 0, 0)
 	if err != nil {
 		t.Fatalf("second load: %v", err)
 	}
@@ -125,7 +125,7 @@ func TestOnDemandConcurrentRequestsShareOneLoad(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			release, err := f.m.EnsureLoaded(context.Background(), 0)
+			release, err := f.m.EnsureLoaded(context.Background(), 0, 0)
 			if err != nil {
 				t.Error(err)
 				return
@@ -149,13 +149,13 @@ func TestOnDemandCancelledRequestDoesNotAbortTheLoad(t *testing.T) {
 	first, cancelFirst := context.WithCancel(context.Background())
 	firstDone := make(chan error, 1)
 	go func() {
-		_, err := f.m.EnsureLoaded(first, 0)
+		_, err := f.m.EnsureLoaded(first, 0, 0)
 		firstDone <- err
 	}()
 	waitFor(t, func() bool { return f.starts() == 1 })
 	secondDone := make(chan error, 1)
 	go func() {
-		release, err := f.m.EnsureLoaded(context.Background(), 0)
+		release, err := f.m.EnsureLoaded(context.Background(), 0, 0)
 		if err == nil {
 			release()
 		}
@@ -179,7 +179,7 @@ func TestOnDemandLoadTimeoutAnswers503WithRetryAfter(t *testing.T) {
 	f.waitState(t, management.StateStandby)
 	f.healthy.Store(false)
 	f.m.loadTimeout = 100 * time.Millisecond
-	_, err := f.m.EnsureLoaded(context.Background(), 0)
+	_, err := f.m.EnsureLoaded(context.Background(), 0, 0)
 	if loadErrorCode(err) != management.ErrModelLoading {
 		t.Fatalf("err = %v", err)
 	}
@@ -194,7 +194,7 @@ func TestOnDemandLoadTimeoutAnswers503WithRetryAfter(t *testing.T) {
 	// The load goes on in the background: a patient request still gets its engine.
 	f.healthy.Store(true)
 	f.m.loadTimeout = 10 * time.Second
-	release, err := f.m.EnsureLoaded(context.Background(), 0)
+	release, err := f.m.EnsureLoaded(context.Background(), 0, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -205,7 +205,7 @@ func TestOnDemandWithoutMemoryAnswersInsufficientMemory(t *testing.T) {
 	f := newDemandFixture(t, 0)
 	f.waitState(t, management.StateStandby)
 	f.ledger.Plan(5, MemClaim{RAM: 64 << 30}) // another slot holds the whole machine
-	_, err := f.m.EnsureLoaded(context.Background(), 0)
+	_, err := f.m.EnsureLoaded(context.Background(), 0, 0)
 	if loadErrorCode(err) != management.ErrInsufficientMemorySlot {
 		t.Fatalf("err = %v", err)
 	}
@@ -232,7 +232,7 @@ func evictionSetup(t *testing.T) (host *SlotHost, a, b, c *demandFixture) {
 		host.slots[k] = &Slot{Runner: &Runner{Manager: f.m}}
 	}
 	for _, f := range []*demandFixture{a, b} { // a is used first, so it is the least recently used
-		release, err := f.m.EnsureLoaded(context.Background(), 0)
+		release, err := f.m.EnsureLoaded(context.Background(), 0, 0)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -250,7 +250,7 @@ func evictionSetup(t *testing.T) (host *SlotHost, a, b, c *demandFixture) {
 
 func TestOnDemandEvictsLeastRecentlyUsedSlot(t *testing.T) {
 	_, a, b, c := evictionSetup(t)
-	release, err := c.m.EnsureLoaded(context.Background(), 0)
+	release, err := c.m.EnsureLoaded(context.Background(), 0, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -265,13 +265,13 @@ func TestOnDemandNeverEvictsActiveOrFixedSlots(t *testing.T) {
 	host, a, b, c := evictionSetup(t)
 	host.slots[0] = &Slot{Runner: &Runner{Manager: &ModelManager{}}} // a fixed slot: no on-demand plan
 	for _, f := range []*demandFixture{a, b} {
-		release, err := f.m.EnsureLoaded(context.Background(), 0)
+		release, err := f.m.EnsureLoaded(context.Background(), 0, 0)
 		if err != nil {
 			t.Fatal(err)
 		}
 		defer release()
 	}
-	_, err := c.m.EnsureLoaded(context.Background(), 0)
+	_, err := c.m.EnsureLoaded(context.Background(), 0, 0)
 	if loadErrorCode(err) != management.ErrInsufficientMemorySlot {
 		t.Fatalf("err = %v", err)
 	}

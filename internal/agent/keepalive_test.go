@@ -15,7 +15,7 @@ func TestOnDemandKeepAliveExtendsUnload(t *testing.T) {
 	f.m.mu.Lock()
 	f.m.demand.ttl = 100 * time.Millisecond
 	f.m.mu.Unlock()
-	release, err := f.m.EnsureLoaded(context.Background(), 700*time.Millisecond)
+	release, err := f.m.EnsureLoaded(context.Background(), 700*time.Millisecond, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -28,7 +28,7 @@ func TestOnDemandKeepAliveExtendsUnload(t *testing.T) {
 		t.Fatal("unloaded before keep_alive ended")
 	}
 	// A shorter keep_alive never shortens what is already granted.
-	release, err = f.m.EnsureLoaded(context.Background(), 10*time.Millisecond)
+	release, err = f.m.EnsureLoaded(context.Background(), 10*time.Millisecond, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -57,16 +57,16 @@ func TestKeepAliveSecondsHeader(t *testing.T) {
 func TestOnDemandUnloadAfterRelease(t *testing.T) {
 	f := newDemandFixture(t, 3600)
 	f.waitState(t, management.StateStandby)
-	r1, err := f.m.EnsureLoaded(context.Background(), time.Hour)
+	r1, err := f.m.EnsureLoaded(context.Background(), 0, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
 	r1()
-	other, err := f.m.EnsureLoaded(context.Background(), 0)
+	other, err := f.m.EnsureLoaded(context.Background(), 0, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
-	last, err := f.m.EnsureLoaded(context.Background(), -time.Second)
+	last, err := f.m.EnsureLoaded(context.Background(), -time.Second, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -80,7 +80,7 @@ func TestOnDemandUnloadAfterRelease(t *testing.T) {
 	if f.state() != management.StateRunning {
 		t.Fatal("a request without keep_alive 0 unloaded the model")
 	}
-	again, err := f.m.EnsureLoaded(context.Background(), -time.Second)
+	again, err := f.m.EnsureLoaded(context.Background(), -time.Second, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -95,13 +95,13 @@ func TestLoadOnlyUnloadsWithoutLoading(t *testing.T) {
 	f := newDemandFixture(t, 3600)
 	f.waitState(t, management.StateStandby)
 	r := &Runner{Manager: f.m}
-	if err := r.loadOnly(context.Background(), -time.Second); err != nil || f.state() != management.StateStandby {
+	if err := r.loadOnly(context.Background(), -time.Second, 0); err != nil || f.state() != management.StateStandby {
 		t.Fatalf("unload in standby: %v, state %s", err, f.state())
 	}
-	if err := r.loadOnly(context.Background(), 0); err != nil || f.state() != management.StateRunning {
+	if err := r.loadOnly(context.Background(), 0, 0); err != nil || f.state() != management.StateRunning {
 		t.Fatalf("load: %v, state %s", err, f.state())
 	}
-	if err := r.loadOnly(context.Background(), -time.Second); err != nil || f.state() != management.StateStandby {
+	if err := r.loadOnly(context.Background(), -time.Second, 0); err != nil || f.state() != management.StateStandby {
 		t.Fatalf("unload: %v, state %s", err, f.state())
 	}
 }

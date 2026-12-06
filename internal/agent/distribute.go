@@ -123,6 +123,7 @@ func (r *Runner) Handler() http.Handler {
 		pr.Out.Header.Del("X-User-ID")
 		pr.Out.Header.Del(affinityHeader)
 		pr.Out.Header.Del(management.KeepAliveHeader)
+		pr.Out.Header.Del(management.LoadDeadlineHeader)
 		pr.Out.Header.Del("Forwarded")
 		pr.Out.Header.Del("X-Forwarded-For")
 		pr.Out.Header.Del("X-Forwarded-Host")
@@ -138,7 +139,7 @@ func (r *Runner) Handler() http.Handler {
 		}
 		req.Body = http.MaxBytesReader(w, req.Body, 16<<20)
 		keepAlive := time.Duration(keepAliveSeconds(req.Header)) * time.Second
-		release, err := r.ensureLoaded(req.Context(), keepAlive)
+		release, err := r.ensureLoaded(req.Context(), keepAlive, deadlineSeconds(req.Header))
 		if err != nil {
 			refuseLoad(w, err)
 			return
@@ -155,7 +156,8 @@ func (r *Runner) Handler() http.Handler {
 	mux.Handle("POST /v1/completions", serve)
 	mux.Handle("POST /v1/embeddings", serve)
 	mux.HandleFunc("POST "+management.LoadPath, func(w http.ResponseWriter, req *http.Request) {
-		if err := r.loadOnly(req.Context(), time.Duration(keepAliveSeconds(req.Header))*time.Second); err != nil {
+		keepAlive := time.Duration(keepAliveSeconds(req.Header)) * time.Second
+		if err := r.loadOnly(req.Context(), keepAlive, deadlineSeconds(req.Header)); err != nil {
 			refuseLoad(w, err)
 			return
 		}
@@ -172,13 +174,14 @@ func (r *Runner) forwardTask(ctx context.Context, task tunnel.Task) (*http.Respo
 		return nil, errors.New("task path or affinity not allowed")
 	}
 	if task.Path == management.LoadPath {
-		if err := r.loadOnly(ctx, time.Duration(task.KeepAlive)*time.Second); err != nil {
+		wait := time.Duration(task.LoadDeadline) * time.Second
+		if err := r.loadOnly(ctx, time.Duration(task.KeepAlive)*time.Second, wait); err != nil {
 			return nil, err
 		}
 		return &http.Response{StatusCode: 200, Header: http.Header{"Content-Type": {"application/json"}},
 			Body: io.NopCloser(strings.NewReader("{}"))}, nil
 	}
-	release, err := r.ensureLoaded(ctx, time.Duration(task.KeepAlive)*time.Second)
+	release, err := r.ensureLoaded(ctx, time.Duration(task.KeepAlive)*time.Second, time.Duration(task.LoadDeadline)*time.Second)
 	if err != nil {
 		return nil, err
 	}
@@ -205,14 +208,14 @@ func (r *Runner) forwardTask(ctx context.Context, task tunnel.Task) (*http.Respo
 }
 
 // loadOnly loads the on-demand engine without running a request, or unloads it for a negative keepAlive.
-func (r *Runner) loadOnly(ctx context.Context, keepAlive time.Duration) error {
+func (r *Runner) loadOnly(ctx context.Context, keepAlive, gatewayWait time.Duration) error {
 	if keepAlive < 0 {
 		if r.Manager != nil {
 			r.Manager.unload(ctx)
 		}
 		return nil
 	}
-	release, err := r.ensureLoaded(ctx, keepAlive)
+	release, err := r.ensureLoaded(ctx, keepAlive, gatewayWait)
 	if err == nil {
 		release()
 	}
@@ -220,11 +223,20 @@ func (r *Runner) loadOnly(ctx context.Context, keepAlive time.Duration) error {
 }
 
 // ensureLoaded starts the engine of an on-demand model for a request; the release func ends the request's claim on it.
-func (r *Runner) ensureLoaded(ctx context.Context, keepAlive time.Duration) (func(), error) {
+func (r *Runner) ensureLoaded(ctx context.Context, keepAlive, gatewayWait time.Duration) (func(), error) {
 	if r.Manager == nil {
 		return func() {}, nil
 	}
-	return r.Manager.EnsureLoaded(ctx, keepAlive)
+	return r.Manager.EnsureLoaded(ctx, keepAlive, gatewayWait)
+}
+
+// deadlineSeconds reads the gateway's load-deadline header; absent or invalid means unknown (0).
+func deadlineSeconds(h http.Header) time.Duration {
+	n, err := strconv.Atoi(h.Get(management.LoadDeadlineHeader))
+	if err != nil || n <= 0 {
+		return 0
+	}
+	return time.Duration(n) * time.Second
 }
 
 // keepAliveSeconds reads the gateway's keep-alive header; anything but a positive number or KeepAliveUnload is none.

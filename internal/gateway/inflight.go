@@ -43,6 +43,7 @@ func (g *Gateway) track(h http.HandlerFunc) http.HandlerFunc {
 		defer g.inflight.leave()
 		defer func() { g.met.endpoints.Delete(w.Header().Get("X-Request-ID")) }()
 		r.Header.Del(management.KeepAliveHeader) // only the Ollama translation may set it, from the validated keep_alive
+		r.Header.Del(management.LoadDeadlineHeader)
 		h(w, r)
 	}
 }

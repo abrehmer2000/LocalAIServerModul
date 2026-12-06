@@ -43,11 +43,21 @@ Dass Claude Code und das OpenAI-Python-SDK gegen KI-Basis laufen, prüft das E2E
 ## Was anders ist
 
 - **Bis zu vier Modelle pro Rechner, mehrere Rechner pro Alias.** Gleichzeitige Anfragen teilen sich Slots; ist alles belegt, wartet die Anfrage in der Warteschlange oder erhält 429 `model_busy`.
-- **Laden bei Bedarf ist eine Einstellung pro Modell.** Das Hauptmodell eines Rechners bleibt standardmäßig geladen; weitere Modelle laden mit der ersten Anfrage und werden nach der Leerlaufzeit (Standard 15 min, im Dashboard „Entladen nach“) entladen. Fehlt Speicher, wird das am längsten ungenutzte Bei-Bedarf-Modell verdrängt, feste Modelle nie. `keep_alive` kann die Ladezeit nur verlängern (höchstens 1 h), damit ein Client im Teambetrieb nichts dauerhaft belegt; `/api/ps` zeigt nur wirklich geladene Modelle. Die erste Anfrage wartet, bis das Modell geladen ist (Standard bis 10 min).
+- **Laden bei Bedarf ist eine Einstellung pro Modell.** Das Hauptmodell eines Rechners bleibt standardmäßig geladen; weitere Modelle laden mit der ersten Anfrage und werden nach der Leerlaufzeit (Standard 15 min, im Dashboard „Entladen nach“) entladen. Fehlt Speicher, wird das am längsten ungenutzte Bei-Bedarf-Modell verdrängt, feste Modelle nie. `keep_alive` kann die Ladezeit nur verlängern (höchstens 1 h), damit ein Client im Teambetrieb nichts dauerhaft belegt; `/api/ps` zeigt nur wirklich geladene Modelle. Die erste Anfrage wartet, bis das Modell geladen ist (Standard bis 10 min, höchstens `timeout_seconds` der Zentrale minus 30 s; danach antwortet der Agent `model_loading` und die Zentrale weicht einmal auf einen anderen Knoten aus). `timeout_seconds` muss mindestens 60 betragen.
 - **Embeddings und Completions** gibt es unter `/v1/embeddings` und `/v1/completions` (sowie `/api/embed`). Ein Server bedient ein Modell; ein Embedding-Modell läuft deshalb als Begleitknoten auf demselben Rechner („Embedding-Modell hinzufügen“ auf der Serverkarte, entfernbar dort oder im Agentenfenster).
 - **Kein `ollama run` im Terminal**, kein Modell-Hub zum Teilen eigener Modelle. Der Downloadkatalog ist eine feste Allowlist; weitere GGUF-Modelle von Hugging Face kommen nur durch Freigabe im Dashboard hinein.
 - **Eingabeprüfung.** Unbekannte Felder auf der obersten Ebene werden verworfen und nur dem Namen nach im Audit vermerkt; ungültige Werte, `messages`, `tools` und `response_format` ergeben 400, Meldung und `param` nennen das Feld ([FEHLERCODES.md](../FEHLERCODES.md)).
 - **Audit.** Metadaten je Anfrage (Zeit, Schlüsselbesitzer, Modell, Tokenzahlen, Ergebnis), keine Inhalte.
+
+## `keep_alive 0` im Teambetrieb
+
+Ein Entladen per `keep_alive: 0` (leere Anfrage oder nach einer normalen Anfrage) würde bei geteilten Modellen allen anderen einen Kaltstart aufzwingen. Deshalb gilt:
+
+- Das Entladen wirkt nur auf Bei-Bedarf-Modelle und nur, wenn kein `keep_alive` mehr läuft, das ein Client gesetzt hat. Sonst bleibt das Modell geladen; die Antwort bleibt Ollama-konform (`done_reason` `unload`). Bei Speichermangel wird weiterhin verdrängt.
+- Je Schlüssel und Modell wird höchstens ein Entladen alle 30 s angenommen, weitere werden ignoriert. Administratorschlüssel sind nicht begrenzt.
+- Jede Entlade-Anfrage steht als Audit-Ereignis `model.unload_requested` (Schlüsselbesitzer, Modell, Knoten, Ergebnis `forwarded` oder `rate_limited`).
+- Hat ein Modell mehrere Knoten, gilt das Entladen nur für den Knoten, der die Anfrage bekommt.
+- Weicht die Zentrale auf einen anderen Knoten aus, steht das als `inference.rerouted` im Audit.
 
 ## Wann KI-Basis, wann Ollama
 
@@ -80,3 +90,7 @@ Manche Werkzeuge kennen nur `OLLAMA_HOST=http://host:11434` und können weder ei
 4. Im Werkzeug `OLLAMA_HOST=http://<zentrale>:11434` setzen.
 
 Sicherheit: Die Verbindung ist unverschlüsselt, und jeder Rechner im erlaubten Netz nutzt den gewählten Schlüssel ohne weitere Anmeldung. Anfragen aus anderen Netzen erhalten 403. Nur `/api/*` ist erreichbar (alles andere 404). Mitgesendete Schlüssel (Authorization, x-api-key) werden auf diesem Port ignoriert, da sie unverschlüsselt übertragen würden. Im Audit steht die Client-IP als Unterbenutzer (`ip:<adresse>`). Ist der Port belegt, zeigt das Dashboard rot „Zugang ist NICHT aktiv“; nach dem Beenden des anderen Programms „Übernehmen“ erneut drücken. Fairness, Kontingent und Audit laufen auf den gewählten Schlüssel; wird er widerrufen, antwortet der Zugang mit 401.
+
+## Rollback bei Schema v6
+
+Beim ersten Start legt die Zentrale `<Datenbank>.pre-v6.bak` an. Zum Zurückgehen die Zentrale beenden, die Sicherung als Datenbank zurückspielen und die alte Programmversion starten. Audit-Einträge, die nach der Migration entstanden sind, gehen dabei verloren.

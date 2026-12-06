@@ -326,6 +326,7 @@ func (s *Service) discardGrant(ctx context.Context, devices []store.Device, g st
 // revokeNode revokes one device and cuts it off at once. s.mu must be held.
 func (s *Service) revokeNode(ctx context.Context, id, actor string) {
 	if s.store.Revoke(ctx, id, actor) == nil {
+		_ = s.store.DropNodeDemand(ctx, id) // a revoked device never loads again, its stored choice is dead weight
 		s.rev.markRevoked(id)
 		s.broker.CancelNode(id)
 		s.pool.Heartbeat(id, false, 0)

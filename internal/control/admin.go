@@ -332,6 +332,7 @@ func (s *Service) revoke(w http.ResponseWriter, r *http.Request) {
 		deny(w, 409)
 		return
 	}
+	_ = s.store.DropNodeDemand(r.Context(), id)
 	s.rev.markRevoked(id) // before returning: revocation must be effective immediately
 	s.broker.CancelNode(id)
 	s.pool.Heartbeat(id, false, 0)

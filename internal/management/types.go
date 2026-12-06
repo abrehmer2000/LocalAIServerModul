@@ -147,6 +147,13 @@ const KeepAliveHeader = "X-KI-Keep-Alive"
 // MaxKeepAliveSeconds caps what a client's keep_alive can extend the idle time to; "forever" (-1) means this.
 const MaxKeepAliveSeconds = 3600
 
+// LoadDeadlineHeader carries the seconds the gateway still waits for the answer; an agent never waits longer than
+// that for an on-demand engine, so the gateway can still re-route. Set by the gateway only.
+const LoadDeadlineHeader = "X-KI-Load-Deadline"
+
+// LoadDeadlineMarginSeconds is what the agent leaves of the gateway's deadline for the re-route.
+const LoadDeadlineMarginSeconds = 30
+
 // KeepAliveUnload is the keep-alive value (header, tunnel.Task) for "unload an on-demand model after this request",
 // Ollama's keep_alive 0. Fixed models ignore it.
 const KeepAliveUnload = -1

@@ -27,7 +27,7 @@ func cfg(nodes ...config.Node) config.Config {
 	return config.Config{
 		Listen:           "127.0.0.1:8080",
 		Database:         "unused.db",
-		TimeoutSeconds:   5,
+		TimeoutSeconds:   60,
 		QueueWaitSeconds: 1,
 		MaxBodyBytes:     4096,
 		MaxOutputTokens:  128,
@@ -291,13 +291,13 @@ func TestTimeoutBeforeFirstToken(t *testing.T) {
 	}))
 	defer upstream.Close()
 	c := cfg(node("n", upstream.URL))
-	c.TimeoutSeconds = 1
 	a := &memoryAudit{}
 	g, err := New(c, a)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer g.Close()
+	g.cfg.TimeoutSeconds = 1 // below the validated minimum, only to keep the test fast
 	s := httptest.NewServer(g.Handler())
 	defer s.Close()
 	resp, err := request(s.URL, testKey, "u", chat)

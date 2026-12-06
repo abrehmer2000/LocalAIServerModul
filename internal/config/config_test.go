@@ -21,7 +21,7 @@ func TestTransportValidation(t *testing.T) {
 	} {
 		c := Config{
 			Listen:          tt.listen,
-			TimeoutSeconds:  10,
+			TimeoutSeconds:  60,
 			MaxBodyBytes:    1024,
 			MaxOutputTokens: 128,
 			Keys:            []Key{{ID: "app", SHA256: hex.EncodeToString(h[:])}},
