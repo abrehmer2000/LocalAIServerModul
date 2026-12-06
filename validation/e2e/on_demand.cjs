@@ -73,7 +73,9 @@ async function main() {
     step('a later request loads the model again');
     await waitFor(() => loaded(stack), 'running model listed in /api/ps', 30000);
     const entry = (await psModels(stack)).find((m) => m.name.startsWith('local-gguf'));
-    assert.ok(Date.parse(entry.expires_at) > Date.now() && Date.parse(entry.expires_at) < Date.now() + 3600e3, entry.expires_at);
+    // expires_at is as fresh as the last heartbeat, so with a 5 s idle time it may just have passed.
+    const exp = Date.parse(entry.expires_at);
+    assert.ok(exp > Date.now() - 60e3 && exp < Date.now() + 3600e3, entry.expires_at);
     step('/api/ps lists the running model with its planned unload time');
     await waitFor(async () => (await state()) === 'standby', 'standby again', 30000);
 
