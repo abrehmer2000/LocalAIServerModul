@@ -153,7 +153,9 @@ const hubSHA = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
 func hubRoutes() map[string]http.HandlerFunc {
 	candidate := `{"profile":{"license":"apache-2.0"},"model":{"id":"repo-q4_k_m","repository":"konto/repo","filename":"repo-Q4_K_M.gguf",` +
 		`"commit":"` + strings.Repeat("b", 40) + `","sha256":"` + hubSHA + `","size":1600000000}}`
-	return map[string]http.HandlerFunc{"POST /admin/hub/resolve": jsonReply(candidate), "POST /admin/hub/approve": jsonReply(candidate)}
+	return map[string]http.HandlerFunc{"POST /admin/hub/resolve": jsonReply(candidate), "POST /admin/hub/approve": jsonReply(candidate),
+		"POST /admin/models/repo-q4_k_m/deploy": jsonReply(`{"status":"starting","node_id":"n1"}`),
+		"GET /admin/models/repo-q4_k_m/status":  jsonReply(`{"servers":[{"node_id":"n1","state":"running"}]}`)}
 }
 
 func TestPullAsksAndApprovesTheShownSHA(t *testing.T) {
@@ -189,11 +191,64 @@ func TestPullDeclinedApprovesNothing(t *testing.T) {
 	}
 }
 
-func TestPullCatalogNameHintsAtDashboard(t *testing.T) {
-	app, _, bodies := fakeZentrale(t, hubRoutes())
-	err := app.pull(context.Background(), "gemma-4-e4b", cliOpts{yes: true})
-	if err == nil || !strings.Contains(err.Error(), "Dashboard") || len(*bodies) != 0 {
-		t.Fatalf("catalog names need the dashboard hint without a request: %v", err)
+func TestPullCatalogNameDeploysAndWaitsUntilReady(t *testing.T) {
+	polls := 0
+	states := []string{`{"node_id":"n0","state":"running"}`, // another server: not ours
+		`{"node_id":"n2","state":"waiting_for_agent"}`, `{"node_id":"n2","state":"downloading","downloaded":1,"total":4000000000}`,
+		`{"node_id":"n2","state":"downloading","downloaded":2000000000,"total":4000000000}`, `{"node_id":"n2","state":"standby"}`}
+	app, out, bodies := fakeZentrale(t, map[string]http.HandlerFunc{
+		"POST /admin/models/gemma-4-e4b/deploy": jsonReply(`{"status":"waiting_for_agent","node_id":"n2"}`),
+		"GET /admin/models/gemma-4-e4b/status": func(w http.ResponseWriter, _ *http.Request) {
+			polls++
+			_, _ = io.WriteString(w, `{"servers":[`+states[0]+`,`+states[min(polls, len(states)-1)]+`]}`)
+		}})
+	if err := app.pull(context.Background(), "gemma-4-e4b", cliOpts{device: "buero-pc"}); err != nil {
+		t.Fatal(err)
+	}
+	var sent map[string]string
+	_ = json.Unmarshal([]byte((*bodies)["/admin/models/gemma-4-e4b/deploy"][0]), &sent)
+	if sent["device"] != "buero-pc" || sent["approve_sha256"] != "" {
+		t.Fatalf("deploy request %v", sent)
+	}
+	for _, part := range []string{"Wartet auf den Server", "Lädt herunter: 0 % von 4,0 GB", "Lädt herunter: 50 %",
+		"ki-basis run gemma-4-e4b"} {
+		if !strings.Contains(out.String(), part) {
+			t.Fatalf("pull output lacks %q:\n%s", part, out.String())
+		}
+	}
+}
+
+func TestPullListsServersWhenOneMustBeChosen(t *testing.T) {
+	conflict := func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusConflict)
+		_, _ = io.WriteString(w, `{"error":"device_required","devices":["buero-pc","labor"]}`)
+	}
+	app, _, _ := fakeZentrale(t, map[string]http.HandlerFunc{"POST /admin/models/gemma-4-e4b/deploy": conflict})
+	errOut := &bytes.Buffer{}
+	app.errOut = errOut
+	err := app.pull(context.Background(), "gemma-4-e4b", cliOpts{})
+	if err == nil || !strings.Contains(err.Error(), "--geraet") || !strings.Contains(errOut.String(), "labor") {
+		t.Fatalf("device_required must name the flag and list the servers: %v / %s", err, errOut)
+	}
+}
+
+func TestPullReportsFailedDeployAndApproveOnlyStops(t *testing.T) {
+	routes := hubRoutes()
+	routes["GET /admin/models/repo-q4_k_m/status"] = jsonReply(`{"servers":[{"node_id":"n1","state":"error","error":"hash_mismatch"}]}`)
+	app, _, bodies := fakeZentrale(t, routes)
+	err := app.pull(context.Background(), "hf.co/konto/repo", cliOpts{yes: true})
+	if err == nil || !strings.Contains(err.Error(), "hash_mismatch") {
+		t.Fatalf("a failed deploy must fail pull: %v", err)
+	}
+	var sent map[string]string
+	_ = json.Unmarshal([]byte((*bodies)["/admin/models/repo-q4_k_m/deploy"][0]), &sent)
+	if sent["approve_sha256"] != hubSHA {
+		t.Fatalf("deploy must carry the approved SHA: %v", sent)
+	}
+	app, _, bodies = fakeZentrale(t, hubRoutes())
+	if err := app.pull(context.Background(), "hf.co/konto/repo", cliOpts{yes: true, approveOnly: true}); err != nil ||
+		len((*bodies)["/admin/models/repo-q4_k_m/deploy"]) != 0 {
+		t.Fatalf("--nur-freigeben must not deploy: %v", err)
 	}
 }
 
@@ -326,7 +381,7 @@ func TestPullAsksForUnknownLicense(t *testing.T) {
 	ref := "hf.co/k/r"
 	app, out, bodies := fakeZentrale(t, routes())
 	app.in = strings.NewReader("j\nj\n")
-	err := app.pull(context.Background(), ref, cliOpts{})
+	err := app.pull(context.Background(), ref, cliOpts{approveOnly: true})
 	if err != nil || !strings.Contains(approved(bodies), `"accept_unknown_license":true`) {
 		t.Fatalf("both answers yes: %v %s", err, approved(bodies))
 	}
@@ -344,7 +399,7 @@ func TestPullAsksForUnknownLicense(t *testing.T) {
 		t.Fatalf("--yes alone must not confirm an unknown licence: %v", err)
 	}
 	app, _, bodies = fakeZentrale(t, routes())
-	if err := app.pull(context.Background(), ref, cliOpts{yes: true, licenseOK: true}); err != nil ||
+	if err := app.pull(context.Background(), ref, cliOpts{yes: true, licenseOK: true, approveOnly: true}); err != nil ||
 		!strings.Contains(approved(bodies), `"accept_unknown_license":true`) {
 		t.Fatalf("--yes with the flag: %v", err)
 	}

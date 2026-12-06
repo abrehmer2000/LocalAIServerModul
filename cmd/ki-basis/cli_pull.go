@@ -6,7 +6,10 @@ import (
 	"errors"
 	"fmt"
 	"localaiserver/internal/catalog"
+	"localaiserver/internal/management"
+	"net/url"
 	"strings"
+	"time"
 )
 
 // hubCandidate is the answer of /admin/hub/resolve and /admin/hub/approve.
@@ -24,13 +27,11 @@ type hubCandidate struct {
 	} `json:"model"`
 }
 
-// pull approves a Hugging Face model for the library: it shows what the Zentrale resolved and, after confirmation,
-// approves exactly that commit and SHA-256. The download itself happens when the model is assigned in the dashboard.
+// pull makes a model ready like "ollama pull": a Hugging Face model is first shown and approved (exact commit and
+// SHA-256); then the model is deployed on a server and pull waits until it is downloaded and ready for "ki-basis run".
 func (a *cliApp) pull(ctx context.Context, ref string, opts cliOpts) error {
-	if !strings.Contains(ref, "/") {
-		return fmt.Errorf("„%s“ ist ein Katalogmodell. Katalogmodelle werden im Dashboard einem Server zugewiesen "+
-			"(„Server hinzufügen“ oder „Modell hinzufügen“). Mit „ki-basis pull hf.co/<konto>/<repo>[:quant]“ geben Sie ein "+
-			"Modell von Hugging Face frei", ref)
+	if !strings.Contains(ref, "/") { // a catalog name is already pinned and approved by the release
+		return a.deploy(ctx, ref, "", opts)
 	}
 	request := map[string]any{"ref": ref, "file": opts.file}
 	var c hubCandidate
@@ -60,9 +61,90 @@ func (a *cliApp) pull(ctx context.Context, ref string, opts cliOpts) error {
 	if err := a.conn.callJSON(ctx, "POST", "/admin/hub/approve", request, nil); err != nil {
 		return err
 	}
-	fmt.Fprintf(a.out, "Freigegeben: %s\nDas Modell lässt sich jetzt im Dashboard unter „Modell hinzufügen“ einem Server zuweisen "+
-		"(Download mit Prüfsumme).\n", m.ID)
-	return nil
+	fmt.Fprintf(a.out, "Freigegeben: %s\n", m.ID)
+	if opts.approveOnly {
+		fmt.Fprintf(a.out, "Bereitstellen später mit „ki-basis pull %s“ oder im Dashboard unter „Modell hinzufügen“.\n", m.ID)
+		return nil
+	}
+	return a.deploy(ctx, m.ID, m.SHA256, opts)
+}
+
+// deployStatus is one server of GET /admin/models/{alias}/status.
+type deployStatus struct {
+	NodeID     string `json:"node_id"`
+	State      string `json:"state"`
+	Downloaded int64  `json:"downloaded"`
+	Total      int64  `json:"total"`
+	Error      string `json:"error"`
+}
+
+// deploy asks the Zentrale to put alias on one server and follows its status until the model can answer.
+// Ctrl+C only ends the waiting here; the server keeps downloading.
+func (a *cliApp) deploy(ctx context.Context, alias, sha string, opts cliOpts) error {
+	var started struct {
+		NodeID     string `json:"node_id"`
+		StatusPath string `json:"status_path"`
+	}
+	request := map[string]any{"device": opts.device, "approve_sha256": sha}
+	path := "/admin/models/" + url.PathEscape(alias)
+	if err := a.conn.callJSON(ctx, "POST", path+"/deploy", request, &started); err != nil {
+		var api *cliError
+		if errors.As(err, &api) && len(api.devices) > 0 {
+			fmt.Fprintln(a.errOut, "Server:\n  "+strings.Join(api.devices, "\n  "))
+		}
+		return err
+	}
+	fmt.Fprintf(a.out, "Wird bereitgestellt: %s (Strg+C beendet nur die Anzeige, der Server lädt weiter)\n", alias)
+	last := ""
+	for {
+		var status struct {
+			Servers []deployStatus `json:"servers"`
+		}
+		if err := a.conn.callJSON(ctx, "GET", path+"/status", nil, &status); err != nil {
+			return err
+		}
+		for _, s := range status.Servers {
+			if s.NodeID != started.NodeID {
+				continue
+			}
+			switch s.State {
+			case management.StateRunning, management.StateStandby:
+				fmt.Fprintf(a.out, "Bereit. Loslegen mit: ki-basis run %s\n", alias)
+				return nil
+			case management.StateError:
+				return fmt.Errorf("Bereitstellung fehlgeschlagen (%s). Details im Dashboard.", s.Error) //nolint:staticcheck // German text
+			}
+			if line := progressLine(s); line != last {
+				fmt.Fprintln(a.out, line)
+				last = line
+			}
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(a.pollEvery):
+		}
+	}
+}
+
+// progressLine says in words what the server does; a download shows the percentage in steps of 5 so a pipe stays short.
+func progressLine(s deployStatus) string {
+	switch s.State {
+	case management.StateDownloading:
+		if s.Total > 0 {
+			return fmt.Sprintf("Lädt herunter: %d %% von %s", s.Downloaded*100/s.Total/5*5, humanSize(s.Total))
+		}
+		return "Lädt herunter …"
+	case management.StateVerifying:
+		return "Prüft die Prüfsumme …"
+	case management.StateCopying:
+		return "Kopiert die Modelldatei …"
+	case management.StateRuntimeDownloading:
+		return "Lädt die Laufzeit (llama.cpp) …"
+	case management.StateStarting, management.StateDownloaded:
+		return "Startet das Modell …"
+	}
+	return "Wartet auf den Server …"
 }
 
 // confirm asks a yes/no question; anything but j, ja, y or yes (and a closed stdin) means no.

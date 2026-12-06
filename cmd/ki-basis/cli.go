@@ -28,12 +28,13 @@ type cliApp struct {
 	sigs        chan os.Signal // Ctrl+C; injectable for tests
 	now         func() time.Time
 	loadHint    time.Duration // how long a preload may take before "Modell wird geladen" appears
+	pollEvery   time.Duration // how often pull asks for the deploy status
 }
 
 // cliOpts are the flags of the commands; each command accepts only its own.
 type cliOpts struct {
-	yes, licenseOK bool
-	file           string
+	yes, licenseOK, approveOnly bool
+	file, device                string
 }
 
 // maxStdinPrompt bounds a prompt that is piped in.
@@ -51,6 +52,8 @@ func cliCommand(name string) func([]string) error {
 		if name == "pull" {
 			flags.StringVar(&opts.file, "datei", "", "genauer GGUF-Dateiname, wenn mehrere passen")
 			flags.BoolVar(&opts.licenseOK, "lizenz-unbekannt-ok", false, "auch ein Modell mit unbekannter Lizenz freigeben")
+			flags.StringVar(&opts.device, "geraet", "", "Server, auf dem das Modell bereitgestellt wird (bei mehreren Servern)")
+			flags.BoolVar(&opts.approveOnly, "nur-freigeben", false, "nur freigeben, nicht bereitstellen")
 		}
 		pos, err := parseInterspersed(flags, args)
 		if err != nil {
@@ -65,6 +68,7 @@ func cliCommand(name string) func([]string) error {
 		}
 		stat, _ := os.Stdin.Stat()
 		app := &cliApp{conn: conn, in: os.Stdin, out: os.Stdout, errOut: os.Stderr, now: time.Now, loadHint: 500 * time.Millisecond,
+			pollEvery:   time.Second,
 			interactive: stat != nil && stat.Mode()&os.ModeCharDevice != 0, sigs: make(chan os.Signal, 1)}
 		signal.Notify(app.sigs, os.Interrupt)
 		defer signal.Stop(app.sigs)
@@ -110,7 +114,8 @@ func checkCLIArgs(name string, pos []string) error {
 	usage := map[string]string{"ls": "ki-basis ls", "ps": "ki-basis ps",
 		"run":  "ki-basis run <modell> [prompt]  (ein Prompt mit führendem „-“ nach „--“, z. B. run m -- \"-1 plus 1\")",
 		"stop": "ki-basis stop <modell>", "show": "ki-basis show <modell>", "rm": "ki-basis rm <modellname> [--yes]",
-		"pull": "ki-basis pull hf.co/<konto>/<repo>[:quant] [--yes] [--datei <name.gguf>] [--lizenz-unbekannt-ok]"}[name]
+		"pull": "ki-basis pull <katalogmodell>|hf.co/<konto>/<repo>[:quant] [--yes] [--geraet <server>] [--nur-freigeben] " +
+			"[--datei <name.gguf>] [--lizenz-unbekannt-ok]"}[name]
 	switch {
 	case (name == "ls" || name == "ps") && len(pos) != 0, slices.Contains([]string{"stop", "pull", "rm", "show"}, name) && len(pos) != 1,
 		name == "run" && len(pos) == 0:

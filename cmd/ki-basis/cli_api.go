@@ -11,11 +11,12 @@ import (
 
 // cliError is an error answer of the Zentrale; Error() is the German text shown to the user.
 type cliError struct {
-	status int
-	code   string
-	msg    string
-	files  []string // the candidates of hub_ambiguous
-	usedBy []string // the servers, plans and grants that keep a model (hub_model_in_use)
+	status  int
+	code    string
+	msg     string
+	files   []string // the candidates of hub_ambiguous
+	usedBy  []string // the servers, plans and grants that keep a model (hub_model_in_use)
+	devices []string // the servers to choose from (device_required)
 }
 
 // cliErrorTexts mirror the dashboard texts (internal/webui/assets/app.js) and FEHLERCODES.md.
@@ -46,6 +47,14 @@ var cliErrorTexts = map[string]string{
 	"hub_model_in_use":    "Das Modell wird noch von Servern, Plänen oder Platzfreigaben verwendet. Erst dort entfernen.",
 	"hub_model_not_found": "Es gibt kein Bibliotheksmodell mit diesem Namen. Katalogmodelle lassen sich nicht entfernen.",
 	"hub_models_disabled": "Der Server lehnt Modelle der offenen Bibliothek ab (Agentenfenster, „Erweiterte Einstellungen“).",
+	"device_required":     "Es gibt mehrere Server. Bitte mit --geraet einen auswählen.",
+	"no_device":           "Noch kein Server angemeldet. Zuerst im Dashboard „Server hinzufügen“ ausführen.",
+	"device_not_found":    "Diesen Server gibt es nicht. „--geraet“ prüfen.",
+	"model_not_in_catalog": "Dieses Modell steht weder im Katalog noch in der Bibliothek. " +
+		"Hugging-Face-Modelle mit „ki-basis pull hf.co/<konto>/<repo>“ holen.",
+	"no_free_slot":            "Alle Modellplätze des Servers sind belegt. Erst ein Modell mit „ki-basis rm“ oder im Dashboard entfernen.",
+	"slot_grant_failed":       "Der Auftrag für einen weiteren Modellplatz ist fehlgeschlagen. Im Dashboard wiederholen oder verwerfen.",
+	"existing_model_required": "Lokale Modelle lassen sich nur im Dashboard mit Dateipfad bereitstellen.",
 }
 
 func (e *cliError) Error() string {
@@ -62,14 +71,15 @@ func (e *cliError) Error() string {
 func parseCLIError(status int, body []byte) *cliError {
 	e := &cliError{status: status}
 	var v struct {
-		Error  json.RawMessage `json:"error"`
-		Files  []string        `json:"files"`
-		UsedBy []string        `json:"used_by"`
+		Error   json.RawMessage `json:"error"`
+		Files   []string        `json:"files"`
+		UsedBy  []string        `json:"used_by"`
+		Devices []string        `json:"devices"`
 	}
 	if json.Unmarshal(body, &v) != nil {
 		return e
 	}
-	e.files, e.usedBy = v.Files, v.UsedBy
+	e.files, e.usedBy, e.devices = v.Files, v.UsedBy, v.Devices
 	var text string
 	var obj struct{ Code, Message string }
 	switch {
