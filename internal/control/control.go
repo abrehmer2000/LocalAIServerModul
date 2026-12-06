@@ -60,6 +60,7 @@ type Service struct {
 	// droppedSlots: revoked slot devices whose agent has confirmed them as stopped.
 	droppedSlots map[string]bool
 	resolve      func(context.Context, *http.Client, string) (management.Model, error) // network catalog lookup
+	hubBase      string                                                                // Hugging Face origin of library lookups
 }
 
 // Fingerprint returns the hex SHA-256 of der.
@@ -108,11 +109,15 @@ func New(c config.Config, store *store.Store, p *pool.Pool) (*Service, error) {
 		seen:      map[string]time.Time{},
 		warned:    map[string]bool{},
 		resolve:   catalog.Resolve,
+		hubBase:   catalog.HubBase,
 		clientTLS: &tls.Config{MinVersion: tls.VersionTLS12, RootCAs: roots, ClientCAs: roots},
 	}
 	s.clientTLS.GetClientCertificate = s.clientCertificate
 	s.gatewayCert.Store(cert)
 	s.gatewayPair.Store(&pair)
+	if err = s.loadHub(context.Background()); err != nil {
+		return nil, err
+	}
 	devices, err := store.Devices(context.Background())
 	if err != nil {
 		return nil, err

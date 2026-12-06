@@ -13,3 +13,6 @@ func ValidReportForTest(r management.Report) bool { return validReport(r) }
 func SetResolverForTest(s *Service, f func(ctx context.Context, c *http.Client, alias string) (management.Model, error)) {
 	s.resolve = f
 }
+
+// SetHubBaseForTest points library lookups at a fake Hugging Face.
+func SetHubBaseForTest(s *Service, base string) { s.hubBase = base }

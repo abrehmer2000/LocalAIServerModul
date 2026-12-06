@@ -15,6 +15,7 @@ import (
 	"strings"
 	"time"
 
+	"localaiserver/internal/catalog"
 	"localaiserver/internal/management"
 )
 
@@ -531,8 +532,12 @@ func (g *Gateway) ollamaTags(w http.ResponseWriter, r *http.Request) {
 }
 
 // servedName maps "name:latest" to the served "name", as real Ollama treats both as one model. A model that is
-// literally served with the suffix keeps its name.
+// literally served with the suffix keeps its name. An Ollama reference "hf.co/<repo>:<quant>" maps to the alias of
+// the approved open-library model (catalog.HubAlias), when that one is served.
 func (g *Gateway) servedName(name string) string {
+	if alias, ok := catalog.HubAliasOf(name); ok && slices.Contains(g.pool.Models(), alias) {
+		return alias
+	}
 	bare, ok := strings.CutSuffix(name, ":latest")
 	if !ok || bare == "" {
 		return name
@@ -588,6 +593,12 @@ func (g *Gateway) ollamaManage(pull bool) http.HandlerFunc {
 			v.Model = v.Name
 		}
 		v.Model = g.servedName(v.Model)
+		if _, hub := catalog.HubAliasOf(v.Model); hub && !slices.Contains(g.pool.Models(), v.Model) {
+			// Clients never fetch models on their own: an administrator approves them by hash first.
+			writeJSON(w, 403, map[string]string{
+				"error": "Modell erst im Dashboard freigeben (Modell von Hugging Face). Clients laden keine Modelle selbst."})
+			return
+		}
 		if !slices.Contains(g.pool.Models(), v.Model) {
 			writeJSON(w, 404, map[string]string{
 				"error": "Modell \"" + v.Model + "\" ist nicht freigegeben. Modelle werden im KI-Basis-Dashboard installiert."})

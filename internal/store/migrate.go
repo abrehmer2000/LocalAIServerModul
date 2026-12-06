@@ -39,6 +39,9 @@ func migrations() []migration {
 		// acknowledgement, and is used until the slot device has a plan of its own.
 		{version: 6, sql: `
  CREATE TABLE IF NOT EXISTS node_demand(node_id TEXT PRIMARY KEY, on_demand INTEGER NOT NULL, idle_seconds INTEGER NOT NULL);`},
+		// Library models (any Hugging Face GGUF an operator approved by hash): catalog profile as JSON.
+		{version: 7, sql: `
+ CREATE TABLE IF NOT EXISTS hub_models(alias TEXT PRIMARY KEY, profile TEXT NOT NULL);`},
 	}
 }
 

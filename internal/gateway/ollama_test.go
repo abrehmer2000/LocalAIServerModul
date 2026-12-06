@@ -359,3 +359,31 @@ func TestOllamaListName(t *testing.T) {
 		}
 	}
 }
+
+// An approved open-library model is pulled "successfully" by its Ollama name; an unknown one is refused (403).
+func TestOllamaPullHubReference(t *testing.T) {
+	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = io.WriteString(w, `{"choices":[{"message":{"content":"x"},"finish_reason":"stop"}]}`)
+	}))
+	t.Cleanup(up.Close)
+	hub := node("h", up.URL)
+	hub.Model, hub.UpstreamModel = catalog.HubAlias("acme/Tiny-GGUF", "Q4_K_M"), "x"
+	g, err := New(cfg(node("a", up.URL), hub), &memoryAudit{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(g.Close)
+	s := httptest.NewServer(g.Handler())
+	t.Cleanup(s.Close)
+	status, body, _ := postJSON(s.URL, "/api/pull", testKey, `{"model":"hf.co/acme/Tiny-GGUF:Q4_K_M","stream":false}`)
+	if status != 200 || strings.TrimSpace(body) != `{"status":"success"}` {
+		t.Error("freigegeben", status, body)
+	}
+	status, body, _ = postJSON(s.URL, "/api/pull", testKey, `{"model":"hf.co/acme/Other-GGUF:Q4_K_M"}`)
+	if status != 403 || !strings.Contains(body, "Modell erst im Dashboard freigeben") {
+		t.Error("unbekannt", status, body)
+	}
+	if status, _, _ := postJSON(s.URL, "/api/pull", testKey, `{"model":"hf.co/../etc:x"}`); status != 404 {
+		t.Error("ungültige Referenz", status)
+	}
+}

@@ -570,7 +570,12 @@ KB.register("nodes", (ctx) => {
         add.disabled = false;
       }
     });
-    form.append(select, path, hint, demand.el, add, note);
+    // An approved library model is preselected after the reload; the open form keeps the periodic refresh from rebuilding it.
+    const hub = ctx.hubForm((alias) => {
+      addForms.set(parent.id, { open: true, model: alias, path: path.value });
+      void load();
+    });
+    form.append(select, path, hint, demand.el, add, note, hub);
     return form;
   }
   function renderDevices(data) {

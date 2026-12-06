@@ -88,7 +88,7 @@ Hinweise:
 
 ## 3. Verwaltungsfehler (Dashboard, `/admin/…`)
 
-Verwaltungsaktionen liefern `{"error": …}` mit Codes wie `gateway_certificate_host_mismatch`, `node_or_revision_conflict`, `enrollment_not_created`, `catalog_unreachable`, `catalog_access_required`, `outbound_agent_required`, `model_not_in_catalog`, `node_not_ready_or_busy`, `node_test_no_complete_answer` (keine Textantwort; ein Ende durch Ausgabelimit `length` zählt als Erfolg, solange Text ankommt) und `model_hash_conflict`. Das Dashboard übersetzt sie in Klartext; die Maßnahme steht in der angezeigten Meldung.
+Verwaltungsaktionen liefern `{"error": …}` mit Codes wie `gateway_certificate_host_mismatch`, `node_or_revision_conflict`, `enrollment_not_created`, `catalog_unreachable`, `catalog_access_required`, `outbound_agent_required`, `model_not_in_catalog`, die Bibliothekscodes `hub_ref_invalid`, `hub_not_found`, `hub_no_match`, `hub_ambiguous` (mit Dateiliste), `hub_gated`, `hub_missing_integrity`, `hub_approval_required`, `hub_alias_taken`, `node_not_ready_or_busy`, `node_test_no_complete_answer` (keine Textantwort; ein Ende durch Ausgabelimit `length` zählt als Erfolg, solange Text ankommt) und `model_hash_conflict`. Das Dashboard übersetzt sie in Klartext; die Maßnahme steht in der angezeigten Meldung.
 
 Zusätzlich für Schlüssel und Netzwerk:
 

@@ -115,6 +115,7 @@ var builtin = []Profile{{
 var (
 	mu    sync.RWMutex
 	local []Profile
+	hub   []Profile // open-library entries the operator approved in the dashboard (see hub.go)
 )
 
 var (
@@ -127,7 +128,8 @@ func List() []Profile {
 	mu.RLock()
 	defer mu.RUnlock()
 	out := append([]Profile(nil), builtin...)
-	return append(out, local...)
+	out = append(out, local...)
+	return append(out, hub...)
 }
 
 // Lookup finds an entry by alias.
@@ -213,6 +215,9 @@ func setLocal(in []Profile) error {
 	defer mu.Unlock()
 	seen := map[string]bool{}
 	for _, p := range builtin {
+		seen[p.Alias] = true
+	}
+	for _, p := range hub {
 		seen[p.Alias] = true
 	}
 	for _, p := range in {

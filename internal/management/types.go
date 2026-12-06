@@ -20,6 +20,9 @@ type Model struct {
 	Size       int64  `json:"size"`
 	// Embedding starts the engine in embeddings-only mode (llama-server --embeddings).
 	Embedding bool `json:"embedding,omitempty"`
+	// Hub marks a model from the open library (any Hugging Face GGUF the operator approved by hash); agents
+	// have no catalog entry for it and trust the pinned descriptor of the control plane.
+	Hub bool `json:"hub,omitempty"`
 }
 
 // Plan tells an agent what to do with which model.

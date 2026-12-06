@@ -194,6 +194,16 @@ window.KB = {
       "Der Agent hat noch keine geprüfte GGUF-Datei gemeldet. Auf dem Agenten eine Datei wählen und die Prüfsumme abwarten.",
     local_model_approval_required:
       "Die Prüfsumme der Datei muss zuerst freigegeben werden.",
+    hub_ref_invalid:
+      "Ungültige Referenz. Erlaubt ist hf.co/<Konto>/<Repository>:<Quantisierung>, z. B. hf.co/bartowski/gemma-2-2b-it-GGUF:Q4_K_M.",
+    hub_not_found: "Das Repository wurde bei Hugging Face nicht gefunden.",
+    hub_no_match: "Keine passende GGUF-Datei gefunden. Quantisierung oder Dateiname prüfen (geteilte Dateien werden nicht unterstützt).",
+    hub_ambiguous: "Mehrere Dateien passen. Bitte eine auswählen.",
+    hub_gated: "Das Repository verlangt eine Zustimmung bei Hugging Face und kann nicht geladen werden.",
+    hub_missing_integrity: "Für diese Datei liefert Hugging Face keine Prüfsumme. Sie kann nicht freigegeben werden.",
+    hub_approval_required: "Die Prüfsumme stimmt nicht mit der Freigabe überein. Bitte erneut prüfen.",
+    hub_alias_taken: "Der Modellname ist bereits vergeben (anderes Modell oder andere Datei).",
+    catalog_invalid: "Hugging Face lieferte unerwartete Daten. Später erneut versuchen.",
     catalog_access_required:
       "Die Modellquelle verlangt eine Freigabe. Download wurde nicht gestartet.",
     outbound_agent_required:
@@ -226,10 +236,12 @@ window.KB = {
     if (!response.ok) {
       const code =
         typeof data.error === "string" ? data.error : data.error?.code;
-      throw Error(
+      const failure = Error(
         errorMessages[code] ||
           "Verwaltungsaktion fehlgeschlagen (HTTP " + response.status + ").",
       );
+      failure.data = data; // e.g. the file choices of hub_ambiguous
+      throw failure;
     }
     return data;
   }

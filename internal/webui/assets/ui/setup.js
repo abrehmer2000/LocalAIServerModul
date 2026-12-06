@@ -75,6 +75,14 @@ KB.register("setup", (ctx) => {
       }
     }
   }
+  // The open library: an approved model joins the catalog and is chosen for this server.
+  byId("model-hub").append(
+    ctx.hubForm((alias) => {
+      byId("server-model").value = alias;
+      S.modelTouched = true;
+      void load();
+    }),
+  );
   // CPU-only servers start with a small model unless the model field was edited.
   function preselectModel() {
     const ref = (S.latestOverview?.devices || []).find((x) => x.report?.os && !x.revoked)?.report;

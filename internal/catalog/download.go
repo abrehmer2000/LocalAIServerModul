@@ -17,6 +17,9 @@ var commitPattern = regexp.MustCompile(`^[a-f0-9]{40}$`)
 // ValidModel reports whether m is well-formed and passes the download allowlist.
 func ValidModel(m management.Model) bool {
 	p, ok := Lookup(m.ID)
+	if m.Hub {
+		return validHubModel(m, p, ok)
+	}
 	if ok && p.Commit != "" && m.Commit != p.Commit {
 		return false
 	}
@@ -77,6 +80,11 @@ func ProjectorURL(m management.Model, pr Projector) string { return fileURL(m, p
 // hubMeta is the part of the Hugging Face model API response that pinning needs.
 type hubMeta struct {
 	SHA      string `json:"sha"`
+	Gated    any    `json:"gated"` // false, or "auto"/"manual" for repositories that need an accepted licence
+	CardData struct {
+		License any `json:"license"`
+	} `json:"cardData"`
+	Tags     []string `json:"tags"`
 	Siblings []struct {
 		Filename string `json:"rfilename"`
 		Size     int64  `json:"size"`
@@ -89,20 +97,25 @@ type hubMeta struct {
 
 // fetchHubMeta loads and decodes the model metadata; failures map to fixed catalog error codes.
 func fetchHubMeta(ctx context.Context, client *http.Client, url string) (hubMeta, error) {
-	var meta hubMeta
+	meta, _, err := getHubMeta(ctx, client, url)
+	return meta, err
+}
+
+// getHubMeta is fetchHubMeta that also returns the HTTP status (0 when the host was not reached).
+func getHubMeta(ctx context.Context, client *http.Client, url string) (meta hubMeta, status int, err error) {
 	req, _ := http.NewRequestWithContext(ctx, "GET", url, nil)
 	resp, err := client.Do(req)
 	if err != nil {
-		return meta, errors.New("catalog_unreachable")
+		return meta, 0, errors.New("catalog_unreachable")
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != 200 {
-		return meta, errors.New("catalog_access_required")
+		return meta, resp.StatusCode, errors.New("catalog_access_required")
 	}
 	if json.NewDecoder(io.LimitReader(resp.Body, 4<<20)).Decode(&meta) != nil {
-		return meta, errors.New("catalog_invalid")
+		return meta, 200, errors.New("catalog_invalid")
 	}
-	return meta, nil
+	return meta, 200, nil
 }
 
 // Resolve pins an approved catalog entry to its immutable upstream commit and LFS hash.

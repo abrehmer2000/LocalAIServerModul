@@ -2,6 +2,12 @@
 
 Verhaltensänderungen seit Commit `84cc728` (Stand 01.12.2026). Das Umstellen einer bestehenden Installation beschreibt [UPGRADE.md](UPGRADE.md). Fehlerbedeutungen: [FEHLERCODES.md](FEHLERCODES.md). Begriffe: [GLOSSAR.md](GLOSSAR.md).
 
+## Offene Modellbibliothek: GGUF von Hugging Face mit Freigabe
+
+- **Modell von Hugging Face**: Im Dashboard (Einrichten und „Modell hinzufügen“) gibt der Administrator `hf.co/<konto>/<repo>:<quant>` oder `<konto>/<repo>` plus Dateiname ein. Die Zentrale löst die Referenz über die Hugging-Face-API auf (Datei zur Quantisierung, Commit, Größe, SHA-256 aus dem LFS-Zeiger, Lizenz) und zeigt sie als „ungeprüft“ an. Nach ausdrücklicher Bestätigung der SHA-256 wird das Modell mit festem Commit gespeichert (Datenbankschema 7) und erscheint wie ein Katalogmodell (`source: huggingface`). Mehrere Treffer, fehlende LFS-Prüfsumme, geteilte Dateien und gesperrte Repositories werden abgelehnt.
+- **Agent**: Das Modell trägt `hub: true`; der Agent prüft Repository, Datei, Commit und Größe strikt und lädt nur von Hugging Face mit SHA-256-Prüfung. Agenten ohne dieses Update lehnen solche Modelle als `invalid_model` ab.
+- **Ollama**: `/api/pull hf.co/<repo>:<quant>` meldet für freigegebene Modelle Erfolg (und die Ollama-Namen funktionieren bei chat/generate), sonst 403. Bilder (Projektor) werden für diese Modelle nicht unterstützt.
+
 ## Eigene GGUF-Dateien: Kopie statt Direktzugriff
 
 - **Pfadprüfung**: Pfade, die die Zentrale für ein eigenes Modell setzt, müssen absolut sein und auf `.gguf` enden. Der Agent meldet nur reguläre `.gguf`-Dateien (kein Symlink) mit GGUF-Kopf; sonst genau einen Fehlercode `local_model_unusable` ohne Name und Größe (kein Dateisystem-Orakel). Gleiches gilt für die Agent-Oberfläche.
