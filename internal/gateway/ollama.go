@@ -496,14 +496,15 @@ func (g *Gateway) ollama(kind string) http.HandlerFunc {
 			r2.Header.Set(management.KeepAliveHeader, strconv.Itoa(keepAlive))
 		}
 		r2.RemoteAddr = r.RemoteAddr
+		h := handler // per request: assigning the shared handler would turn every later request into a load
 		if loadOnly {
 			ow.reason = "load"
 			if keepAlive == management.KeepAliveUnload {
 				ow.reason = "unload"
 			}
-			handler = g.loadModel
+			h = g.loadModel
 		}
-		handler(ow, r2)
+		h(ow, r2)
 	})
 }
 

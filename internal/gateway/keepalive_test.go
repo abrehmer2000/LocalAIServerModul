@@ -158,6 +158,15 @@ func TestOllamaEmptyRequestLoadsOrUnloads(t *testing.T) {
 		if v["model"] == "" || v["created_at"] == "" {
 			t.Errorf("%s: %s", c.api, out)
 		}
+		// A real request right after a load must still reach the inference endpoint.
+		real := `{"model":"chat","messages":[{"role":"user","content":"hi"}],"stream":false}`
+		if strings.Contains(c.api, "generate") {
+			real = `{"model":"chat","prompt":"hi","stream":false}`
+		}
+		post(t, url, c.api, real)
+		if path.Load() != "/v1/chat/completions" {
+			t.Errorf("%s after a load: upstream %v", c.api, path.Load())
+		}
 	}
 }
 
