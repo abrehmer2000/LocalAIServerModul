@@ -330,7 +330,22 @@ func writeFileAtomic(path string, data []byte, overwrite bool) error {
 	if overwrite {
 		return os.Rename(temp.Name(), path)
 	}
-	return os.Link(temp.Name(), path)
+	err = os.Link(temp.Name(), path)
+	if err == nil || errors.Is(err, os.ErrExist) {
+		return err
+	}
+	// Some file systems (FAT, exFAT) have no hard links: exclusive create still never overwrites, only atomicity is lost.
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		return err
+	}
+	if _, err = f.Write(data); err == nil {
+		err = f.Sync()
+	}
+	if closeErr := f.Close(); err == nil {
+		err = closeErr
+	}
+	return err
 }
 
 // RunHeartbeats sends a heartbeat every 5 seconds until ctx ends; failures go to onError.
