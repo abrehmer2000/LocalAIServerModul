@@ -67,6 +67,20 @@ Werkzeuge, die nur Ollama sprechen, laufen gegen KI-Basis: `OLLAMA_HOST=https://
 - Modellverwaltung: `POST /api/pull` meldet für bereits bereitgestellte Modelle Erfolg (NDJSON `pulling manifest`, `success`, mit `stream: false` ein einzelnes `success`), lädt aber nichts; unbekannte Modelle ergeben 404 „nicht freigegeben“. `delete`, `create`, `copy`, `push`: 403 „Modellverwaltung erfolgt im KI-Basis-Dashboard.“
 - `/api/tags` und `/api/show` melden `size` 0 (Größe liegt der Zentrale nicht vor) und als `modified_at` den Zeitpunkt, zu dem die Zentrale das Modell erstmals auflistete.
 
+## Kommandozeile
+
+Für Einzelentwickler gibt es Ollama-ähnliche Befehle, die gegen die Zentrale laufen (Adresse, Schlüssel und CA stammen aus der lokalen Installation oder aus Umgebungsvariablen):
+
+| Befehl | Wirkung |
+|---|---|
+| `ki-basis ls` | bereite Modelle (Name, Größe, Status „bereit“ oder „Bereitschaft“; die Größe zeigt sich, solange das Modell geladen ist) |
+| `ki-basis ps` | geladene Modelle mit geplanter Entladezeit |
+| `ki-basis run <modell> [prompt]` | mit Prompt: eine Antwort streamen. Ohne Prompt: Chat im Terminal (`/bye` oder Strg+D beendet). Lädt das Modell vorab und meldet „Modell wird geladen …“ beim Kaltstart |
+| `ki-basis stop <modell>` | Modell entladen (`keep_alive 0`; wirkt wie im Teambetrieb beschrieben nur auf Bei-Bedarf-Modelle) |
+| `ki-basis pull hf.co/<konto>/<repo>[:quant]` | Administrator: zeigt Repository, Datei, Größe, Commit, SHA-256 und Lizenz, fragt „Freigeben? [j/N]“ (`--yes` überspringt, `--datei <name.gguf>` wählt bei mehreren Treffern) und gibt genau diese Prüfsumme frei. Zuweisen und Herunterladen erfolgen danach im Dashboard; Katalogmodelle werden dort zugewiesen |
+
+Verbindung: `KI_BASIS_URL` (Standard: `https://127.0.0.1:8443`, sonst Port aus der `config.json`), `KI_BASIS_API_KEY` und `KI_BASIS_CA` (Pfad der CA-Datei, Dashboard „Im Netzwerk freigeben“). Ohne diese Variablen liest der Befehl `access.json` und `pki/ca.crt` aus dem Datenverzeichnis der Zentrale (`--dir` oder `KI_BASIS_DIR`); das gelingt nur mit Administratorrechten (`sudo ki-basis ls`), weil die Dateien dem Dienstbenutzer gehören. Sonst nennt der Befehl, welche Variable zu setzen ist. Die TLS-Prüfung gegen die Installations-CA ist nie abschaltbar. `pull` braucht einen Administratorschlüssel.
+
 ## Weitere Dokumentation
 
 | Dokument | Inhalt |
