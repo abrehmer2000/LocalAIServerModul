@@ -13,3 +13,5 @@ __pycache__/
 # Build output of `go build ./cmd/ki-basis` in the repository root
 /ki-basis
 /ki-basis.exe
+cmd/ki-basis/ki-basis
+cmd/ki-basis/ki-basis.exe
