@@ -190,10 +190,13 @@ func (s *Service) action(w http.ResponseWriter, r *http.Request) {
 		GPU    string `json:"gpu"`
 		Slots  int    `json:"slots"`
 		Ctx    int    `json:"ctx_per_slot"`
+		// OnDemand loads the model with the first request and unloads it after IdleSeconds (0 = default) without requests.
+		OnDemand    bool `json:"on_demand"`
+		IdleSeconds int  `json:"idle_seconds"`
 		// Approve is the SHA-256 of an agent-supplied local file the operator confirms in the GUI.
 		Approve string `json:"approve_sha256"`
 	}
-	if decode(w, r, &in) != nil || !validAction(in.Action, in.GPU, in.Slots, in.Ctx) {
+	if decode(w, r, &in) != nil || !validAction(in.Action, in.GPU, in.Slots, in.Ctx) || !validIdle(in.IdleSeconds) {
 		deny(w, 400)
 		return
 	}
@@ -212,7 +215,8 @@ func (s *Service) action(w http.ResponseWriter, r *http.Request) {
 		respond(w, 409, map[string]string{"error": "outbound_agent_required"})
 		return
 	}
-	p := management.Plan{Generation: randomID("op_"), Action: in.Action, GPU: in.GPU, Slots: in.Slots, CtxPerSlot: in.Ctx}
+	p := management.Plan{Generation: randomID("op_"), Action: in.Action, GPU: in.GPU, Slots: in.Slots, CtxPerSlot: in.Ctx,
+		OnDemand: in.OnDemand, IdleSeconds: in.IdleSeconds}
 	if p.GPU == "" {
 		p.GPU = "auto"
 	}
@@ -335,6 +339,11 @@ func validAction(action, gpu string, slots, ctx int) bool {
 	validName := action == "download" || action == "start" || action == "stop"
 	validGPU := gpu == "" || gpu == "auto" || gpu == "cpu"
 	return slots >= 0 && slots <= management.MaxSlots && validCtx && validName && validGPU
+}
+
+// validIdle bounds the unload delay of an on-demand model; 0 means the default.
+func validIdle(seconds int) bool {
+	return seconds == 0 || seconds >= management.MinIdleSeconds && seconds <= management.MaxIdleSeconds
 }
 
 // maxReportedLayers bounds the reported model layer count.

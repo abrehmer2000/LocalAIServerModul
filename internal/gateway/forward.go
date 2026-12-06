@@ -35,6 +35,7 @@ const (
 	retryAfterBusy        = "5"
 	retryAfterUnavailable = "30"
 	retryAfterShutdown    = "10"
+	retryAfterLoading     = "10"
 )
 
 var (
@@ -454,6 +455,17 @@ func (g *Gateway) handleResponse(
 	return faultOK
 }
 
+// loadingCode returns the code of an agent's "model not up yet" answer, or "" for any other body.
+func loadingCode(body []byte) string {
+	var v struct {
+		Error string `json:"error"`
+	}
+	if json.Unmarshal(body, &v) == nil && (v.Error == management.ErrModelLoading || v.Error == management.ErrInsufficientMemorySlot) {
+		return v.Error
+	}
+	return ""
+}
+
 // rejectUpstream answers a non-200 upstream status. 400/413 mean the request itself was
 // refused (typically the prompt exceeds the context): the client gets a 400 so tools can
 // react (compact the conversation) and the node is not blamed. Other 4xx stay a generic 502
@@ -471,6 +483,16 @@ func (g *Gateway) rejectUpstream(w http.ResponseWriter, resp *http.Response, e *
 			d.writeErr(w, 400, "invalid_request", genericInvalid)
 		}
 		return faultNone
+	}
+	if resp.StatusCode == 503 {
+		b, _ := io.ReadAll(io.LimitReader(resp.Body, maxUpstreamErrBody))
+		if code := loadingCode(b); code != "" {
+			// An on-demand model that is still loading is no fault of the node.
+			e.Status, e.Outcome = 503, code
+			w.Header().Set("Retry-After", retryAfterLoading)
+			d.writeErr(w, 503, code, "Das Modell wird geladen; später erneut versuchen")
+			return faultNone
+		}
 	}
 	e.Outcome = "upstream_rejected"
 	d.writeErr(w, 502, e.Outcome, "Die Inferenz-Engine hat die Anfrage abgelehnt")

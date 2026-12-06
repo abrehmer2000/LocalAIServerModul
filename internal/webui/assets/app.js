@@ -242,6 +242,7 @@ window.KB = {
     downloaded: "Heruntergeladen",
     starting: "Modell wird gestartet",
     running: "Modellprozess läuft",
+    standby: "Bereitschaft – lädt bei Bedarf",
     stopped: "Gestoppt",
     error: "Aktion fehlgeschlagen",
   };

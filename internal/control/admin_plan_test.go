@@ -5,6 +5,26 @@ import (
 	"testing"
 )
 
+func TestAdminActionOnDemand(t *testing.T) {
+	f := adminFixture(t)
+	f.enrollOutbound("plan-1", "chat")
+	for _, body := range []string{
+		`{"action":"stop","idle_seconds":4}`, `{"action":"stop","idle_seconds":86401}`, `{"action":"stop","idle_seconds":-1}`,
+	} {
+		if status, _ := f.admin("POST", "/admin/nodes/plan-1/action", body); status != 400 {
+			t.Fatalf("%s: status %d", body, status)
+		}
+	}
+	status, data := f.admin("POST", "/admin/nodes/plan-1/action", `{"action":"stop","on_demand":true,"idle_seconds":5}`)
+	var p struct {
+		OnDemand    bool `json:"on_demand"`
+		IdleSeconds int  `json:"idle_seconds"`
+	}
+	if status != 202 || json.Unmarshal(data, &p) != nil || !p.OnDemand || p.IdleSeconds != 5 {
+		t.Fatalf("status %d plan %s", status, data)
+	}
+}
+
 func TestAdminActionSlotsAndContextValidation(t *testing.T) {
 	f := adminFixture(t)
 	f.enrollOutbound("plan-0", "chat")

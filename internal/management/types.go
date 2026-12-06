@@ -31,7 +31,18 @@ type Plan struct {
 	// Optional operator overrides; 0 lets the agent choose from its hardware profile.
 	Slots      int `json:"slots,omitempty"`
 	CtxPerSlot int `json:"ctx_per_slot,omitempty"`
+	// OnDemand keeps the verified model file but starts the engine only with the first request and stops it
+	// again after IdleSeconds without requests (0 = DefaultIdleSeconds).
+	OnDemand    bool `json:"on_demand,omitempty"`
+	IdleSeconds int  `json:"idle_seconds,omitempty"`
 }
+
+// Bounds of Plan.IdleSeconds; DefaultIdleSeconds applies when it is 0.
+const (
+	DefaultIdleSeconds = 900
+	MinIdleSeconds     = 5
+	MaxIdleSeconds     = 86400
+)
 
 // Report is the node status snapshot sent to the central.
 type Report struct {
@@ -106,6 +117,7 @@ const (
 	ErrEngineOutOfMemory      = "engine_out_of_memory" // model or context did not fit into memory
 	ErrModelLoadFailed        = "model_load_failed"    // llama-server could not load the model file
 	ErrExternalEngineRunning  = "external_engine_running"
+	ErrModelLoading           = "model_loading"            // request answer: the on-demand engine is not up yet
 	ErrInsufficientMemorySlot = "insufficient_memory_slot" // another model slot of this server leaves too little memory
 	ErrInvalidModel           = "invalid_model"
 	ErrModelNotDownloaded     = "model_not_downloaded"

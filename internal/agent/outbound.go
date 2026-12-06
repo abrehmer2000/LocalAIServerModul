@@ -133,6 +133,9 @@ func (r *Runner) runTask(ctx context.Context, task tunnel.Task) (int, string, io
 		return 400, "application/json", io.NopCloser(bytes.NewBufferString(`{"error":"invalid_task"}`))
 	}
 	output, err := r.forwardTask(ctx, task)
+	if code := loadErrorCode(err); code != "" {
+		return 503, "application/json", io.NopCloser(bytes.NewBufferString(`{"error":"` + code + `"}`))
+	}
 	if err != nil {
 		return 502, "application/json", io.NopCloser(bytes.NewBufferString(`{"error":"engine_unavailable"}`))
 	}

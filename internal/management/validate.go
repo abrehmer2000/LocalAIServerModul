@@ -21,6 +21,8 @@ const (
 	StateRunning     = "running"
 	StateStopped     = "stopped"
 	StateError       = "error"
+	// StateStandby means the model is ready on disk and its engine starts with the next request (on-demand plan).
+	StateStandby = "standby"
 	// StateRuntimeDownloading means the agent fetches and verifies its llama.cpp runtime.
 	StateRuntimeDownloading = "runtime_downloading"
 )
@@ -36,7 +38,7 @@ const (
 
 var validStates = map[string]bool{StateIdle: true, StateExternal: true, StateDownloading: true, StateVerifying: true, StateCopying: true,
 	StateDownloaded: true, StateStarting: true, StateRunning: true, StateStopped: true, StateError: true,
-	StateRuntimeDownloading: true}
+	StateRuntimeDownloading: true, StateStandby: true}
 
 var validErrors = map[string]bool{ErrDownloadFailed: true, ErrDownloadStalled: true, ErrDiskFull: true,
 	ErrLocalCopyNoSpace: true, ErrLocalCopyStalled: true, ErrLocalCopyFailed: true, ErrHashMismatch: true,

@@ -48,7 +48,11 @@ type ModelManager struct {
 	pendingN                   int
 	warnedNoGPU                bool
 	rt                         runtimeConfig
-	rtBackend, rtVersion       string // of the automatically downloaded runtime in use
+	rtBackend, rtVersion       string  // of the automatically downloaded runtime in use
+	demand                     *demand // the on-demand plan being served, nil otherwise (ondemand.go)
+	loadTimeout                time.Duration
+	idleTick, healthTick       time.Duration
+	healthy                    func(context.Context, *url.URL) bool // health check of an engine instance (test seam)
 }
 
 // Option customises a ModelManager at construction (the single test-seam mechanism).
@@ -104,6 +108,7 @@ func NewModelManager(dir, binary, engineURL, alias string, capacity int, opts ..
 	m := &ModelManager{
 		dir: dir, binary: binary, engine: engineURL, alias: alias, capacity: capacity,
 		policy: defaultPolicy(), detect: detectHardware,
+		loadTimeout: defaultLoadTimeout, idleTick: defaultIdleTick, healthTick: defaultHealthTick,
 	}
 	m.client = newDownloadClient()
 	for _, o := range opts {
@@ -174,7 +179,7 @@ func (m *ModelManager) update(gen string, u stateUpdate) {
 	m.report.State = u.State
 	m.report.Error = u.Error
 	switch u.State {
-	case management.StateError, management.StateStopped, management.StateDownloaded, management.StateIdle:
+	case management.StateError, management.StateStopped, management.StateDownloaded, management.StateIdle, management.StateStandby:
 		if m.ledger != nil {
 			m.ledger.Release(m.slot) // a slot that does not run holds no memory
 		}
@@ -282,7 +287,11 @@ func (m *ModelManager) execute(ctx context.Context, p management.Plan) {
 	case "start":
 		used = true
 		m.store.noteUsed(m, p.Model.SHA256)
-		if m.ensureRuntime(ctx, p) {
+		switch {
+		case !m.ensureRuntime(ctx, p):
+		case p.OnDemand:
+			m.serveOnDemand(ctx, p, path)
+		default:
 			m.startEngine(ctx, p, path)
 		}
 	}

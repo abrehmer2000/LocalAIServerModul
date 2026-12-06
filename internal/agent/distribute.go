@@ -134,6 +134,12 @@ func (r *Runner) Handler() http.Handler {
 			return
 		}
 		req.Body = http.MaxBytesReader(w, req.Body, 16<<20)
+		release, err := r.ensureLoaded(req.Context())
+		if err != nil {
+			refuseLoad(w, err)
+			return
+		}
+		defer release()
 		target := r.pick(req.Header.Get(affinityHeader))
 		st := r.instState(target)
 		st.active.Add(1)
@@ -153,12 +159,17 @@ func (r *Runner) forwardTask(ctx context.Context, task tunnel.Task) (*http.Respo
 	if !task.Valid() {
 		return nil, errors.New("task path or affinity not allowed")
 	}
+	release, err := r.ensureLoaded(ctx)
+	if err != nil {
+		return nil, err
+	}
 	target := r.pick(task.Affinity)
 	st := r.instState(target)
 	st.active.Add(1)
 	req, err := http.NewRequestWithContext(ctx, "POST", target.String()+task.Path, bytes.NewReader(task.Body))
 	if err != nil {
 		st.active.Add(-1)
+		release()
 		return nil, err
 	}
 	req.Header.Set("Content-Type", "application/json")
@@ -167,10 +178,41 @@ func (r *Runner) forwardTask(ctx context.Context, task tunnel.Task) (*http.Respo
 	resp, err := local.Do(req)
 	if err != nil {
 		st.active.Add(-1)
+		release()
 		return nil, err
 	}
-	resp.Body = &countedBody{ReadCloser: resp.Body, done: func() { st.active.Add(-1) }}
+	resp.Body = &countedBody{ReadCloser: resp.Body, done: func() { st.active.Add(-1); release() }}
 	return resp, nil
+}
+
+// ensureLoaded starts the engine of an on-demand model for a request; the release func ends the request's claim on it.
+func (r *Runner) ensureLoaded(ctx context.Context) (func(), error) {
+	if r.Manager == nil {
+		return func() {}, nil
+	}
+	return r.Manager.EnsureLoaded(ctx)
+}
+
+// loadErrorCode returns the error code of a refused load, or "" for any other error.
+func loadErrorCode(err error) string {
+	var le *loadError
+	if errors.As(err, &le) {
+		return le.Code
+	}
+	return ""
+}
+
+// refuseLoad answers a request whose on-demand engine is not up in time; the gateway does not blame the node for it.
+func refuseLoad(w http.ResponseWriter, err error) {
+	code := loadErrorCode(err)
+	if code == "" { // the request itself ended
+		http.Error(w, "request cancelled", 499)
+		return
+	}
+	w.Header().Set("Retry-After", "10")
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusServiceUnavailable)
+	_, _ = w.Write([]byte(`{"error":"` + code + `"}`))
 }
 
 type countedBody struct {
@@ -188,6 +230,9 @@ func (c *countedBody) Close() error {
 // Ready is true when at least one engine instance is healthy and serves the configured model alias;
 // process liveness alone is insufficient. Each instance's result steers request distribution.
 func (r *Runner) Ready(ctx context.Context) bool {
+	if r.Manager != nil && r.Manager.Loadable() {
+		return true // on demand: the engine starts with the first request
+	}
 	anyReady := false
 	for _, u := range r.upstreams() {
 		ok := r.instanceReady(ctx, u)

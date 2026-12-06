@@ -32,6 +32,33 @@ func TestTunnelSentinelsAreNeutral(t *testing.T) {
 	}
 }
 
+// An on-demand node that is still loading its model answers 503 model_loading: the client is told to retry
+// and the node is not counted as failed, however often it happens.
+func TestModelLoadingIsNeutralForTheNode(t *testing.T) {
+	url, _, g := setupG(t, func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(503)
+		io.WriteString(w, `{"error":"model_loading"}`)
+	})
+	for i := 0; i < 5; i++ {
+		req, _ := http.NewRequest("POST", url+"/v1/chat/completions", strings.NewReader(chatBody))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Authorization", "Bearer "+testKey)
+		req.Header.Set("X-User-ID", "user-01")
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		b, _ := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		if resp.StatusCode != 503 || resp.Header.Get("Retry-After") != "10" || !strings.Contains(string(b), "model_loading") {
+			t.Fatalf("status %d retry-after %q: %s", resp.StatusCode, resp.Header.Get("Retry-After"), b)
+		}
+	}
+	if st := g.pool.Snapshot()[0]; st.ConsecutiveFailures != 0 || st.State != "configured" {
+		t.Fatalf("model_loading counted against node: %+v", st)
+	}
+}
+
 // The rebuilt upstream body must not HTML-escape <, > and &.
 func TestUpstreamBodyNotHTMLEscaped(t *testing.T) {
 	var got atomic.Value
