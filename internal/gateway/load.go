@@ -45,7 +45,13 @@ func (g *Gateway) loadModel(w http.ResponseWriter, r *http.Request) {
 	d := g.chatDialect()
 	d.path = management.LoadPath
 	var answer []byte
-	d.loadOutcome = func() string { return unloadOutcome(answer) }
+	d.loadOutcome = func() string {
+		outcome := unloadOutcome(answer)
+		if ow, ok := w.(*ollamaWriter); ok && outcome != "forwarded" { // older agents give no result to report
+			ow.unload = outcome
+		}
+		return outcome
+	}
 	d.normalize = func(data []byte, _ string, _ *event.Event) ([]byte, error) {
 		answer = data
 		return []byte(`{"choices":[{"message":{"role":"assistant","content":""}}]}`), nil

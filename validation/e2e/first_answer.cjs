@@ -41,6 +41,7 @@ async function main() {
     const spoken = await new Promise((resolve, reject) => {
       const child = spawn(stack.binary, ['run', 'local-gguf', 'Once upon a time'],
         { env: { ...process.env, KI_BASIS_DIR: path.join(stack.root, 'central') } });
+      child.stdin.end(); // a pipe is read to its end as part of the prompt, like with ollama run
       let text = '';
       const timer = setTimeout(() => { child.kill('SIGKILL'); reject(new Error('ki-basis run: no answer')); }, 120000);
       child.stdout.on('data', (d) => { text += d; if (text.length >= 20) child.kill('SIGINT'); });

@@ -219,6 +219,7 @@ type ollamaWriter struct {
 	stream      bool
 	buf         bytes.Buffer // whole body, or the unfinished SSE line when streaming
 	reason      string
+	unload      string // outcome of an unload request, answered as the extra field ki_unload
 	prompt      int
 	eval        int
 	calls       []ollamaToolCall // tool calls joined by index; streamed ones are sent once at the end
@@ -460,6 +461,9 @@ func (o *ollamaWriter) finish() {
 			out["response"] = text
 		}
 		out["done"], out["done_reason"], out["prompt_eval_count"], out["eval_count"] = true, o.reason, o.prompt, o.eval
+		if o.unload != "" {
+			out["ki_unload"] = o.unload
+		}
 	}
 	o.ResponseWriter.WriteHeader(o.status)
 	_ = json.NewEncoder(o.ResponseWriter).Encode(out)
@@ -491,7 +495,10 @@ func (g *Gateway) ollama(kind string) http.HandlerFunc {
 			return
 		}
 		g.met.endpoints.Delete(e.RequestID) // the inner handler identifies again and registers its own id
-		if keepAlive == management.KeepAliveUnload && !key.Admin && g.unloadHeldBack(e, ow.model) {
+		if keepAlive == management.KeepAliveUnload && !key.Admin {
+			ow.unload = g.unloadHeldBack(e, ow.model)
+		}
+		if ow.unload != "" {
 			keepAlive = 0 // an ignored unload: a real request still runs, an empty one only answers
 			if loadOnly {
 				ow.reason = "unload"
@@ -518,20 +525,22 @@ func (g *Gateway) ollama(kind string) http.HandlerFunc {
 	})
 }
 
-// unloadHeldBack tells whether a non-admin unload is ignored, and audits why: a colleague used the model recently or the
-// key asked too often. A sole user's unload goes through at once.
-func (g *Gateway) unloadHeldBack(e event.Event, model string) bool {
+// unloadHeldBack audits and names why a non-admin unload is ignored ("in_use_by_others" when a colleague used the model
+// recently, "rate_limited" when the key asked too often); empty means it goes through. A sole user's unload does.
+func (g *Gateway) unloadHeldBack(e event.Event, model string) string {
 	now := g.now()
 	e.Model = model
+	outcome := ""
 	switch {
 	case g.usage.usedByOthers(model, ownerOf(e), now):
-		g.auditUnload(e, "in_use_by_others")
+		outcome = "in_use_by_others"
 	case !g.unloads.allow(e.KeyID, model, now):
-		g.auditUnload(e, "rate_limited")
+		outcome = "rate_limited"
 	default:
-		return false
+		return ""
 	}
-	return true
+	g.auditUnload(e, outcome)
+	return outcome
 }
 
 func (g *Gateway) ollamaTags(w http.ResponseWriter, r *http.Request) {

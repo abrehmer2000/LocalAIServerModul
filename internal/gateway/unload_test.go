@@ -326,3 +326,30 @@ func TestLoadDeadlineSecondsIsAtLeastOne(t *testing.T) {
 		t.Fatalf("%d", n)
 	}
 }
+
+// The Ollama answer of an unload names the result in the extra field ki_unload, so `ki-basis stop` can report it.
+func TestUnloadAnswerCarriesResult(t *testing.T) {
+	const body = `{"model":"chat","keep_alive":0}`
+	f := newUnloadFixture(t)
+	f.loadAnswer.Store(`{"unloaded":true}`)
+	if got := f.unload(t, testKey, body); !strings.Contains(got, `"ki_unload":"unloaded"`) {
+		t.Fatalf("unloaded: %s", got)
+	}
+	if got := f.unload(t, testKey, body); !strings.Contains(got, `"ki_unload":"rate_limited"`) {
+		t.Fatalf("rate limit: %s", got)
+	}
+	f = newUnloadFixture(t)
+	f.loadAnswer.Store(`{"unloaded":false,"reason":"keep_alive"}`)
+	if got := f.unload(t, testKey, body); !strings.Contains(got, `"ki_unload":"ignored_keep_alive"`) {
+		t.Fatalf("keep_alive: %s", got)
+	}
+	f = newUnloadFixture(t)
+	f.use(t, otherKey)
+	if got := f.unload(t, testKey, body); !strings.Contains(got, `"ki_unload":"in_use_by_others"`) {
+		t.Fatalf("in use: %s", got)
+	}
+	f = newUnloadFixture(t) // an older agent answers {}: no result to report
+	if got := f.unload(t, testKey, body); strings.Contains(got, "ki_unload") {
+		t.Fatalf("older agent: %s", got)
+	}
+}

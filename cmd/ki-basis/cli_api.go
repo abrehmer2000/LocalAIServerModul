@@ -15,6 +15,7 @@ type cliError struct {
 	code   string
 	msg    string
 	files  []string // the candidates of hub_ambiguous
+	usedBy []string // the servers, plans and grants that keep a model (hub_model_in_use)
 }
 
 // cliErrorTexts mirror the dashboard texts (internal/webui/assets/app.js) and FEHLERCODES.md.
@@ -38,6 +39,13 @@ var cliErrorTexts = map[string]string{
 	"hub_alias_taken":       "Der Modellname ist bereits vergeben (anderes Modell oder andere Datei).",
 	"catalog_invalid":       "Hugging Face lieferte unerwartete Daten. Später erneut versuchen.",
 	"catalog_unreachable":   "Hugging Face ist nicht erreichbar. Netzwerkzugang der Zentrale prüfen.",
+	"hub_license_unconfirmed": "Die Lizenz des Modells ist unbekannt. Mit --lizenz-unbekannt-ok freigeben, " +
+		"wenn Sie die Lizenz selbst geprüft haben.",
+	"hub_private":         "Das Repository ist privat oder unbekannt.",
+	"hub_quant_mismatch":  "Die Datei passt nicht zur genannten Quantisierung. Quantisierung oder --datei prüfen.",
+	"hub_model_in_use":    "Das Modell wird noch von Servern, Plänen oder Platzfreigaben verwendet. Erst dort entfernen.",
+	"hub_model_not_found": "Es gibt kein Bibliotheksmodell mit diesem Namen. Katalogmodelle lassen sich nicht entfernen.",
+	"hub_models_disabled": "Der Server lehnt Modelle der offenen Bibliothek ab (Agentenfenster, „Erweiterte Einstellungen“).",
 }
 
 func (e *cliError) Error() string {
@@ -54,13 +62,14 @@ func (e *cliError) Error() string {
 func parseCLIError(status int, body []byte) *cliError {
 	e := &cliError{status: status}
 	var v struct {
-		Error json.RawMessage `json:"error"`
-		Files []string        `json:"files"`
+		Error  json.RawMessage `json:"error"`
+		Files  []string        `json:"files"`
+		UsedBy []string        `json:"used_by"`
 	}
 	if json.Unmarshal(body, &v) != nil {
 		return e
 	}
-	e.files = v.Files
+	e.files, e.usedBy = v.Files, v.UsedBy
 	var text string
 	var obj struct{ Code, Message string }
 	switch {
