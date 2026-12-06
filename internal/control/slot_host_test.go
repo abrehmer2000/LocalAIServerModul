@@ -52,10 +52,12 @@ func TestAgentStartsAndStopsGrantedSlot(t *testing.T) {
 	}
 	defer host.StopAll()
 
-	status, out := f.addModel("mach-1", `{"model":"gemma-4-e4b"}`)
-	if status != 202 {
-		t.Fatalf("add model: %d %v", status, out)
-	}
+	var out map[string]any
+	waitUntil(t, "the agent's first report", func() bool { // the central offers models once the agent reports its capability
+		var status int
+		status, out = f.addModel("mach-1", `{"model":"gemma-4-e4b"}`)
+		return status == 202
+	})
 	waitUntil(t, "slot 2 started", func() bool { return host.Slot(2) != nil })
 	if !host.HasState(2) {
 		t.Fatal("slot 2 has no identity")

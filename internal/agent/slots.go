@@ -271,6 +271,8 @@ type SlotHost struct {
 	syncMu      sync.Mutex // guards the grant queue below (see queueSync)
 	syncQueue   []syncItem
 	syncPending map[string]bool
+	acks        map[string]management.SlotAck // outcomes not yet confirmed by a heartbeat answer
+	revoked     map[string]bool               // revoked slot devices: queued (false) or dropped, not yet confirmed (true)
 	syncing     bool
 	add         func(context.Context, *Runner, management.SlotGrant) error // addSlot; a seam for tests
 }
@@ -278,7 +280,8 @@ type SlotHost struct {
 // NewSlotHost creates a host for the agent directory dir with the base engine URL, engine binary and model directory.
 func NewSlotHost(dir, engineURL, binary, models string) *SlotHost {
 	h := &SlotHost{Ledger: &MemoryLedger{}, dir: dir, engine: engineURL, binary: binary, models: models,
-		slots: map[int]*Slot{}, syncPending: map[string]bool{}}
+		slots: map[int]*Slot{}, syncPending: map[string]bool{}, acks: map[string]management.SlotAck{},
+		revoked: map[string]bool{}}
 	h.add = h.addSlot
 	return h
 }
@@ -353,6 +356,7 @@ func (h *SlotHost) start(ctx context.Context, s SlotSpec) error {
 	h.mu.Unlock()
 	if s.Index == 0 {
 		r.SlotSync = func(grants []management.SlotGrant, revoked []string) { h.queueSync(r, grants, revoked) }
+		r.SlotAcks, r.SlotAcked = h.slotAcks, h.slotAcked
 	}
 	go serveSlot(work, cancel, r, slot.done)
 	return nil

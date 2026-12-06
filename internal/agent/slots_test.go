@@ -195,6 +195,35 @@ func TestSyncDoesNotBlockHeartbeat(t *testing.T) {
 	}
 }
 
+// TestSyncDropsBeforeGrantAndOnlyOnce: a slot revoked and granted again in one answer is dropped first, so the new
+// grant finds the slot free; a revoked device that stays listed until confirmed is dropped once.
+func TestSyncDropsBeforeGrantAndOnlyOnce(t *testing.T) {
+	h := NewSlotHost(t.TempDir(), "http://127.0.0.1:1", "", "")
+	var mu sync.Mutex
+	var order []string
+	h.add = func(_ context.Context, _ *Runner, g management.SlotGrant) error {
+		mu.Lock()
+		defer mu.Unlock()
+		order = append(order, "add:"+g.NodeID)
+		return nil
+	}
+	h.queueSync(nil, []management.SlotGrant{{NodeID: "new", Slot: 2}}, []string{"old"})
+	waitFor(t, func() bool { _, dropped := h.slotAcks(); return len(dropped) == 1 })
+	waitFor(t, func() bool { acks, _ := h.slotAcks(); return len(acks) == 1 && acks[0].OK })
+	h.queueSync(nil, nil, []string{"old"}) // the central lists it again: not dropped a second time
+	h.syncMu.Lock()
+	queued := len(h.syncQueue)
+	h.syncMu.Unlock()
+	if queued != 0 {
+		t.Fatalf("revoked device queued again: %d", queued)
+	}
+	_, dropped := h.slotAcks()
+	h.slotAcked(nil, dropped)
+	if _, again := h.slotAcks(); len(again) != 0 {
+		t.Fatalf("confirmed drop reported again: %v", again)
+	}
+}
+
 func TestWriteFileAtomicKeepsExisting(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "agent.json")
 	if err := writeFileAtomic(path, []byte("one"), false); err != nil {

@@ -171,6 +171,9 @@ type Runner struct {
 	// SlotSync receives the slot grants and revoked slot devices of a heartbeat answer; set on the machine's main node only.
 	// It must return at once: joining and stopping slots takes far longer than a heartbeat lease.
 	SlotSync func(grants []management.SlotGrant, revoked []string)
+	// SlotAcks lists the unconfirmed outcomes of slot grants to send; SlotAcked is told which were received.
+	SlotAcks  func() ([]management.SlotAck, []string)
+	SlotAcked func([]management.SlotAck, []string)
 }
 
 // enrollment returns the gateway and CA this node trusts; slots of the same machine enroll at the same gateway.
@@ -258,8 +261,14 @@ func (r *Runner) Heartbeat(ctx context.Context, ready bool) error {
 			heartbeat.Ready = false
 		}
 	}
+	if r.SlotAcks != nil {
+		heartbeat.SlotAcks, heartbeat.DroppedSlots = r.SlotAcks()
+	}
 	if err = post(ctx, c, state.Gateway+"/internal/heartbeat", heartbeat, &response); err != nil {
 		return err
+	}
+	if r.SlotAcked != nil {
+		r.SlotAcked(heartbeat.SlotAcks, heartbeat.DroppedSlots)
 	}
 	if r.Manager != nil {
 		r.Manager.SetCapacityLimit(response.Capacity)

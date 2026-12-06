@@ -63,6 +63,9 @@ type Report struct {
 	VisionNote    string `json:"vision_note,omitempty"`    // VisionNoteFailed: the pinned projector is missing; text only
 	Vision        bool   `json:"vision,omitempty"`         // the engine runs with a multimodal projector (image input)
 
+	// SlotGrants marks an agent that applies and acknowledges slot grants (further models on this machine).
+	SlotGrants bool `json:"slot_grants,omitempty"`
+
 	// Ledger is the memory all model slots of this machine hold; only the machine's main node reports it.
 	Ledger *Ledger `json:"ledger,omitempty"`
 

@@ -204,6 +204,7 @@ window.KB = {
       "Der Server ist noch nicht bereit oder bearbeitet gerade eine Anfrage. Kurz warten und erneut prüfen.",
     node_test_no_complete_answer:
       "Es kam keine Textantwort an. Laufzeit und Ausgabelimit prüfen und den Test wiederholen.",
+    agent_update_required: "Dieser Server unterstützt weitere Modelle erst nach einem Update.",
     no_free_slot: "Auf diesem Server laufen bereits die maximal möglichen Modelle.",
     existing_model_required: "Für dieses Modell bitte den Pfad einer vorhandenen GGUF-Datei auf dem Server angeben.",
     existing_model_only_for_local_models: "Einen Dateipfad gibt es nur für Modelle, die vom Server selbst kommen.",

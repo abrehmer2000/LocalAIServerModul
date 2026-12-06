@@ -110,7 +110,7 @@ func NewModelManager(dir, binary, engineURL, alias string, capacity int, opts ..
 	hw := m.detect()
 	m.hw = hw
 	m.report = management.Report{
-		AgentVersion: buildinfo.Version, OS: runtime.GOOS, Arch: runtime.GOARCH, CPUs: runtime.NumCPU(), GPU: hw.GPU,
+		AgentVersion: buildinfo.Version, SlotGrants: true, OS: runtime.GOOS, Arch: runtime.GOARCH, CPUs: runtime.NumCPU(), GPU: hw.GPU,
 		VRAMBytes: hw.VRAMBytes, RAMBytes: hw.RAMBytes, Backend: hw.Backend, State: management.StateIdle,
 	}
 	m.startWatch()

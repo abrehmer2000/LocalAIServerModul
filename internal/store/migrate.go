@@ -31,6 +31,10 @@ func migrations() []migration {
  CREATE TABLE IF NOT EXISTS api_keys(id TEXT PRIMARY KEY, sha256 TEXT NOT NULL UNIQUE, owner TEXT NOT NULL,
    admin INTEGER NOT NULL DEFAULT 0, created INTEGER NOT NULL, revoked INTEGER NOT NULL DEFAULT 0);
  CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY, value TEXT NOT NULL, updated INTEGER NOT NULL);`},
+		{version: 5, sql: `
+ CREATE TABLE IF NOT EXISTS slot_grants(node_id TEXT PRIMARY KEY, parent TEXT NOT NULL, slot INTEGER NOT NULL,
+   model TEXT NOT NULL, existing_model TEXT NOT NULL DEFAULT '', token TEXT NOT NULL, token_hash TEXT NOT NULL,
+   state TEXT NOT NULL DEFAULT 'pending', error TEXT NOT NULL DEFAULT '', issued INTEGER NOT NULL, expires INTEGER NOT NULL);`},
 	}
 }
 

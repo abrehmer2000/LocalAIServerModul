@@ -22,8 +22,10 @@ type HeartbeatResponse struct {
 	Plan  *Plan `json:"plan,omitempty"`
 	// Capacity is the slot count the administrator granted; 0 from older gateways means unchanged.
 	Capacity int `json:"capacity,omitempty"`
-	// SlotGrants are enrollments for further models of this machine, delivered once to the authenticated parent
-	// device only. RevokedSlots are the node IDs of its slot devices the administrator has revoked.
+	// SlotGrants are enrollments for further models of this machine, sent to the authenticated parent device only and
+	// repeated with every heartbeat until the agent acknowledges them (Heartbeat.SlotAcks). RevokedSlots are the node
+	// IDs of its slot devices the administrator has revoked
+	// and the agent has not yet reported as dropped.
 	SlotGrants   []SlotGrant `json:"slot_grants,omitempty"`
 	RevokedSlots []string    `json:"revoked_slots,omitempty"`
 }
@@ -38,6 +40,28 @@ type SlotGrant struct {
 	Token  string `json:"token"`
 	// ExistingModel is the path of a GGUF file on the agent's machine; empty = the model comes from the catalog.
 	ExistingModel string `json:"existing_model,omitempty"`
+}
+
+// SlotAck tells the central how a slot grant ended on the agent; the central stops repeating the grant.
+type SlotAck struct {
+	NodeID string `json:"node_id"`
+	OK     bool   `json:"ok"`
+	// ErrorCode is one of the fixed SlotError* codes; empty when OK.
+	ErrorCode string `json:"error_code,omitempty"`
+}
+
+// Fixed codes of a failed slot grant. Never raw error text: the central stores and shows them.
+const (
+	SlotErrorInvalid   = "invalid_slot_grant"
+	SlotErrorJoin      = "join_failed"
+	SlotErrorStart     = "start_failed"
+	SlotErrorExpired   = "expired" // set by the central: the join token ran out before the agent used it
+	SlotErrorUndefined = "slot_failed"
+)
+
+// ValidSlotError reports whether c is a code an agent may acknowledge a failed grant with.
+func ValidSlotError(c string) bool {
+	return c == SlotErrorInvalid || c == SlotErrorJoin || c == SlotErrorStart || c == SlotErrorUndefined
 }
 
 // NodeDescriptor is the wire and storage form of an enrolled node.
@@ -64,4 +88,8 @@ type NodeDescriptor struct {
 type Heartbeat struct {
 	Report *Report `json:"report,omitempty"`
 	Ready  bool    `json:"ready"`
+	// SlotAcks are the outcomes of slot grants since the last heartbeat that got through.
+	SlotAcks []SlotAck `json:"slot_acks,omitempty"`
+	// DroppedSlots are the revoked slot devices the agent has stopped; the central stops listing them in RevokedSlots.
+	DroppedSlots []string `json:"dropped_slots,omitempty"`
 }

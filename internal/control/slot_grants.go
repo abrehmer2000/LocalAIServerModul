@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"path"
+	"slices"
 	"strings"
 	"time"
 
@@ -25,16 +26,23 @@ const firstGrantedSlot = 2
 
 const maxExistingModelPath = 1024
 
-type slotGrant struct {
-	management.SlotGrant
-	expires time.Time
-}
-
 // slotRevokedTTL bounds how stale the list of revoked slot devices in a heartbeat answer may be.
 const slotRevokedTTL = 5 * time.Second
 
+// slotHostError names why a machine cannot take further models ("" = it can). s.mu must be held for the report.
+func (s *Service) slotHostError(parent config.Node) string {
+	p, _ := catalog.Lookup(parent.Model)
+	switch {
+	case parent.Connection != "outbound" || parent.DeviceID != "" || p.Embedding:
+		return "outbound_agent_required" // direct mode, a slot device or the embedding companion
+	case !s.reports[parent.ID].SlotGrants:
+		return "agent_update_required" // the agent is too old to apply and acknowledge grants (or has not reported yet)
+	}
+	return ""
+}
+
 // addSlotModel adds a further chat model to an enrolled machine: it prepares the enrollment of a new node for the
-// next free slot and keeps it for the machine's own next heartbeat. Nothing reaches the machine by any other way.
+// next free slot and keeps it in the store until the machine's agent acknowledges it with a heartbeat.
 func (s *Service) addSlotModel(w http.ResponseWriter, r *http.Request) {
 	in, ok := readSlotRequest(w, r)
 	if !ok {
@@ -50,17 +58,32 @@ func (s *Service) addSlotModel(w http.ResponseWriter, r *http.Request) {
 		deny(w, 404)
 		return
 	}
-	if parent.Connection != "outbound" || parent.DeviceID != "" {
-		respond(w, 409, map[string]string{"error": "outbound_agent_required"})
-		return
-	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	slot := s.freeSlot(devices, parent.ID)
+	if code := s.slotHostError(parent); code != "" {
+		respond(w, 409, map[string]string{"error": code})
+		return
+	}
+	slot, err := s.freeSlot(r.Context(), devices, parent.ID)
+	if err != nil {
+		deny(w, 503)
+		return
+	}
 	if slot == 0 {
 		respond(w, 409, map[string]string{"error": "no_free_slot"})
 		return
 	}
+	g, code := s.issueSlotGrant(r.Context(), parent, slot, in)
+	if code != "" {
+		respond(w, 409, map[string]string{"error": code})
+		return
+	}
+	respond(w, 202, map[string]any{"node_id": g.NodeID, "device_id": parent.ID, "slot": slot, "model": in.Model, "state": "pending"})
+}
+
+// issueSlotGrant creates the join token and the stored grant for slot of parent; code is "" on success.
+// s.mu must be held.
+func (s *Service) issueSlotGrant(ctx context.Context, parent config.Node, slot int, in slotRequest) (g store.SlotGrant, code string) {
 	var suffix [3]byte
 	_, _ = rand.Read(suffix[:])
 	id := fmt.Sprintf("%s-m%d-%s", parent.ID[:min(len(parent.ID), 100)], slot, hex.EncodeToString(suffix[:]))
@@ -68,26 +91,17 @@ func (s *Service) addSlotModel(w http.ResponseWriter, r *http.Request) {
 		ID: id, URL: "https://agent.invalid", Model: in.Model, UpstreamModel: in.Model, Revision: defaultRevision,
 		Capacity: 1, Connection: "outbound", DeviceID: parent.ID, Slot: slot,
 	}
-	if config.ValidateNode(n) != nil {
-		deny(w, 400)
-		return
-	}
-	if s.pool.CheckDescriptor(n) != nil {
-		respond(w, 409, map[string]string{"error": "node_or_revision_conflict"})
-		return
+	if config.ValidateNode(n) != nil || s.pool.CheckDescriptor(n) != nil {
+		return g, "node_or_revision_conflict"
 	}
 	token := randomID("jt_")
-	expires := time.Now().Add(slotGrantTTL)
-	if s.store.IssueJoin(r.Context(), TokenHash(token), n, expires, event.FromContext(r.Context()).Actor) != nil {
-		respond(w, 409, map[string]string{"error": "enrollment_not_created"})
-		return
+	now := time.Now()
+	g = store.SlotGrant{NodeID: id, Parent: parent.ID, Slot: slot, Model: in.Model, ExistingModel: in.ExistingModel, Token: token,
+		TokenHash: TokenHash(token), State: store.SlotPending, Issued: now, Expires: now.Add(slotGrantTTL)}
+	if s.store.IssueJoin(ctx, g.TokenHash, n, g.Expires, event.FromContext(ctx).Actor) != nil || s.store.PutSlotGrant(ctx, g) != nil {
+		return g, "enrollment_not_created"
 	}
-	if s.slotGrants == nil {
-		s.slotGrants = map[string][]slotGrant{}
-	}
-	g := management.SlotGrant{Slot: slot, NodeID: id, Token: token, ExistingModel: in.ExistingModel}
-	s.slotGrants[parent.ID] = append(s.slotGrants[parent.ID], slotGrant{g, expires})
-	respond(w, 202, map[string]any{"node_id": id, "device_id": parent.ID, "slot": slot, "model": in.Model, "state": "pending"})
+	return g, ""
 }
 
 type slotRequest struct {
@@ -126,36 +140,178 @@ func validExistingPath(p string) bool {
 		!strings.ContainsFunc(p, func(c rune) bool { return c < ' ' || c == 0x7f })
 }
 
-// freeSlot returns the lowest granted slot of the machine that no active slot device and no pending grant uses, or 0.
-// s.mu must be held.
-func (s *Service) freeSlot(devices []store.Device, parent string) int {
+// freeSlot returns the lowest granted slot of the machine that no active slot device and no stored grant (pending or
+// failed, until discarded) uses, or 0. s.mu must be held.
+func (s *Service) freeSlot(ctx context.Context, devices []store.Device, parent string) (int, error) {
 	used := map[int]bool{}
 	for _, d := range devices {
 		if d.Node.DeviceID == parent && !d.Revoked {
 			used[d.Node.Slot] = true
 		}
 	}
-	for _, g := range s.slotGrants[parent] {
-		used[g.Slot] = true
+	grants, err := s.store.SlotGrants(ctx)
+	if err != nil {
+		return 0, err
+	}
+	for _, g := range grants {
+		if g.Parent == parent {
+			used[g.Slot] = true
+		}
 	}
 	for k := firstGrantedSlot; k < management.MaxModelSlots; k++ {
 		if !used[k] {
-			return k
+			return k, nil
 		}
 	}
-	return 0
+	return 0, nil
 }
 
-// takeSlotGrants hands over the unexpired grants of the authenticated device exactly once. s.mu must be held.
-func (s *Service) takeSlotGrants(parent string) []management.SlotGrant {
+// pendingSlotGrants returns the unexpired grants of the authenticated device that are not acknowledged yet. They stay
+// stored, so the same grants come with every heartbeat until the agent acknowledges them. s.mu must be held.
+func (s *Service) pendingSlotGrants(ctx context.Context, parent string) []management.SlotGrant {
+	grants, err := s.store.SlotGrants(ctx)
+	if err != nil {
+		return nil // repeated with the next heartbeat
+	}
 	var out []management.SlotGrant
-	for _, g := range s.slotGrants[parent] {
-		if time.Now().Before(g.expires) {
-			out = append(out, g.SlotGrant)
+	for _, g := range grants {
+		if g.Parent == parent && g.State == store.SlotPending && time.Now().Before(g.Expires) {
+			out = append(out, management.SlotGrant{Slot: g.Slot, NodeID: g.NodeID, Token: g.Token, ExistingModel: g.ExistingModel})
 		}
 	}
-	delete(s.slotGrants, parent)
 	return out
+}
+
+// applySlotAcks ends the grants the agent reports on: success removes them, a failure keeps them visible.
+// Acknowledgements for grants of another machine are ignored. s.mu must be held.
+func (s *Service) applySlotAcks(ctx context.Context, parent string, acks []management.SlotAck) {
+	if len(acks) == 0 {
+		return
+	}
+	grants, err := s.store.SlotGrants(ctx)
+	if err != nil {
+		return // the agent repeats the acknowledgement while the grant keeps coming
+	}
+	for _, g := range grants {
+		for _, a := range acks {
+			if a.NodeID != g.NodeID || g.Parent != parent {
+				continue
+			}
+			switch {
+			case a.OK:
+				_ = s.store.DropSlotGrant(ctx, g.NodeID)
+			case management.ValidSlotError(a.ErrorCode):
+				_ = s.store.FailSlotGrant(ctx, g.NodeID, a.ErrorCode)
+			default:
+				_ = s.store.FailSlotGrant(ctx, g.NodeID, management.SlotErrorUndefined)
+			}
+		}
+	}
+}
+
+// slotGrantView is one grant as the overview shows it; the token never leaves the central.
+type slotGrantView struct {
+	NodeID   string `json:"node_id"`
+	DeviceID string `json:"device_id"`
+	Slot     int    `json:"slot"`
+	Model    string `json:"model"`
+	State    string `json:"state"` // pending | failed
+	Error    string `json:"error,omitempty"`
+	IssuedAt int64  `json:"issued_at"`
+}
+
+func (s *Service) slotGrantViews(ctx context.Context) ([]slotGrantView, error) {
+	grants, err := s.store.SlotGrants(ctx)
+	out := make([]slotGrantView, 0, len(grants))
+	for _, g := range grants {
+		v := slotGrantView{NodeID: g.NodeID, DeviceID: g.Parent, Slot: g.Slot, Model: g.Model, State: g.State, Error: g.Error,
+			IssuedAt: g.Issued.Unix()}
+		if g.State == store.SlotPending && !time.Now().Before(g.Expires) {
+			v.State, v.Error = store.SlotFailed, management.SlotErrorExpired
+		}
+		out = append(out, v)
+	}
+	return out, err
+}
+
+// retrySlotGrant issues the grant again for the same slot and model; the old token and device stop working.
+func (s *Service) retrySlotGrant(w http.ResponseWriter, r *http.Request) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	g, ok := s.findSlotGrant(r.Context(), r.PathValue("id"))
+	if !ok {
+		deny(w, 404)
+		return
+	}
+	devices, err := s.store.Devices(r.Context())
+	if err != nil {
+		deny(w, 503)
+		return
+	}
+	parent := activeNode(devices, g.Parent)
+	if parent.ID == "" {
+		deny(w, 404)
+		return
+	}
+	if code := s.slotHostError(parent); code != "" {
+		respond(w, 409, map[string]string{"error": code})
+		return
+	}
+	s.discardGrant(r.Context(), devices, g, event.FromContext(r.Context()).Actor)
+	fresh, code := s.issueSlotGrant(r.Context(), parent, g.Slot, slotRequest{Model: g.Model, ExistingModel: g.ExistingModel})
+	if code != "" {
+		respond(w, 409, map[string]string{"error": code})
+		return
+	}
+	respond(w, 202, map[string]any{"node_id": fresh.NodeID, "device_id": parent.ID, "slot": g.Slot, "model": g.Model, "state": "pending"})
+}
+
+// discardSlotGrant forgets a grant for good; its token and a device it may have enrolled stop working.
+func (s *Service) discardSlotGrant(w http.ResponseWriter, r *http.Request) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	g, ok := s.findSlotGrant(r.Context(), r.PathValue("id"))
+	if !ok {
+		deny(w, 404)
+		return
+	}
+	devices, err := s.store.Devices(r.Context())
+	if err != nil {
+		deny(w, 503)
+		return
+	}
+	s.discardGrant(r.Context(), devices, g, event.FromContext(r.Context()).Actor)
+	respond(w, 200, map[string]bool{"discarded": true})
+}
+
+func (s *Service) findSlotGrant(ctx context.Context, id string) (store.SlotGrant, bool) {
+	grants, _ := s.store.SlotGrants(ctx)
+	for _, g := range grants {
+		if g.NodeID == id {
+			return g, true
+		}
+	}
+	return store.SlotGrant{}, false
+}
+
+// discardGrant revokes the join token and the slot device the grant may already have enrolled. s.mu must be held.
+func (s *Service) discardGrant(ctx context.Context, devices []store.Device, g store.SlotGrant, actor string) {
+	_ = s.store.DropSlotGrant(ctx, g.NodeID)
+	for _, d := range devices {
+		if d.Node.ID == g.NodeID && !d.Revoked {
+			s.revokeNode(ctx, d.Node.ID, actor)
+			s.revokedAt = time.Time{} // the agent stops the slot with its next heartbeat
+		}
+	}
+}
+
+// revokeNode revokes one device and cuts it off at once. s.mu must be held.
+func (s *Service) revokeNode(ctx context.Context, id, actor string) {
+	if s.store.Revoke(ctx, id, actor) == nil {
+		s.rev.markRevoked(id)
+		s.broker.CancelNode(id)
+		s.pool.Heartbeat(id, false, 0)
+	}
 }
 
 // revokedSlots lists the revoked slot devices of a machine so its agent can stop them. s.mu must be held.
@@ -173,17 +329,44 @@ func (s *Service) revokedSlots(ctx context.Context, parent string) []string {
 		}
 		s.revokedAt = time.Now()
 	}
-	return s.revokedByParent[parent]
+	var out []string
+	for _, id := range s.revokedByParent[parent] {
+		if !s.droppedSlots[id] {
+			out = append(out, id)
+		}
+	}
+	return out
+}
+
+// applyDroppedSlots remembers which revoked slot devices the agent has stopped, so they are not listed again.
+// Only ids of the machine's own revoked slots count. s.mu must be held.
+func (s *Service) applyDroppedSlots(ctx context.Context, parent string, dropped []string) {
+	if len(dropped) == 0 {
+		return
+	}
+	s.revokedSlots(ctx, parent) // refresh the lists
+	if s.droppedSlots == nil {
+		s.droppedSlots = map[string]bool{}
+	}
+	for _, id := range dropped {
+		if slices.Contains(s.revokedByParent[parent], id) {
+			s.droppedSlots[id] = true
+		}
+	}
 }
 
 // revokeSlotsOf revokes the slot devices of a machine whose main device was revoked. s.mu must be held.
 func (s *Service) revokeSlotsOf(ctx context.Context, devices []store.Device, parent, actor string) {
-	delete(s.slotGrants, parent)
+	if grants, err := s.store.SlotGrants(ctx); err == nil {
+		for _, g := range grants {
+			if g.Parent == parent {
+				_ = s.store.DropSlotGrant(ctx, g.NodeID)
+			}
+		}
+	}
 	for _, d := range devices {
-		if d.Node.DeviceID == parent && !d.Revoked && s.store.Revoke(ctx, d.Node.ID, actor) == nil {
-			s.rev.markRevoked(d.Node.ID)
-			s.broker.CancelNode(d.Node.ID)
-			s.pool.Heartbeat(d.Node.ID, false, 0)
+		if d.Node.DeviceID == parent && !d.Revoked {
+			s.revokeNode(ctx, d.Node.ID, actor)
 		}
 	}
 }

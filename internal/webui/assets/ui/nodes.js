@@ -296,13 +296,63 @@ KB.register("nodes", (ctx) => {
   // Form state per machine survives every re-render (also the one after another action), the open form pauses the refresh.
   const addForms = new Map();
   const slotAcks = new Set();
+  const grantErrors = {
+    join_failed: "Der Server konnte sich nicht anmelden.",
+    start_failed: "Das Modell konnte nicht gestartet werden.",
+    invalid_slot_grant: "Der Server hat die Anfrage abgelehnt.",
+    expired: "Der Server hat sich nicht rechtzeitig gemeldet.",
+    slot_failed: "Das Modell konnte nicht hinzugefügt werden.",
+  };
+  // A grant the agent has not turned into a running slot yet (or failed to): visible with a way out.
+  function grantRow(grant, data) {
+    const row = document.createElement("div");
+    row.className = "slot-row slot-grant";
+    const head = document.createElement("p");
+    const name = document.createElement("strong");
+    name.textContent = grant.model;
+    const state = document.createElement("span");
+    state.className = "slot-state";
+    state.textContent =
+      grant.state === "failed" ? "Fehlgeschlagen: " + (grantErrors[grant.error] || grantErrors.slot_failed) : "Ausstehend";
+    head.append(name, " · Platz " + grant.slot + " · ", state);
+    const note = document.createElement("small");
+    note.setAttribute("role", "status");
+    const actions = document.createElement("div");
+    actions.className = "actions";
+    for (const [label, action, danger] of [
+      ["Erneut versuchen", "retry", false],
+      ["Verwerfen", "discard", true],
+    ]) {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "secondary" + (danger ? " danger" : "");
+      button.textContent = label;
+      button.addEventListener("click", async () => {
+        button.disabled = true;
+        try {
+          await adminRequest("/admin/slot-grants/" + encodeURIComponent(grant.node_id) + "/" + action, {});
+          void load();
+        } catch (e) {
+          note.textContent = e.message;
+          button.disabled = false;
+        }
+      });
+      actions.append(button);
+    }
+    row.append(head, actions, note);
+    return row;
+  }
   function modelsSection(parent, slots, data) {
     const box = document.createElement("section");
     box.className = "slot-models";
     const title = document.createElement("h4");
     title.textContent = "Modelle auf diesem Server";
     box.append(title);
-    if (!slots.length) {
+    const grants = (data.slot_grants || []).filter(
+      (g) => g.device_id === parent.id && !slots.some((s) => s.id === g.node_id),
+    );
+    for (const grant of grants) box.append(grantRow(grant, data));
+    if (!slots.length && !grants.length) {
       const none = document.createElement("p");
       none.className = "muted";
       none.textContent = "Keine weiteren Modelle.";
@@ -393,6 +443,12 @@ KB.register("nodes", (ctx) => {
     return row;
   }
   function addModelForm(parent, data) {
+    if (!parent.can_add_model) {
+      const unsupported = document.createElement("p");
+      unsupported.className = "muted";
+      unsupported.textContent = "Dieser Server unterstützt weitere Modelle erst nach einem Update.";
+      return unsupported;
+    }
     const form = document.createElement("details");
     form.className = "add-model";
     const saved = addForms.get(parent.id) || { open: false, model: "", path: "" };

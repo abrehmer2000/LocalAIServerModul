@@ -55,10 +55,11 @@ type Service struct {
 	warned          map[string]bool
 	rev             revocations
 	keyAdmin        keyAdmin
-	slotGrants      map[string][]slotGrant // parent device -> enrollments waiting for its next heartbeat
 	revokedAt       time.Time
 	revokedByParent map[string][]string
-	resolve         func(context.Context, *http.Client, string) (management.Model, error) // network catalog lookup
+	// droppedSlots: revoked slot devices whose agent has confirmed them as stopped.
+	droppedSlots map[string]bool
+	resolve      func(context.Context, *http.Client, string) (management.Model, error) // network catalog lookup
 }
 
 // Fingerprint returns the hex SHA-256 of der.

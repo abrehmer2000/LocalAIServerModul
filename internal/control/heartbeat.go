@@ -26,6 +26,8 @@ func (s *Service) heartbeat(w http.ResponseWriter, r *http.Request) {
 		deny(w, 400)
 		return
 	}
+	s.applySlotAcks(r.Context(), n.ID, h.SlotAcks)
+	s.applyDroppedSlots(r.Context(), n.ID, h.DroppedSlots)
 	if h.Report != nil {
 		if status := s.applyReport(r.Context(), n, h.Report); status != 0 {
 			deny(w, status)
@@ -104,7 +106,7 @@ func (s *Service) respondPlan(w http.ResponseWriter, r *http.Request, n config.N
 	plan, _ := s.store.Plan(r.Context(), n.ID)
 	respond(w, 200, management.HeartbeatResponse{
 		Lease: int(Lease / time.Second), Plan: plan, Capacity: n.Capacity,
-		SlotGrants: s.takeSlotGrants(n.ID), RevokedSlots: s.revokedSlots(r.Context(), n.ID),
+		SlotGrants: s.pendingSlotGrants(r.Context(), n.ID), RevokedSlots: s.revokedSlots(r.Context(), n.ID),
 	})
 }
 

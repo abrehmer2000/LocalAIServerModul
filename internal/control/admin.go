@@ -63,6 +63,7 @@ func (s *Service) overview(w http.ResponseWriter, r *http.Request) {
 		Revoked    bool              `json:"revoked"`
 		DeviceID   string            `json:"device_id,omitempty"` // main device of the machine this model slot runs on
 		Slot       int               `json:"slot,omitempty"`
+		CanAddSlot bool              `json:"can_add_model"` // false: a slot device, the embedding companion or an agent too old
 		Report     management.Report `json:"report"`
 		Plan       *management.Plan  `json:"plan,omitempty"`
 	}
@@ -72,7 +73,16 @@ func (s *Service) overview(w http.ResponseWriter, r *http.Request) {
 	for k, v := range s.reports {
 		reports[k] = v
 	}
+	canAdd := make(map[string]bool, len(devices))
+	for _, d := range devices {
+		canAdd[d.Node.ID] = !d.Revoked && s.slotHostError(d.Node) == ""
+	}
 	s.mu.Unlock()
+	grants, err := s.slotGrantViews(r.Context())
+	if err != nil {
+		deny(w, 503)
+		return
+	}
 	for _, d := range devices {
 		p, _ := s.store.Plan(r.Context(), d.Node.ID)
 		out = append(
@@ -86,6 +96,7 @@ func (s *Service) overview(w http.ResponseWriter, r *http.Request) {
 				Revoked:    d.Revoked,
 				DeviceID:   d.Node.DeviceID,
 				Slot:       d.Node.Slot,
+				CanAddSlot: canAdd[d.Node.ID],
 				Report:     reports[d.Node.ID],
 				Plan:       p,
 			},
@@ -95,7 +106,7 @@ func (s *Service) overview(w http.ResponseWriter, r *http.Request) {
 		deny(w, 503)
 		return
 	}
-	respond(w, 200, map[string]any{"devices": out, "nodes": s.pool.Snapshot(), "catalog": catalog.List(),
+	respond(w, 200, map[string]any{"devices": out, "slot_grants": grants, "nodes": s.pool.Snapshot(), "catalog": catalog.List(),
 		"central_version": buildinfo.Version})
 }
 

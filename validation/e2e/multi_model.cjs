@@ -61,7 +61,8 @@ async function main() {
     const row = card.locator('.slot-row', { hasText: SECOND });
     await row.waitFor({ timeout: 15000 });
     assert.match(await row.innerText(), /Platz 2/);
-    const slotId = (await overview()).devices.find((d) => d.device_id === machine.id && d.slot === 2).id;
+    const pending = (await overview()).slot_grants.find((g) => g.device_id === machine.id && g.slot === 2);
+    const slotId = pending ? pending.node_id : (await overview()).devices.find((d) => d.device_id === machine.id && d.slot === 2).id;
     step(`slot 2 granted as ${slotId}, shown as pending in the dashboard`);
 
     // The agent enrolls the slot and its engine hashes the file; the operator approves exactly that hash.
@@ -90,6 +91,18 @@ async function main() {
     await waitFor(async () => (await chat(stack, SECOND)).status !== 200, 'second model unreachable', 30000);
     await waitFor(async () => (await chat(stack, 'local-gguf')).status === 200, 'main model still answers', 30000);
     step('removing the second model in the dashboard leaves the main model answering');
+
+    // A grant outlives a restart of the central: the agent applies it with its next heartbeat and acknowledges it.
+    const again = await admin(stack, 'POST', `/admin/devices/${machine.id}/models`, { model: SECOND, existing_model: model });
+    assert.equal(again.status, 202, again.text);
+    await stack.restartCentral();
+    const back = await waitFor(async () => (await overview()).slot_grants, 'central back after the restart', 30000);
+    assert.ok(back.some((g) => g.node_id === again.json.node_id), 'grant kept across the restart');
+    await waitFor(async () => {
+      const o = await overview();
+      return o.devices.some((d) => d.id === again.json.node_id && !d.revoked) && !o.slot_grants.some((g) => g.node_id === again.json.node_id);
+    }, 'slot enrolled and grant acknowledged after the central restart', 90000);
+    step('a grant issued before a central restart still reaches the agent and is acknowledged');
   } catch (e) {
     for (const f of ['central', 'agent']) console.error(require('node:fs').readFileSync(path.join(stack.root, f + '.log'), 'utf8').slice(-800));
     throw e;

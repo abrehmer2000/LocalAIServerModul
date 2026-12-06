@@ -64,8 +64,8 @@ func TestFreshDatabaseReachesLatestVersion(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer s.Close()
-	if v := schemaVersion(t, s); v != 4 {
-		t.Fatalf("version = %d, want 4", v)
+	if v := schemaVersion(t, s); v != 5 {
+		t.Fatalf("version = %d, want 5", v)
 	}
 	for _, table := range []string{"api_keys", "settings", "audit", "devices"} {
 		if !tableExists(t, s, table) {
@@ -82,13 +82,13 @@ func TestMigrationFromV3KeepsChainAndWritesBackup(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer s.Close()
-	if v := schemaVersion(t, s); v != 4 || !tableExists(t, s, "api_keys") || !tableExists(t, s, "settings") {
+	if v := schemaVersion(t, s); v != 5 || !tableExists(t, s, "api_keys") || !tableExists(t, s, "settings") {
 		t.Fatalf("not migrated: version %d", v)
 	}
 	if head, err := s.Verify(context.Background(), nil); err != nil || head.Sequence != 3 {
 		t.Fatalf("chain head = %d, err = %v", head.Sequence, err)
 	}
-	if _, err = os.Stat(path + ".pre-v4.bak"); err != nil {
+	if _, err = os.Stat(path + ".pre-v5.bak"); err != nil {
 		t.Fatalf("backup missing: %v", err)
 	}
 }
@@ -100,7 +100,7 @@ func TestFutureSchemaIsRejected(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err = db.Exec(`UPDATE schema_version SET version=5`); err != nil {
+	if _, err = db.Exec(`UPDATE schema_version SET version=6`); err != nil {
 		t.Fatal(err)
 	}
 	db.Close()

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -14,7 +15,24 @@ import (
 
 const slotJoinTimeout = 20 * time.Second
 
-var errInvalidGrant = errors.New("invalid_slot_grant")
+var (
+	errInvalidGrant = errors.New(management.SlotErrorInvalid)
+	errJoinFailed   = errors.New(management.SlotErrorJoin)
+	errStartFailed  = errors.New(management.SlotErrorStart)
+)
+
+// slotErrorCode maps what addSlot returned to the fixed code the central shows; raw errors stay in the agent's log.
+func slotErrorCode(err error) string {
+	switch {
+	case errors.Is(err, errInvalidGrant):
+		return management.SlotErrorInvalid
+	case errors.Is(err, errJoinFailed):
+		return management.SlotErrorJoin
+	case errors.Is(err, errStartFailed):
+		return management.SlotErrorStart
+	}
+	return management.SlotErrorUndefined
+}
 
 // slotMeta is what a slot granted by the central needs besides its identity.
 type slotMeta struct {
@@ -59,15 +77,19 @@ func (h *SlotHost) SavedSlots() []SlotSpec {
 func (h *SlotHost) queueSync(main *Runner, grants []management.SlotGrant, revoked []string) {
 	h.syncMu.Lock()
 	defer h.syncMu.Unlock()
+	// Revocations first: a re-issued grant takes the slot of the one it replaces.
+	for _, id := range revoked {
+		if _, seen := h.revoked[id]; !seen { // listed until the central has our confirmation: drop each device once
+			h.revoked[id] = false
+			h.syncQueue = append(h.syncQueue, syncItem{revoked: id})
+		}
+	}
 	for _, g := range grants {
-		// The central repeats a grant until the slot has joined; the same device is applied only once.
+		// The central repeats a grant until it is acknowledged; the same device is applied only once.
 		if !h.syncPending[g.NodeID] {
 			h.syncPending[g.NodeID] = true
 			h.syncQueue = append(h.syncQueue, syncItem{grant: g})
 		}
-	}
-	for _, id := range revoked {
-		h.syncQueue = append(h.syncQueue, syncItem{revoked: id})
 	}
 	if !h.syncing && len(h.syncQueue) > 0 {
 		h.syncing = true
@@ -93,15 +115,64 @@ func (h *SlotHost) syncWorker(main *Runner) {
 		h.syncMu.Unlock()
 		if it.revoked != "" {
 			h.dropSlot(it.revoked)
+			h.syncMu.Lock()
+			h.revoked[it.revoked] = true
+			h.syncMu.Unlock()
 			continue
 		}
 		g := it.grant
-		if err := h.add(h.hostContext(), main, g); err != nil {
-			slog.Warn("model slot not started", "slot", g.Slot, "node_id", g.NodeID, "error", err)
+		ack := management.SlotAck{NodeID: g.NodeID, OK: true}
+		// A grant applied before whose confirmation got lost is confirmed again without joining twice.
+		if !h.joined(g.NodeID) {
+			if err := h.add(h.hostContext(), main, g); err != nil {
+				slog.Warn("model slot not started", "slot", g.Slot, "node_id", g.NodeID, "error", err)
+				ack = management.SlotAck{NodeID: g.NodeID, ErrorCode: slotErrorCode(err)}
+			}
 		}
 		h.syncMu.Lock()
+		h.acks[g.NodeID] = ack
 		delete(h.syncPending, g.NodeID)
 		h.syncMu.Unlock()
+	}
+}
+
+// joined reports whether a slot of this machine is enrolled as node id.
+func (h *SlotHost) joined(id string) bool {
+	for k := 2; k < MaxSlots; k++ {
+		if st, err := Load(SlotStatePath(h.dir, k)); err == nil && st.Identity.Node.ID == id {
+			return true
+		}
+	}
+	return false
+}
+
+// slotAcks returns the grant outcomes and dropped slot devices the central has not confirmed yet; they go with every
+// heartbeat until then.
+func (h *SlotHost) slotAcks() (acks []management.SlotAck, dropped []string) {
+	h.syncMu.Lock()
+	defer h.syncMu.Unlock()
+	for _, a := range h.acks {
+		acks = append(acks, a)
+	}
+	for id, done := range h.revoked {
+		if done {
+			dropped = append(dropped, id)
+		}
+	}
+	return acks, dropped
+}
+
+// slotAcked forgets the outcomes the central has received (the heartbeat that carried them was answered).
+func (h *SlotHost) slotAcked(sent []management.SlotAck, dropped []string) {
+	h.syncMu.Lock()
+	defer h.syncMu.Unlock()
+	for _, id := range dropped {
+		delete(h.revoked, id)
+	}
+	for _, a := range sent {
+		if h.acks[a.NodeID] == a {
+			delete(h.acks, a.NodeID)
+		}
 	}
 }
 
@@ -173,11 +244,14 @@ func (h *SlotHost) addSlot(ctx context.Context, main *Runner, g management.SlotG
 	_ = os.Remove(caFile)
 	if err != nil {
 		cleanup()
-		return err
+		return fmt.Errorf("%w: %v", errJoinFailed, err)
 	}
 	if st, err := Load(state); err != nil || st.Identity.Node.ID != g.NodeID {
 		cleanup()
 		return errInvalidGrant
 	}
-	return h.start(ctx, SlotSpec{Index: k, ExistingModel: g.ExistingModel})
+	if err := h.start(ctx, SlotSpec{Index: k, ExistingModel: g.ExistingModel}); err != nil {
+		return fmt.Errorf("%w: %v", errStartFailed, err)
+	}
+	return nil
 }
