@@ -4,6 +4,7 @@ import (
 	"context"
 	"localaiserver/internal/config"
 	"localaiserver/internal/management"
+	"localaiserver/internal/pool"
 	"log/slog"
 	"net/http"
 	"strconv"
@@ -60,10 +61,23 @@ func (s *Service) applyReport(ctx context.Context, n config.Node, rep *managemen
 	if rep.Vision || rep.State == management.StateRunning {
 		s.pool.SetVision(n.ID, rep.Vision)
 	}
+	s.pool.SetEngine(n.ID, engineOf(rep))
 	if rep.State == management.StateRunning && rep.Slots > 0 && !s.applyCapacity(ctx, n.ID, rep) {
 		return 503
 	}
 	return 0
+}
+
+// engineOf is what /api/ps shows of a report; the VRAM share follows the GPU layers the engine reported.
+func engineOf(rep *management.Report) pool.Engine {
+	if rep.State != management.StateRunning {
+		return pool.Engine{}
+	}
+	e := pool.Engine{Running: true, Size: rep.Total, UnloadAt: rep.UnloadAt}
+	if rep.TotalLayers > 0 && rep.GPULayers > 0 {
+		e.SizeVRAM = rep.Total / int64(rep.TotalLayers) * int64(min(rep.GPULayers, rep.TotalLayers))
+	}
+	return e
 }
 
 // applyCapacity applies the measured engine profile and reports false if the audit write failed.

@@ -3,6 +3,8 @@
 // loads with the first chat request (cold start) and returns to standby after the idle time.
 // Env: KI_BASIS_BIN (ki-basis binary), KI_ENGINE_BIN (llama-server), KI_TEST_MODEL (.gguf); optional E2E_TMP.
 const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const https = require('node:https');
 const path = require('node:path');
 const { chromium } = require('playwright');
 const { env, startStack, waitFor } = require('./harness.cjs');
@@ -23,6 +25,20 @@ const chat = (stack) =>
   flows.gatewayJSON(stack, '/v1/chat/completions', stack.key, {
     model: 'local-gguf', max_tokens: 8, messages: [{ role: 'user', content: 'Once upon a time' }],
   }, flows.bearer);
+
+// psModels returns the entries of the gateway's Ollama /api/ps.
+function psModels(stack) {
+  const ca = fs.readFileSync(path.join(stack.root, 'central', 'pki', 'ca.crt'));
+  return new Promise((resolve, reject) => {
+    const headers = { Authorization: `Bearer ${stack.key}` };
+    https.get({ host: '127.0.0.1', port: stack.ports.gateway, path: '/api/ps', ca, headers }, (res) => {
+      let t = '';
+      res.on('data', (c) => (t += c));
+      res.on('end', () => resolve(JSON.parse(t).models));
+    }).on('error', reject);
+  });
+}
+const loaded = async (stack) => (await psModels(stack)).some((m) => m.name.startsWith('local-gguf'));
 
 async function main() {
   const engine = path.resolve(env('KI_ENGINE_BIN'));
@@ -49,10 +65,26 @@ async function main() {
     await new Promise((r) => setTimeout(r, 8000));
     await waitFor(async () => (await state()) === 'standby', 'standby after the idle time', 30000);
     step('idle for 8 s with a 5 s limit: engine stopped, back in standby');
+    await waitFor(async () => !(await loaded(stack)), 'standby model gone from /api/ps', 30000);
+    step('/api/ps does not list the standby model');
 
     const again = await chat(stack);
     assert.equal(again.status, 200, again.text);
     step('a later request loads the model again');
+    await waitFor(() => loaded(stack), 'running model listed in /api/ps', 30000);
+    const entry = (await psModels(stack)).find((m) => m.name.startsWith('local-gguf'));
+    assert.ok(Date.parse(entry.expires_at) > Date.now() && Date.parse(entry.expires_at) < Date.now() + 3600e3, entry.expires_at);
+    step('/api/ps lists the running model with its planned unload time');
+    await waitFor(async () => (await state()) === 'standby', 'standby again', 30000);
+
+    const kept = await flows.gatewayJSON(stack, '/api/generate', stack.key, {
+      model: 'local-gguf', prompt: 'Once upon a time', stream: false, keep_alive: '1m', options: { num_predict: 4 },
+    }, flows.bearer);
+    assert.equal(kept.status, 200, kept.text);
+    await new Promise((r) => setTimeout(r, 8000));
+    assert.equal(await state(), 'running', 'keep_alive 1m must hold the engine past the 5 s idle time');
+    assert.ok(await loaded(stack));
+    step('keep_alive "1m": still loaded and listed after 8 s with a 5 s limit');
   } catch (e) {
     for (const f of ['central', 'agent']) console.error(require('node:fs').readFileSync(path.join(stack.root, f + '.log'), 'utf8').slice(-800));
     throw e;

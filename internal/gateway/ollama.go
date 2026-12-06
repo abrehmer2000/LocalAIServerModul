@@ -8,11 +8,14 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"io"
+	"math"
 	"net/http"
 	"slices"
 	"strconv"
 	"strings"
 	"time"
+
+	"localaiserver/internal/management"
 )
 
 // Version is reported by GET /api/version; the release build may override it with -ldflags.
@@ -29,14 +32,16 @@ type ollamaRequest struct {
 		ToolName  string           `json:"tool_name"`
 		ToolCalls []ollamaToolCall `json:"tool_calls"`
 	} `json:"messages"`
-	Prompt  string          `json:"prompt"`
-	System  string          `json:"system"`
-	Images  []string        `json:"images"`
-	Input   json.RawMessage `json:"input"`
-	Stream  *bool           `json:"stream"`
-	Format  json.RawMessage `json:"format"`
-	Tools   json.RawMessage `json:"tools"`
-	Options struct {
+	Prompt string          `json:"prompt"`
+	System string          `json:"system"`
+	Images []string        `json:"images"`
+	Input  json.RawMessage `json:"input"`
+	// KeepAlive is a duration string ("10m"), seconds as a number, or a negative number for "forever".
+	KeepAlive json.RawMessage `json:"keep_alive"`
+	Stream    *bool           `json:"stream"`
+	Format    json.RawMessage `json:"format"`
+	Tools     json.RawMessage `json:"tools"`
+	Options   struct {
 		Temperature      *float64        `json:"temperature"`
 		TopP             *float64        `json:"top_p"`
 		TopK             *int            `json:"top_k"`
@@ -99,22 +104,53 @@ func ollamaMessages(kind string, v *ollamaRequest) []openAIMessage {
 	return msgs
 }
 
+// keepAliveSeconds turns an Ollama keep_alive into seconds to keep an on-demand model loaded. Here keep_alive can only
+// extend: 0, empty and invalid values give 0 (ignored), negative ("forever") and huge values are capped.
+func keepAliveSeconds(raw json.RawMessage) int {
+	var v any
+	if json.Unmarshal(raw, &v) != nil {
+		return 0
+	}
+	var secs float64
+	switch x := v.(type) {
+	case float64:
+		secs = x
+	case string:
+		if d, err := time.ParseDuration(strings.TrimSpace(x)); err == nil {
+			secs = d.Seconds()
+		} else if secs, err = strconv.ParseFloat(strings.TrimSpace(x), 64); err != nil {
+			return 0
+		}
+	default:
+		return 0
+	}
+	switch {
+	case secs != secs || secs == 0: // NaN or zero
+		return 0
+	case secs < 0 || secs > management.MaxKeepAliveSeconds:
+		return management.MaxKeepAliveSeconds
+	}
+	return int(math.Ceil(secs))
+}
+
 // ollamaBody translates an Ollama request into the OpenAI body for kind (chat, generate or embed).
 // resolve maps the name a client sent to the served model; model is the name as sent, for echoing in answers.
-func ollamaBody(kind string, raw []byte, resolve func(string) string) (body []byte, model string, err error) {
+// keepAlive is the request's keep_alive in seconds (see keepAliveSeconds).
+func ollamaBody(kind string, raw []byte, resolve func(string) string) (body []byte, model string, keepAlive int, err error) {
 	var v ollamaRequest
 	if err = json.Unmarshal(raw, &v); err != nil {
-		return nil, "", badField("body")
+		return nil, "", 0, badField("body")
 	}
 	model = v.Model
+	keepAlive = keepAliveSeconds(v.KeepAlive)
 	v.Model = resolve(v.Model)
 	switch kind {
 	case "embed":
 		body, _ = marshalRaw(map[string]any{"model": v.Model, "input": v.Input})
-		return body, model, nil
+		return body, model, keepAlive, nil
 	case "embeddings": // old form: one prompt
 		body, _ = marshalRaw(map[string]any{"model": v.Model, "input": v.Prompt})
-		return body, model, nil
+		return body, model, keepAlive, nil
 	}
 	msgs := ollamaMessages(kind, &v)
 	o := v.Options
@@ -141,7 +177,7 @@ func ollamaBody(kind string, raw []byte, resolve func(string) string) (body []by
 		req["response_format"] = map[string]any{"type": "json_schema", "json_schema": map[string]any{"name": "schema", "schema": v.Format}}
 	}
 	body, _ = marshalRaw(req)
-	return body, model, nil
+	return body, model, keepAlive, nil
 }
 
 // ollamaContent turns Ollama's bare base64 images into OpenAI data-URI parts, so the normal image checks
@@ -434,8 +470,9 @@ func (g *Gateway) ollama(kind string) http.HandlerFunc {
 		}
 		raw, err := io.ReadAll(http.MaxBytesReader(ow, r.Body, g.cfg.MaxBodyBytes))
 		var body []byte
+		var keepAlive int
 		if err == nil {
-			body, ow.model, err = ollamaBody(kind, raw, g.servedName)
+			body, ow.model, keepAlive, err = ollamaBody(kind, raw, g.servedName)
 		}
 		if err != nil {
 			g.rejectBody(ow, e, err) // keeps its endpoint label for the metrics
@@ -445,6 +482,9 @@ func (g *Gateway) ollama(kind string) http.HandlerFunc {
 		r2, _ := http.NewRequestWithContext(r.Context(), http.MethodPost, target, bytes.NewReader(body))
 		r2.Header = r.Header.Clone()
 		r2.Header.Set("Content-Type", "application/json")
+		if keepAlive > 0 {
+			r2.Header.Set(management.KeepAliveHeader, strconv.Itoa(keepAlive))
+		}
 		r2.RemoteAddr = r.RemoteAddr
 		handler(ow, r2)
 	})
@@ -604,7 +644,7 @@ func (g *Gateway) ollamaShow(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// ollamaPs lists the models that can answer now; they never expire from the client's point of view.
+// ollamaPs lists the models whose engine runs now (on-demand models in standby are only in /api/tags).
 func (g *Gateway) ollamaPs(w http.ResponseWriter, r *http.Request) {
 	if !g.ollamaModels(w, r) {
 		return
@@ -613,11 +653,16 @@ func (g *Gateway) ollamaPs(w http.ResponseWriter, r *http.Request) {
 	served := g.pool.Models()
 	seen := map[string]bool{}
 	for _, s := range g.pool.Snapshot() {
-		if (s.State == "ready" || s.State == "configured") && !seen[s.Model] {
+		if (s.State == "ready" || s.State == "configured") && s.Running && !seen[s.Model] {
 			seen[s.Model] = true
 			name := ollamaListName(s.Model, served)
-			models = append(models, map[string]any{"name": name, "model": name, "size": 0, "digest": "",
-				"details": map[string]string{"format": "gguf"}, "expires_at": "2099-01-01T00:00:00Z", "size_vram": 0})
+			// Models without an unload time stay loaded until stopped; like Ollama's "forever" that shows as year 2099.
+			expires := "2099-01-01T00:00:00Z"
+			if s.UnloadAt > 0 {
+				expires = time.Unix(s.UnloadAt, 0).UTC().Format(time.RFC3339)
+			}
+			models = append(models, map[string]any{"name": name, "model": name, "size": s.Size, "digest": "",
+				"details": map[string]string{"format": "gguf"}, "expires_at": expires, "size_vram": s.SizeVRAM})
 		}
 	}
 	writeJSON(w, 200, map[string]any{"models": models})

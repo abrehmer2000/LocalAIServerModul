@@ -307,7 +307,8 @@ func (g *Gateway) forward(w http.ResponseWriter, r *http.Request, e event.Event,
 	defer func() { g.auditTerminal(e, n.Config.ID, sent, start) }()
 	ctx, cancel := context.WithTimeout(r.Context(), g.cfg.Timeout())
 	defer cancel()
-	up := upstreamCall{n: n, model: model, affinity: affinity, body: body, build: build, d: d}
+	up := upstreamCall{n: n, model: model, affinity: affinity, keepAlive: r.Header.Get(management.KeepAliveHeader),
+		body: body, build: build, d: d}
 	resp, f, ok := g.sendUpstream(ctx, w, up, &e)
 	if !ok {
 		fault = f
@@ -345,9 +346,11 @@ type upstreamCall struct {
 	n        *pool.Node
 	model    string
 	affinity string
-	body     []byte
-	build    func(upstreamModel string) []byte
-	d        dialect
+	// keepAlive is the validated keep-alive seconds for our own agents, "" = none.
+	keepAlive string
+	body      []byte
+	build     func(upstreamModel string) []byte
+	d         dialect
 }
 
 // sendUpstream performs the request. On failure it answers the client, fills e and returns
@@ -375,6 +378,9 @@ func (g *Gateway) sendUpstream(
 	req.Header.Set("Content-Type", "application/json")
 	for k, v := range upstreamHeaders(n, up.affinity) {
 		req.Header[k] = v
+	}
+	if up.keepAlive != "" && n.Agent() {
+		req.Header.Set(management.KeepAliveHeader, up.keepAlive)
 	}
 	if n.Config.KeyEnv != "" {
 		req.Header.Set("Authorization", "Bearer "+os.Getenv(n.Config.KeyEnv))

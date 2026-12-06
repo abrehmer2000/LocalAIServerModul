@@ -32,6 +32,20 @@ type demand struct {
 	cur    *engineLoad // nil in standby
 	active int         // requests in flight
 	last   time.Time   // end of the last request, or when the engine came up
+	// keepUntil is the latest end of a client's keep_alive: the engine stays up at least until then.
+	keepUntil time.Time
+}
+
+// unloadAt is when an idle engine stops; callers hold ModelManager.mu.
+func (d *demand) unloadAt() time.Time {
+	t := d.last.Add(d.ttl)
+	if d.active > 0 {
+		t = time.Now().Add(d.ttl)
+	}
+	if d.keepUntil.After(t) {
+		t = d.keepUntil
+	}
+	return t
 }
 
 // engineLoad is one start of the engine, shared by all requests that arrive while it loads.
@@ -79,11 +93,18 @@ func (m *ModelManager) unloadIfIdle(d *demand) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	l := d.cur
-	if l == nil || l.unloading || d.active > 0 || time.Since(d.last) <= d.ttl || !closed(l.ready) || l.err != nil {
+	if l == nil || l.unloading || d.active > 0 || time.Now().Before(d.unloadAt()) || !closed(l.ready) || l.err != nil {
 		return
 	}
 	l.unloading = true
 	close(l.stop)
+}
+
+func laterOf(a, b time.Time) time.Time {
+	if b.After(a) {
+		return b
+	}
+	return a
 }
 
 func closed(c <-chan struct{}) bool {
@@ -107,7 +128,9 @@ func (m *ModelManager) Loadable() bool {
 // EnsureLoaded makes sure the engine of an on-demand plan is up, starting it when needed, and counts the caller as
 // a running request until release is called. Without an on-demand plan it returns at once. A wait that ends in a
 // timeout, or a load that fails, returns a *loadError; the load itself goes on for the other waiting requests.
-func (m *ModelManager) EnsureLoaded(ctx context.Context) (release func(), err error) {
+// keepAlive (0 = none) only extends: after the request the engine stays up at least that long, capped at
+// management.MaxKeepAliveSeconds.
+func (m *ModelManager) EnsureLoaded(ctx context.Context, keepAlive time.Duration) (release func(), err error) {
 	m.mu.Lock()
 	d := m.demand
 	m.mu.Unlock()
@@ -152,6 +175,10 @@ func (m *ModelManager) EnsureLoaded(ctx context.Context) (release func(), err er
 				m.mu.Lock()
 				d.active--
 				d.last = time.Now()
+				if keepAlive > 0 {
+					keepAlive = min(keepAlive, management.MaxKeepAliveSeconds*time.Second)
+					d.keepUntil = laterOf(d.keepUntil, d.last.Add(keepAlive))
+				}
 				m.mu.Unlock()
 			}, nil
 		}

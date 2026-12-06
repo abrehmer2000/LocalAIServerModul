@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"localaiserver/internal/event"
+	"localaiserver/internal/management"
 )
 
 // inflight counts running inference handlers so shutdown can wait for their terminal
@@ -41,6 +42,7 @@ func (g *Gateway) track(h http.HandlerFunc) http.HandlerFunc {
 		g.inflight.enter()
 		defer g.inflight.leave()
 		defer func() { g.met.endpoints.Delete(w.Header().Get("X-Request-ID")) }()
+		r.Header.Del(management.KeepAliveHeader) // only the Ollama translation may set it, from the validated keep_alive
 		h(w, r)
 	}
 }

@@ -10,6 +10,7 @@ import (
 	"io"
 	"localaiserver/internal/management"
 	"net/http"
+	"strconv"
 	"sync"
 	"time"
 )
@@ -26,7 +27,9 @@ type Task struct {
 	ID       string `json:"id"`
 	Path     string `json:"path"`
 	Affinity string `json:"affinity,omitempty"`
-	Body     []byte `json:"body"`
+	// KeepAlive is the requested minimum time in seconds the on-demand engine stays loaded; 0 = none.
+	KeepAlive int    `json:"keep_alive,omitempty"`
+	Body      []byte `json:"body"`
 }
 
 // AllowedPath reports whether p is an endpoint an agent may serve.
@@ -134,6 +137,15 @@ func (b *Broker) enqueue(node string, j *job) error {
 	return nil
 }
 
+// keepAlive reads the gateway's keep-alive header; anything but a positive number of seconds counts as none.
+func keepAlive(h http.Header) int {
+	n, err := strconv.Atoi(h.Get(management.KeepAliveHeader))
+	if err != nil || n <= 0 {
+		return 0
+	}
+	return min(n, management.MaxKeepAliveSeconds)
+}
+
 // RoundTrip queues req for the node and waits for its response headers.
 func (t *transport) RoundTrip(req *http.Request) (*http.Response, error) {
 	body, err := io.ReadAll(io.LimitReader(req.Body, 16<<20+1))
@@ -155,7 +167,7 @@ func (t *transport) RoundTrip(req *http.Request) (*http.Response, error) {
 	}
 	ctx, cancel := context.WithCancel(req.Context())
 	j := &job{
-		task:     Task{ID: hex.EncodeToString(random[:]), Path: path, Affinity: affinity, Body: body},
+		task:     Task{ID: hex.EncodeToString(random[:]), Path: path, Affinity: affinity, KeepAlive: keepAlive(req.Header), Body: body},
 		node:     t.node,
 		ctx:      ctx,
 		cancel:   cancel,

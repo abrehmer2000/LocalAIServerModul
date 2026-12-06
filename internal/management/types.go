@@ -73,6 +73,7 @@ type Report struct {
 	Instances     int    `json:"instances,omitempty"`      // engine processes behind this node (e.g. one per GPU)
 	VisionNote    string `json:"vision_note,omitempty"`    // VisionNoteFailed: the pinned projector is missing; text only
 	Vision        bool   `json:"vision,omitempty"`         // the engine runs with a multimodal projector (image input)
+	UnloadAt      int64  `json:"unload_at,omitempty"`      // on-demand engine: planned unload time (Unix seconds), 0 = none
 
 	// SlotGrants marks an agent that applies and acknowledges slot grants (further models on this machine).
 	SlotGrants bool `json:"slot_grants,omitempty"`
@@ -135,3 +136,10 @@ const (
 // AffinityHeader carries the conversation affinity hash (never content) from the gateway to
 // the node agent, which uses it to keep a conversation on the same engine instance.
 const AffinityHeader = "X-KI-Affinity"
+
+// KeepAliveHeader carries the seconds an Ollama client asked to keep an on-demand model loaded, from the gateway to
+// our agents only. The gateway removes it from client requests, so only the gateway sets it.
+const KeepAliveHeader = "X-KI-Keep-Alive"
+
+// MaxKeepAliveSeconds caps what a client's keep_alive can extend the idle time to; "forever" (-1) means this.
+const MaxKeepAliveSeconds = 3600

@@ -28,6 +28,7 @@ type Node struct {
 	authorized  func() Auth
 	ctxPerSlot  int     // 0 = unknown
 	vision      bool    // the node reported a multimodal projector
+	engine      Engine  // what the agent last reported about its engine process
 	grant       int     // administrator-granted capacity of a dynamic node; 0 = no clamp
 	tps         float64 // EWMA of generation tokens/s; 0 = unknown
 	// Health of statically configured nodes: after unhealthyAfter consecutive failures the
@@ -175,6 +176,25 @@ func (p *Pool) SetVision(id string, vision bool) {
 	for _, n := range p.nodes {
 		if n.Config.ID == id {
 			n.vision = vision
+		}
+	}
+}
+
+// Engine is the engine state a dynamic node reported; Size and SizeVRAM are bytes (0 = unknown).
+type Engine struct {
+	Running  bool
+	Size     int64
+	SizeVRAM int64
+	UnloadAt int64 // Unix seconds of the planned idle unload of an on-demand engine, 0 = none
+}
+
+// SetEngine records the engine state of a dynamic node (standby and stopped engines are not running).
+func (p *Pool) SetEngine(id string, e Engine) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	for _, n := range p.nodes {
+		if n.Config.ID == id {
+			n.engine = e
 		}
 	}
 }
@@ -604,6 +624,11 @@ type Status struct {
 	TokensPerSecond float64 `json:"tokens_per_second,omitempty"`
 	// ConsecutiveFailures counts failed requests in a row.
 	ConsecutiveFailures int `json:"consecutive_failures,omitempty"`
+	// Running is false for a dynamic node whose engine is not up (on-demand standby); static nodes always run.
+	Running  bool  `json:"running"`
+	Size     int64 `json:"size,omitempty"`
+	SizeVRAM int64 `json:"size_vram,omitempty"`
+	UnloadAt int64 `json:"unload_at,omitempty"`
 }
 
 // Snapshot intentionally omits private addresses, credentials and certificate material.
@@ -629,6 +654,7 @@ func (p *Pool) Snapshot() []Status {
 			ID: n.Config.ID, Model: n.Config.Model, Capacity: n.Config.Capacity, Active: n.active, State: state,
 			CtxPerSlot: n.ctxPerSlot, Queued: p.queuedLocked(n.Config.Model),
 			TokensPerSecond: n.tps, ConsecutiveFailures: n.consecFails,
+			Running: !n.dynamic || n.engine.Running, Size: n.engine.Size, SizeVRAM: n.engine.SizeVRAM, UnloadAt: n.engine.UnloadAt,
 		})
 	}
 	p.mu.Unlock()

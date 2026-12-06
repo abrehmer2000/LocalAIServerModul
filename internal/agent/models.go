@@ -142,6 +142,9 @@ func (m *ModelManager) Report() management.Report {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	r := m.report
+	if d := m.demand; d != nil && r.State == management.StateRunning {
+		r.UnloadAt = d.unloadAt().Unix()
+	}
 	m.local.overlay(m.ExistingModel, &r)
 	if m.ledger != nil && m.slot == 0 {
 		l := m.ledger.Report(m.hw.Info())

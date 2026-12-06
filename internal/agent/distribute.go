@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"net/http/httputil"
 	"net/url"
+	"strconv"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -120,6 +121,7 @@ func (r *Runner) Handler() http.Handler {
 		r.authorize(pr.Out, target) // after stripping the client's credentials: only the engine key goes upstream
 		pr.Out.Header.Del("X-User-ID")
 		pr.Out.Header.Del(affinityHeader)
+		pr.Out.Header.Del(management.KeepAliveHeader)
 		pr.Out.Header.Del("Forwarded")
 		pr.Out.Header.Del("X-Forwarded-For")
 		pr.Out.Header.Del("X-Forwarded-Host")
@@ -134,7 +136,8 @@ func (r *Runner) Handler() http.Handler {
 			return
 		}
 		req.Body = http.MaxBytesReader(w, req.Body, 16<<20)
-		release, err := r.ensureLoaded(req.Context())
+		keepAlive := time.Duration(keepAliveSeconds(req.Header)) * time.Second
+		release, err := r.ensureLoaded(req.Context(), keepAlive)
 		if err != nil {
 			refuseLoad(w, err)
 			return
@@ -159,7 +162,7 @@ func (r *Runner) forwardTask(ctx context.Context, task tunnel.Task) (*http.Respo
 	if !task.Valid() {
 		return nil, errors.New("task path or affinity not allowed")
 	}
-	release, err := r.ensureLoaded(ctx)
+	release, err := r.ensureLoaded(ctx, time.Duration(task.KeepAlive)*time.Second)
 	if err != nil {
 		return nil, err
 	}
@@ -186,11 +189,20 @@ func (r *Runner) forwardTask(ctx context.Context, task tunnel.Task) (*http.Respo
 }
 
 // ensureLoaded starts the engine of an on-demand model for a request; the release func ends the request's claim on it.
-func (r *Runner) ensureLoaded(ctx context.Context) (func(), error) {
+func (r *Runner) ensureLoaded(ctx context.Context, keepAlive time.Duration) (func(), error) {
 	if r.Manager == nil {
 		return func() {}, nil
 	}
-	return r.Manager.EnsureLoaded(ctx)
+	return r.Manager.EnsureLoaded(ctx, keepAlive)
+}
+
+// keepAliveSeconds reads the gateway's keep-alive header; anything but a positive number counts as none.
+func keepAliveSeconds(h http.Header) int {
+	n, err := strconv.Atoi(h.Get(management.KeepAliveHeader))
+	if err != nil || n <= 0 {
+		return 0
+	}
+	return min(n, management.MaxKeepAliveSeconds)
 }
 
 // loadErrorCode returns the error code of a refused load, or "" for any other error.
