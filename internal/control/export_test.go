@@ -29,3 +29,9 @@ func PinnedForTest(s *Service, alias string) bool {
 	_, err := s.store.PinnedModel(context.Background(), alias)
 	return err == nil
 }
+
+// SlotStartsForTest lists the nodes whose model starts by itself once they have joined.
+func SlotStartsForTest(s *Service) map[string]string {
+	m, _ := s.store.SlotStarts(context.Background())
+	return m
+}

@@ -42,6 +42,9 @@ func migrations() []migration {
 		// Library models (any Hugging Face GGUF an operator approved by hash): catalog profile as JSON.
 		{version: 7, sql: `
  CREATE TABLE IF NOT EXISTS hub_models(alias TEXT PRIMARY KEY, profile TEXT NOT NULL);`},
+		// A slot that deploy added starts by itself once its device has joined; approve is the operator's file hash.
+		{version: 8, sql: `
+ CREATE TABLE IF NOT EXISTS slot_starts(node_id TEXT PRIMARY KEY, approve TEXT NOT NULL DEFAULT '');`},
 	}
 }
 

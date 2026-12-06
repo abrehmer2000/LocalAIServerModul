@@ -2,9 +2,11 @@ package control_test
 
 import (
 	"encoding/json"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"localaiserver/internal/catalog"
 	"localaiserver/internal/control"
@@ -71,7 +73,8 @@ func TestDeployAddsSlotOnDemandAndIsRepeatable(t *testing.T) {
 	var st struct {
 		Servers []struct{ Device, NodeID, State string } `json:"servers"`
 	}
-	if json.Unmarshal(data, &st) != nil || len(st.Servers) != 1 || st.Servers[0].State != "pending" || st.Servers[0].Device != "dep-1" {
+	if json.Unmarshal(data, &st) != nil || len(st.Servers) != 1 || st.Servers[0].State != "waiting_for_agent" ||
+		st.Servers[0].Device != "dep-1" {
 		t.Fatalf("status: %s", data)
 	}
 	// Local models need the file path of the machine, as in the add form.
@@ -172,5 +175,89 @@ func TestHubRemoveDuringDeploy(t *testing.T) {
 			f.admin("POST", "/admin/slot-grants/"+out["node_id"].(string)+"/discard", "")
 			f.admin("DELETE", "/admin/hub/"+hubAlias, "")
 		}
+	}
+}
+
+// deployJoined deploys the library model to a fresh machine and lets its slot device join; it returns the slot's state file.
+func (f *fixture) deployJoined(parentID string) (parent, slot string, grant management.SlotGrant, out map[string]any) {
+	f.t.Helper()
+	parent = f.enrollWithCapacity(parentID, 1)
+	f.capable(parent)
+	status, out := f.deploy(hubAlias, `{"device":"`+parentID+`"}`)
+	if status != 202 {
+		f.t.Fatalf("deploy: %d %v", status, out)
+	}
+	grant = f.beat(parent, management.Heartbeat{}).SlotGrants[0]
+	slot = filepath.Join(f.dir, parentID+"-slot.json")
+	if err := f.joinSlot(parent, grant.Token, slot); err != nil {
+		f.t.Fatal(err)
+	}
+	return parent, slot, grant, out
+}
+
+func (f *fixture) waitPlan(slot string) *management.Plan {
+	f.t.Helper()
+	for range 100 {
+		if p := f.beat(slot, management.Heartbeat{}).Plan; p != nil {
+			return p
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	return nil
+}
+
+func TestDeployedSlotStartsByItselfOnceAndStatusFollows(t *testing.T) {
+	defer catalog.SetHub(nil)
+	f := adminFixture(t)
+	f.approveHub()
+	parent, slot, grant, _ := f.deployJoined("auto-1")
+	_ = parent
+	p := f.waitPlan(slot)
+	if p == nil || p.Action != "start" || p.Model.ID != hubAlias || !p.OnDemand {
+		t.Fatalf("no automatic start plan: %+v", p)
+	}
+	for range 3 { // further heartbeats and deploy calls never start it again
+		f.deploy(hubAlias, `{"device":"auto-1"}`)
+		if again := f.beat(slot, management.Heartbeat{}).Plan; again == nil || again.Generation != p.Generation {
+			t.Fatalf("started twice: %+v", again)
+		}
+	}
+	if len(control.SlotStartsForTest(f.control)) != 0 {
+		t.Fatalf("start not consumed: %v", control.SlotStartsForTest(f.control))
+	}
+	f.beat(slot, management.Heartbeat{Report: &management.Report{State: management.StateDownloading, Downloaded: 1, Total: 4}})
+	_, data := f.admin("GET", "/admin/models/"+hubAlias+"/status", "")
+	if !strings.Contains(string(data), grant.NodeID) || !strings.Contains(string(data), `"state":"downloading"`) {
+		t.Fatalf("status: %s", data)
+	}
+}
+
+func TestPendingStartIsForgottenWithDiscardAndRevoke(t *testing.T) {
+	defer catalog.SetHub(nil)
+	f := adminFixture(t)
+	f.approveHub()
+	_, _, grant, _ := f.deployJoined("auto-2")
+	if _, ok := control.SlotStartsForTest(f.control)[grant.NodeID]; !ok {
+		t.Fatal("start not stored with the grant")
+	}
+	if status, _ := f.admin("POST", "/admin/slot-grants/"+grant.NodeID+"/discard", ""); status != 200 {
+		t.Fatalf("discard: %d", status)
+	}
+	if len(control.SlotStartsForTest(f.control)) != 0 {
+		t.Fatal("start survived the discard")
+	}
+	// A revoked slot device loses it as well.
+	parent := f.enrollWithCapacity("auto-3", 1)
+	f.capable(parent)
+	if status, out := f.deploy("gemma-4-e2b", `{"device":"auto-3"}`); status != 202 || len(control.SlotStartsForTest(f.control)) != 1 {
+		t.Fatalf("deploy: %d %v", status, out)
+	}
+	g := f.beat(parent, management.Heartbeat{}).SlotGrants[0]
+	if err := f.joinSlot(parent, g.Token, filepath.Join(f.dir, "auto-3-slot.json")); err != nil {
+		t.Fatal(err)
+	}
+	id := g.NodeID
+	if status, _ := f.admin("POST", "/admin/nodes/"+id+"/revoke", ""); status != 200 || len(control.SlotStartsForTest(f.control)) != 0 {
+		t.Fatalf("revoke: %d %v", status, control.SlotStartsForTest(f.control))
 	}
 }

@@ -26,7 +26,7 @@ KB.register("hub", (ctx) => {
     });
     return b;
   };
-  // "Jetzt bereitstellen": the deploy call is repeatable, so it is repeated until the model runs; errors stay readable.
+  // "Jetzt bereitstellen": one deploy call, then the status is shown until the model runs.
   function deployButton(alias) {
     const b = el("button", "Jetzt auf diesem Rechner bereitstellen", { type: "button" });
     const note = el("small");
@@ -34,19 +34,20 @@ KB.register("hub", (ctx) => {
     const wrap = el("div");
     wrap.append(b, note);
     const states = {
-      pending: "wartet auf den Server",
+      waiting_for_agent: "wartet auf den Server",
       downloading: "wird heruntergeladen",
       verifying: "wird geprüft",
       starting: "startet",
     };
+    const path = "/admin/models/" + encodeURIComponent(alias);
     b.addEventListener("click", async () => {
       b.disabled = true;
       try {
+        await adminRequest(path + "/deploy", {});
         for (let i = 0; i < 400; i++) {
-          const d = await adminRequest("/admin/models/" + encodeURIComponent(alias) + "/deploy", {});
-          const s = (await adminRequest("/admin/models/" + encodeURIComponent(alias) + "/status")).servers[0] || {};
+          const s = (await adminRequest(path + "/status")).servers[0] || {};
           if (s.state === "error") throw new Error("Fehler: " + (s.error || "unbekannt"));
-          if (d.status === "ready" && (s.state === "running" || s.state === "standby")) {
+          if (s.state === "running" || s.state === "standby") {
             note.textContent = " Das Modell ist bereit.";
             return;
           }

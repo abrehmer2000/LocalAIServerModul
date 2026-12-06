@@ -15,31 +15,38 @@ import (
 
 // heartbeat holds s.mu across the store writes so one node's audit events keep report order.
 func (s *Service) heartbeat(w http.ResponseWriter, r *http.Request) {
+	if n, ok := s.heartbeatLocked(w, r); ok {
+		s.startPending(n) // after the lock: starting a model takes other locks and may reach Hugging Face
+	}
+}
+
+func (s *Service) heartbeatLocked(w http.ResponseWriter, r *http.Request) (config.Node, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	n, _, err := s.authenticate(r)
 	if err != nil {
 		deny(w, 401)
-		return
+		return n, false
 	}
 	var h management.Heartbeat
 	if err = decodeAgent(w, r, &h); err != nil {
 		deny(w, 400)
-		return
+		return n, false
 	}
 	s.applySlotAcks(r.Context(), n.ID, h.SlotAcks)
 	s.applyDroppedSlots(r.Context(), n.ID, h.DroppedSlots)
 	if h.Report != nil {
 		if status := s.applyReport(r.Context(), n, h.Report); status != 0 {
 			deny(w, status)
-			return
+			return n, false
 		}
 	}
 	if !s.applyReadiness(r.Context(), n, h.Ready) {
 		deny(w, 503)
-		return
+		return n, false
 	}
 	s.respondPlan(w, r, n)
+	return n, true
 }
 
 // applyReport validates and stores a report and returns 0, or the HTTP status to reject with.

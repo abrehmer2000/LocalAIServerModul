@@ -141,3 +141,38 @@ func (s *Store) DropNodeDemand(ctx context.Context, nodeID string) error {
 	_, err := s.db.ExecContext(ctx, `DELETE FROM node_demand WHERE node_id=?`, nodeID)
 	return err
 }
+
+// PutSlotStart remembers that the slot device nodeID starts its model as soon as it has joined (approve: see Plan).
+func (s *Store) PutSlotStart(ctx context.Context, nodeID, approve string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	_, err := s.db.ExecContext(ctx, `INSERT INTO slot_starts(node_id,approve) VALUES(?,?)
+ ON CONFLICT(node_id) DO UPDATE SET approve=excluded.approve`, nodeID, approve)
+	return err
+}
+
+// SlotStarts returns the pending automatic starts (node id -> approved file hash).
+func (s *Store) SlotStarts(ctx context.Context) (map[string]string, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT node_id,approve FROM slot_starts`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string]string{}
+	for rows.Next() {
+		var id, approve string
+		if err = rows.Scan(&id, &approve); err != nil {
+			return nil, err
+		}
+		out[id] = approve
+	}
+	return out, rows.Err()
+}
+
+// DropSlotStart forgets a pending start. A missing one is not an error.
+func (s *Store) DropSlotStart(ctx context.Context, nodeID string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	_, err := s.db.ExecContext(ctx, `DELETE FROM slot_starts WHERE node_id=?`, nodeID)
+	return err
+}

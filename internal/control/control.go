@@ -50,6 +50,7 @@ type Service struct {
 	clientTLS       *tls.Config
 	mu              sync.Mutex
 	hubMu           sync.Mutex // serializes library approval and removal (check, store, catalog)
+	autoStarting    sync.Map   // node id -> struct{}: an automatic slot start is running
 	overviewAt      sync.Map   // key id -> time of the last audited overview read
 	states          map[string]bool
 	seen            map[string]time.Time

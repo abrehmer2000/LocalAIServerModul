@@ -293,6 +293,7 @@ func (s *Service) retrySlotGrant(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	demands, _ := s.store.NodeDemands(r.Context())
+	starts, _ := s.store.SlotStarts(r.Context())
 	s.discardGrant(r.Context(), devices, g, event.FromContext(r.Context()).Actor)
 	fresh, code := s.issueSlotGrant(r.Context(), parent, g.Slot, slotRequest{Model: g.Model, ExistingModel: g.ExistingModel})
 	if code != "" {
@@ -301,6 +302,9 @@ func (s *Service) retrySlotGrant(w http.ResponseWriter, r *http.Request) {
 	}
 	if d, ok := demands[g.NodeID]; ok { // the choice belongs to the slot, not to the old enrollment
 		_ = s.store.PutNodeDemand(r.Context(), fresh.NodeID, d)
+	}
+	if approve, ok := starts[g.NodeID]; ok {
+		_ = s.store.PutSlotStart(r.Context(), fresh.NodeID, approve)
 	}
 	respond(w, 202, map[string]any{"node_id": fresh.NodeID, "device_id": parent.ID, "slot": g.Slot, "model": g.Model, "state": "pending"})
 }
@@ -337,6 +341,7 @@ func (s *Service) findSlotGrant(ctx context.Context, id string) (store.SlotGrant
 func (s *Service) discardGrant(ctx context.Context, devices []store.Device, g store.SlotGrant, actor string) {
 	_ = s.store.DropSlotGrant(ctx, g.NodeID)
 	_ = s.store.DropNodeDemand(ctx, g.NodeID)
+	_ = s.store.DropSlotStart(ctx, g.NodeID)
 	for _, d := range devices {
 		if d.Node.ID == g.NodeID && !d.Revoked {
 			s.revokeNode(ctx, d.Node.ID, actor)
@@ -349,6 +354,7 @@ func (s *Service) discardGrant(ctx context.Context, devices []store.Device, g st
 func (s *Service) revokeNode(ctx context.Context, id, actor string) {
 	if s.store.Revoke(ctx, id, actor) == nil {
 		_ = s.store.DropNodeDemand(ctx, id) // a revoked device never loads again, its stored choice is dead weight
+		_ = s.store.DropSlotStart(ctx, id)
 		s.rev.markRevoked(id)
 		s.broker.CancelNode(id)
 		s.pool.Heartbeat(id, false, 0)

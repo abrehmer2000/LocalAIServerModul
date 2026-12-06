@@ -124,23 +124,21 @@ async function main() {
     }, 'slot enrolled and grant acknowledged after the central restart', 90000);
     step('a grant issued before a central restart still reaches the agent and is acknowledged');
 
-    // One call per step brings an approved model onto the only machine: it adds a slot, the repeated call starts the
-    // model once the slot has joined, and the status shows the progress.
+    // One deploy call brings an approved model onto the only machine: the slot is added and starts by itself.
     const sha = crypto.createHash('sha256').update(fs.readFileSync(model)).digest('hex');
     const deployBody = { existing_model: model, approve_sha256: sha };
     const first = await admin(stack, 'POST', `/admin/models/${THIRD}/deploy`, deployBody);
     assert.equal(first.status, 202, first.text);
     assert.equal(first.json.device, machine.id);
     assert.equal(first.json.on_demand, true);
-    await waitFor(async () => {
-      const r = await admin(stack, 'POST', `/admin/models/${THIRD}/deploy`, deployBody);
-      return r.status === 200 || (r.status === 202 && r.json.status === 'starting');
-    }, 'deploy starts the model after the slot joined', 90000);
+    const state = async () => ((await admin(stack, 'GET', `/admin/models/${THIRD}/status`)).json.servers[0] || {}).state;
+    assert.equal(await state(), 'waiting_for_agent');
+    await waitFor(async () => ['running', 'standby'].includes(await state()), 'status reaches running or standby', 120000);
     await waitFor(async () => (await chat(stack, THIRD)).status === 200, 'deployed model answers', 120000);
     const status = (await admin(stack, 'GET', `/admin/models/${THIRD}/status`)).json;
     assert.ok(['running', 'standby'].includes(status.servers[0].state), JSON.stringify(status));
     assert.equal((await admin(stack, 'POST', `/admin/models/${THIRD}/deploy`, deployBody)).json.status, 'ready');
-    step('deploy: one call per step brings a local model onto the only machine, status reports it, a repeat says ready');
+    step('deploy: a single call brings a local model onto the only machine, status follows it, a repeat says ready');
   } catch (e) {
     for (const f of ['central', 'agent']) console.error(require('node:fs').readFileSync(path.join(stack.root, f + '.log'), 'utf8').slice(-800));
     throw e;
