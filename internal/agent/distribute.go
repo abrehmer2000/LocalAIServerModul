@@ -13,6 +13,7 @@ import (
 	"net/http/httputil"
 	"net/url"
 	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -153,6 +154,14 @@ func (r *Runner) Handler() http.Handler {
 	mux.Handle("POST /v1/messages", serve)
 	mux.Handle("POST /v1/completions", serve)
 	mux.Handle("POST /v1/embeddings", serve)
+	mux.HandleFunc("POST "+management.LoadPath, func(w http.ResponseWriter, req *http.Request) {
+		if err := r.loadOnly(req.Context(), time.Duration(keepAliveSeconds(req.Header))*time.Second); err != nil {
+			refuseLoad(w, err)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte("{}"))
+	})
 	return mux
 }
 
@@ -161,6 +170,13 @@ func (r *Runner) Handler() http.Handler {
 func (r *Runner) forwardTask(ctx context.Context, task tunnel.Task) (*http.Response, error) {
 	if !task.Valid() {
 		return nil, errors.New("task path or affinity not allowed")
+	}
+	if task.Path == management.LoadPath {
+		if err := r.loadOnly(ctx, time.Duration(task.KeepAlive)*time.Second); err != nil {
+			return nil, err
+		}
+		return &http.Response{StatusCode: 200, Header: http.Header{"Content-Type": {"application/json"}},
+			Body: io.NopCloser(strings.NewReader("{}"))}, nil
 	}
 	release, err := r.ensureLoaded(ctx, time.Duration(task.KeepAlive)*time.Second)
 	if err != nil {
@@ -188,6 +204,21 @@ func (r *Runner) forwardTask(ctx context.Context, task tunnel.Task) (*http.Respo
 	return resp, nil
 }
 
+// loadOnly loads the on-demand engine without running a request, or unloads it for a negative keepAlive.
+func (r *Runner) loadOnly(ctx context.Context, keepAlive time.Duration) error {
+	if keepAlive < 0 {
+		if r.Manager != nil {
+			r.Manager.unload(ctx)
+		}
+		return nil
+	}
+	release, err := r.ensureLoaded(ctx, keepAlive)
+	if err == nil {
+		release()
+	}
+	return err
+}
+
 // ensureLoaded starts the engine of an on-demand model for a request; the release func ends the request's claim on it.
 func (r *Runner) ensureLoaded(ctx context.Context, keepAlive time.Duration) (func(), error) {
 	if r.Manager == nil {
@@ -196,9 +227,12 @@ func (r *Runner) ensureLoaded(ctx context.Context, keepAlive time.Duration) (fun
 	return r.Manager.EnsureLoaded(ctx, keepAlive)
 }
 
-// keepAliveSeconds reads the gateway's keep-alive header; anything but a positive number counts as none.
+// keepAliveSeconds reads the gateway's keep-alive header; anything but a positive number or KeepAliveUnload is none.
 func keepAliveSeconds(h http.Header) int {
 	n, err := strconv.Atoi(h.Get(management.KeepAliveHeader))
+	if n == management.KeepAliveUnload {
+		return n
+	}
 	if err != nil || n <= 0 {
 		return 0
 	}

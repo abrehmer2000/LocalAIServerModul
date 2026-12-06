@@ -99,3 +99,45 @@ func (s *Store) DropSlotGrant(ctx context.Context, nodeID string) error {
 	}
 	return tx.Commit()
 }
+
+// NodeDemand is a stored on-demand choice for a node that has no plan yet.
+type NodeDemand struct {
+	OnDemand    bool `json:"on_demand"`
+	IdleSeconds int  `json:"idle_seconds"`
+}
+
+// PutNodeDemand stores the on-demand choice for a node, replacing an earlier one.
+func (s *Store) PutNodeDemand(ctx context.Context, nodeID string, d NodeDemand) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	_, err := s.db.ExecContext(ctx, `INSERT INTO node_demand(node_id,on_demand,idle_seconds) VALUES(?,?,?)
+ ON CONFLICT(node_id) DO UPDATE SET on_demand=excluded.on_demand, idle_seconds=excluded.idle_seconds`, nodeID, d.OnDemand, d.IdleSeconds)
+	return err
+}
+
+// NodeDemands returns the stored choices by node id.
+func (s *Store) NodeDemands(ctx context.Context) (map[string]NodeDemand, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT node_id,on_demand,idle_seconds FROM node_demand`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string]NodeDemand{}
+	for rows.Next() {
+		var id string
+		var d NodeDemand
+		if err = rows.Scan(&id, &d.OnDemand, &d.IdleSeconds); err != nil {
+			return nil, err
+		}
+		out[id] = d
+	}
+	return out, rows.Err()
+}
+
+// DropNodeDemand forgets the choice of a node. A missing choice is not an error.
+func (s *Store) DropNodeDemand(ctx context.Context, nodeID string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	_, err := s.db.ExecContext(ctx, `DELETE FROM node_demand WHERE node_id=?`, nodeID)
+	return err
+}

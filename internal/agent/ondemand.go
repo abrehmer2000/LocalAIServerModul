@@ -182,7 +182,7 @@ func (m *ModelManager) Loadable() bool {
 // a running request until release is called. Without an on-demand plan it returns at once. A wait that ends in a
 // timeout, or a load that fails, returns a *loadError; the load itself goes on for the other waiting requests.
 // keepAlive (0 = none) only extends: after the request the engine stays up at least that long, capped at
-// management.MaxKeepAliveSeconds.
+// management.MaxKeepAliveSeconds. A negative keepAlive unloads the engine after the request if no other one is running.
 func (m *ModelManager) EnsureLoaded(ctx context.Context, keepAlive time.Duration) (release func(), err error) {
 	m.mu.Lock()
 	d := m.demand
@@ -224,17 +224,26 @@ func (m *ModelManager) EnsureLoaded(ctx context.Context, keepAlive time.Duration
 		}
 		m.mu.Unlock()
 		if ok {
-			return func() {
-				m.mu.Lock()
-				d.active--
-				d.last = time.Now()
-				if keepAlive > 0 {
-					keepAlive = min(keepAlive, management.MaxKeepAliveSeconds*time.Second)
-					d.keepUntil = laterOf(d.keepUntil, d.last.Add(keepAlive))
-				}
-				m.mu.Unlock()
-			}, nil
+			return func() { m.release(d, l, keepAlive) }, nil
 		}
+	}
+}
+
+// release ends a request's claim on the engine l and applies its keep-alive: an extension, or (negative) the unload
+// when no other request runs.
+func (m *ModelManager) release(d *demand, l *engineLoad, keepAlive time.Duration) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	d.active--
+	d.last = time.Now()
+	switch {
+	case keepAlive < 0 && d.active == 0 && d.cur == l && !l.unloading:
+		l.unloading = true
+		d.keepUntil = time.Time{}
+		close(l.stop)
+	case keepAlive > 0:
+		keepAlive = min(keepAlive, management.MaxKeepAliveSeconds*time.Second)
+		d.keepUntil = laterOf(d.keepUntil, d.last.Add(keepAlive))
 	}
 }
 

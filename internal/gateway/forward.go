@@ -391,6 +391,9 @@ func (g *Gateway) sendUpstream(
 	if d.path != "" {
 		url = n.EndpointPath(d.path)
 	}
+	if d.path == management.LoadPath && !n.Agent() {
+		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader("{}"))}, faultNone, true
+	}
 	upBody := up.body
 	if n.Config.UpstreamModel != up.model {
 		upBody = up.build(n.Config.UpstreamModel)

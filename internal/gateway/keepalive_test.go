@@ -16,7 +16,7 @@ func TestKeepAliveSeconds(t *testing.T) {
 	maxKA := management.MaxKeepAliveSeconds
 	for raw, want := range map[string]int{
 		`"10m"`: 600, `"30s"`: 30, `"1h"`: 3600, `"2h"`: maxKA, `"1.5s"`: 2, `"90"`: 90, `300`: 300, `7200`: maxKA,
-		`-1`: maxKA, `"-1"`: maxKA, `"-5m"`: maxKA, `0`: 0, `"0"`: 0, `"0s"`: 0, `""`: 0, `"soon"`: 0, `null`: 0, `true`: 0, `[1]`: 0, `{}`: 0,
+		`-1`: maxKA, `"-1"`: maxKA, `"-5m"`: maxKA, `0`: -1, `"0"`: -1, `"0s"`: -1, `""`: 0, `"soon"`: 0, `null`: 0, `true`: 0, `[1]`: 0, `{}`: 0,
 		``: 0, `"1e999"`: 0,
 	} {
 		if got := keepAliveSeconds(json.RawMessage(raw)); got != want {
@@ -65,8 +65,11 @@ func TestKeepAliveHeaderOnlyFromValidatedBody(t *testing.T) {
 	if got := do("/api/chat", `{"model":"chat","messages":[{"role":"user","content":"x"}],"stream":false,"keep_alive":-1}`); got != "3600" {
 		t.Errorf("keep_alive -1: header %q", got)
 	}
-	if got := do("/api/generate", `{"model":"chat","prompt":"x","stream":false,"keep_alive":0}`); got != "" {
-		t.Errorf("keep_alive 0 must be ignored: header %q", got)
+	if got := do("/api/generate", `{"model":"chat","prompt":"x","stream":false,"keep_alive":0}`); got != "-1" {
+		t.Errorf("keep_alive 0 must ask for unload: header %q", got)
+	}
+	if got := do("/api/generate", `{"model":"chat","prompt":"x","stream":false,"keep_alive":"soon"}`); got != "" {
+		t.Errorf("invalid keep_alive must be ignored: header %q", got)
 	}
 	// A client must not set the header itself, neither on the Ollama nor on the OpenAI endpoints.
 	if got := do("/api/generate", `{"model":"chat","prompt":"x","stream":false}`, management.KeepAliveHeader, "999"); got != "" {
@@ -120,5 +123,50 @@ func TestOllamaPsLongRunningEngineExpiresFarAway(t *testing.T) {
 	g.pool.SetEngine("v", pool.Engine{Running: true, Size: 10})
 	if _, body := ollamaGet(t, url, "/api/ps", testKey); !strings.Contains(body, `"expires_at":"2099`) {
 		t.Error(body)
+	}
+}
+
+// An empty generate/chat request only loads or unloads: the agent's load endpoint is called and no inference runs.
+func TestOllamaEmptyRequestLoadsOrUnloads(t *testing.T) {
+	var path, header atomic.Value
+	url, _ := visionGateway(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		path.Store(r.URL.Path)
+		header.Store(r.Header.Get(management.KeepAliveHeader))
+		_, _ = w.Write([]byte("{}"))
+	}))
+	for _, c := range []struct{ api, body, reason, keep string }{
+		{"/api/generate", `{"model":"chat","keep_alive":"10m"}`, "load", "600"},
+		{"/api/chat", `{"model":"chat:latest","messages":[]}`, "load", ""},
+		{"/api/generate", `{"model":"chat","prompt":"","keep_alive":0}`, "unload", "-1"},
+		{"/api/chat", `{"model":"chat","keep_alive":"0s"}`, "unload", "-1"},
+	} {
+		path.Store("")
+		status, out := post(t, url, c.api, c.body)
+		var v map[string]any
+		_ = json.Unmarshal([]byte(out), &v)
+		if status != 200 || v["done"] != true || v["done_reason"] != c.reason || path.Load() != management.LoadPath ||
+			header.Load() != c.keep {
+			t.Errorf("%s %s: %d %s (upstream %v, header %v)", c.api, c.body, status, out, path.Load(), header.Load())
+		}
+		if strings.Contains(c.api, "chat") {
+			if m, _ := v["message"].(map[string]any); m["role"] != "assistant" || m["content"] != "" {
+				t.Errorf("%s: message %v", c.api, v["message"])
+			}
+		} else if v["response"] != "" {
+			t.Errorf("%s: response %v", c.api, v["response"])
+		}
+		if v["model"] == "" || v["created_at"] == "" {
+			t.Errorf("%s: %s", c.api, out)
+		}
+	}
+}
+
+// A static node has no engine to load: the request is answered without reaching it.
+func TestOllamaEmptyRequestOnStaticNode(t *testing.T) {
+	var hits atomic.Int32
+	url, _ := setup(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { hits.Add(1) }))
+	status, out := post(t, url, "/api/generate", `{"model":"chat"}`)
+	if status != 200 || !strings.Contains(out, `"done":true`) || !strings.Contains(out, `"done_reason":"load"`) || hits.Load() != 0 {
+		t.Errorf("%d %s hits=%d", status, out, hits.Load())
 	}
 }

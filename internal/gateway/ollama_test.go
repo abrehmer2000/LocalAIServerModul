@@ -201,7 +201,7 @@ func TestOllamaModelTimestamp(t *testing.T) {
 func TestOllamaImagesBecomeDataURIs(t *testing.T) {
 	png := "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg=="
 	raw := []byte(`{"model":"m","messages":[{"role":"user","content":"was?","images":["` + png + `"]}]}`)
-	body, _, _, err := ollamaBody("chat", raw, func(m string) string { return m })
+	body, _, _, _, err := ollamaBody("chat", raw, func(m string) string { return m })
 	if err != nil || !strings.Contains(string(body), `"url":"data:image/png;base64,iVBOR`) {
 		t.Fatal(err, string(body))
 	}

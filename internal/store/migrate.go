@@ -35,6 +35,10 @@ func migrations() []migration {
  CREATE TABLE IF NOT EXISTS slot_grants(node_id TEXT PRIMARY KEY, parent TEXT NOT NULL, slot INTEGER NOT NULL,
    model TEXT NOT NULL, existing_model TEXT NOT NULL DEFAULT '', token TEXT NOT NULL, token_hash TEXT NOT NULL,
    state TEXT NOT NULL DEFAULT 'pending', error TEXT NOT NULL DEFAULT '', issued INTEGER NOT NULL, expires INTEGER NOT NULL);`},
+		// The on-demand choice made when a further model was added; it outlives the grant, which ends with the agent's
+		// acknowledgement, and is used until the slot device has a plan of its own.
+		{version: 6, sql: `
+ CREATE TABLE IF NOT EXISTS node_demand(node_id TEXT PRIMARY KEY, on_demand INTEGER NOT NULL, idle_seconds INTEGER NOT NULL);`},
 	}
 }
 

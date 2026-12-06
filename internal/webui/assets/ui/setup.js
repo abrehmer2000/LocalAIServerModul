@@ -221,11 +221,12 @@ KB.register("setup", (ctx) => {
       saved ||= localStorage.getItem(gpuKey(S.setupNode)) || "";
     } catch {}
     if (saved === "auto" || saved === "cpu") byId("setup-gpu").value = saved;
-    if (device?.plan) {
-      byId("setup-ondemand").checked = Boolean(device.plan.on_demand);
-      const idle = String(device.plan.idle_seconds || 900);
-      if ([...byId("setup-idle").options].some((o) => o.value === idle)) byId("setup-idle").value = idle;
-    }
+    // Without plan: the stored choice, else the default (main model fixed, further models on demand); never the
+    // previous node's checkbox.
+    const stored = device?.plan || device?.demand || { on_demand: (device?.slot || 0) >= 1 };
+    byId("setup-ondemand").checked = Boolean(stored.on_demand);
+    const idle = String(stored.idle_seconds || 900);
+    byId("setup-idle").value = [...byId("setup-idle").options].some((o) => o.value === idle) ? idle : "900";
     byId("setup-idle").disabled = !byId("setup-ondemand").checked;
   }
   function updateSetup(data) {

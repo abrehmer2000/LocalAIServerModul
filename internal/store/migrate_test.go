@@ -64,8 +64,8 @@ func TestFreshDatabaseReachesLatestVersion(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer s.Close()
-	if v := schemaVersion(t, s); v != 5 {
-		t.Fatalf("version = %d, want 5", v)
+	if v := schemaVersion(t, s); v != 6 {
+		t.Fatalf("version = %d, want 6", v)
 	}
 	for _, table := range []string{"api_keys", "settings", "audit", "devices"} {
 		if !tableExists(t, s, table) {
@@ -82,13 +82,13 @@ func TestMigrationFromV3KeepsChainAndWritesBackup(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer s.Close()
-	if v := schemaVersion(t, s); v != 5 || !tableExists(t, s, "api_keys") || !tableExists(t, s, "settings") {
+	if v := schemaVersion(t, s); v != 6 || !tableExists(t, s, "api_keys") || !tableExists(t, s, "settings") {
 		t.Fatalf("not migrated: version %d", v)
 	}
 	if head, err := s.Verify(context.Background(), nil); err != nil || head.Sequence != 3 {
 		t.Fatalf("chain head = %d, err = %v", head.Sequence, err)
 	}
-	if _, err = os.Stat(path + ".pre-v5.bak"); err != nil {
+	if _, err = os.Stat(path + ".pre-v6.bak"); err != nil {
 		t.Fatalf("backup missing: %v", err)
 	}
 }
@@ -100,11 +100,52 @@ func TestFutureSchemaIsRejected(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err = db.Exec(`UPDATE schema_version SET version=6`); err != nil {
+	if _, err = db.Exec(`UPDATE schema_version SET version=7`); err != nil {
 		t.Fatal(err)
 	}
 	db.Close()
 	if _, err = Open(path); err == nil || !strings.Contains(err.Error(), "unsupported audit schema") {
 		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestMigrationFromV5AddsNodeDemandAndKeepsGrants(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "gateway.db")
+	seedLegacy(t, path, 5)
+	db, err := sql.Open("sqlite", "file:"+filepath.ToSlash(path))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = db.Exec(`INSERT INTO slot_grants(node_id,parent,slot,model,token,token_hash,issued,expires)
+ VALUES('n','p',2,'m','t','h',1,2)`); err != nil {
+		t.Fatal(err)
+	}
+	db.Close()
+	s, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	if v := schemaVersion(t, s); v != 6 || !tableExists(t, s, "node_demand") {
+		t.Fatalf("not migrated: version %d", v)
+	}
+	if g, err := s.SlotGrants(context.Background()); err != nil || len(g) != 1 || g[0].NodeID != "n" {
+		t.Fatalf("grants %v, err %v", g, err)
+	}
+	ctx := context.Background()
+	if err = s.PutNodeDemand(ctx, "n", NodeDemand{OnDemand: true, IdleSeconds: 300}); err != nil {
+		t.Fatal(err)
+	}
+	if err = s.PutNodeDemand(ctx, "n", NodeDemand{OnDemand: false, IdleSeconds: 60}); err != nil {
+		t.Fatal(err)
+	}
+	if d, err := s.NodeDemands(ctx); err != nil || d["n"] != (NodeDemand{false, 60}) || len(d) != 1 {
+		t.Fatalf("%v %v", d, err)
+	}
+	if err = s.DropNodeDemand(ctx, "n"); err != nil {
+		t.Fatal(err)
+	}
+	if d, _ := s.NodeDemands(ctx); len(d) != 0 {
+		t.Fatalf("not dropped: %v", d)
 	}
 }

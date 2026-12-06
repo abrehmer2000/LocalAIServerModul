@@ -27,14 +27,16 @@ type Task struct {
 	ID       string `json:"id"`
 	Path     string `json:"path"`
 	Affinity string `json:"affinity,omitempty"`
-	// KeepAlive is the requested minimum time in seconds the on-demand engine stays loaded; 0 = none.
+	// KeepAlive is the requested minimum time in seconds the on-demand engine stays loaded; 0 = none,
+	// management.KeepAliveUnload = unload it after this task.
 	KeepAlive int    `json:"keep_alive,omitempty"`
 	Body      []byte `json:"body"`
 }
 
 // AllowedPath reports whether p is an endpoint an agent may serve.
 func AllowedPath(p string) bool {
-	return p == "/v1/chat/completions" || p == "/v1/messages" || p == "/v1/completions" || p == "/v1/embeddings"
+	return p == "/v1/chat/completions" || p == "/v1/messages" || p == "/v1/completions" || p == "/v1/embeddings" ||
+		p == management.LoadPath
 }
 
 // ValidAffinity accepts an empty key or at most 64 hex characters.
@@ -137,9 +139,12 @@ func (b *Broker) enqueue(node string, j *job) error {
 	return nil
 }
 
-// keepAlive reads the gateway's keep-alive header; anything but a positive number of seconds counts as none.
+// keepAlive reads the gateway's keep-alive header; anything but a positive number of seconds or KeepAliveUnload is none.
 func keepAlive(h http.Header) int {
 	n, err := strconv.Atoi(h.Get(management.KeepAliveHeader))
+	if n == management.KeepAliveUnload {
+		return n
+	}
 	if err != nil || n <= 0 {
 		return 0
 	}

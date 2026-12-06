@@ -9,7 +9,8 @@ import (
 )
 
 func TestKeepAliveHeaderToTask(t *testing.T) {
-	for v, want := range map[string]int{"": 0, "abc": 0, "-1": 0, "0": 0, "120": 120, "999999": management.MaxKeepAliveSeconds} {
+	maxKA := management.MaxKeepAliveSeconds
+	for v, want := range map[string]int{"": 0, "abc": 0, "-1": management.KeepAliveUnload, "-2": 0, "0": 0, "120": 120, "999999": maxKA} {
 		h := http.Header{}
 		h.Set(management.KeepAliveHeader, v)
 		if got := keepAlive(h); got != want {

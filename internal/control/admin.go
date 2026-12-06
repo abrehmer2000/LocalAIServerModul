@@ -66,6 +66,7 @@ func (s *Service) overview(w http.ResponseWriter, r *http.Request) {
 		CanAddSlot bool              `json:"can_add_model"` // false: a slot device, the embedding companion or an agent too old
 		Report     management.Report `json:"report"`
 		Plan       *management.Plan  `json:"plan,omitempty"`
+		Demand     *store.NodeDemand `json:"demand,omitempty"` // stored choice of a node without plan
 	}
 	out := make([]device, 0, len(devices))
 	s.mu.Lock()
@@ -83,6 +84,7 @@ func (s *Service) overview(w http.ResponseWriter, r *http.Request) {
 		deny(w, 503)
 		return
 	}
+	demands, _ := s.store.NodeDemands(r.Context())
 	for _, d := range devices {
 		p, _ := s.store.Plan(r.Context(), d.Node.ID)
 		out = append(
@@ -99,6 +101,7 @@ func (s *Service) overview(w http.ResponseWriter, r *http.Request) {
 				CanAddSlot: canAdd[d.Node.ID],
 				Report:     reports[d.Node.ID],
 				Plan:       p,
+				Demand:     storedDemand(demands, d.Node.ID, p),
 			},
 		)
 	}
@@ -108,6 +111,14 @@ func (s *Service) overview(w http.ResponseWriter, r *http.Request) {
 	}
 	respond(w, 200, map[string]any{"devices": out, "slot_grants": grants, "nodes": s.pool.Snapshot(), "catalog": catalog.List(),
 		"central_version": buildinfo.Version})
+}
+
+// storedDemand is the choice stored for a node that has no plan yet, else nil.
+func storedDemand(demands map[string]store.NodeDemand, id string, plan *management.Plan) *store.NodeDemand {
+	if d, ok := demands[id]; ok && plan == nil {
+		return &d
+	}
+	return nil
 }
 
 // overviewAuditInterval bounds audit noise: dashboards poll the overview every few seconds.
@@ -247,11 +258,16 @@ func (s *Service) action(w http.ResponseWriter, r *http.Request) {
 }
 
 // demandChoice is the on-demand setting of a new plan: the request's value, else the node's current plan, else the
-// default (only the main model of a machine stays loaded).
+// choice stored when its model was added, else the default (only the main model of a machine stays loaded).
 func (s *Service) demandChoice(ctx context.Context, n config.Node, onDemand *bool, idle *int) (bool, int) {
 	cur, err := s.store.Plan(ctx, n.ID)
 	if err != nil {
 		cur = &management.Plan{OnDemand: n.Slot >= 1}
+		if stored, e := s.store.NodeDemands(ctx); e == nil {
+			if d, ok := stored[n.ID]; ok {
+				cur = &management.Plan{OnDemand: d.OnDemand, IdleSeconds: d.IdleSeconds}
+			}
+		}
 	}
 	if onDemand == nil {
 		return cur.OnDemand, cur.IdleSeconds

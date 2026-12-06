@@ -143,3 +143,10 @@ const KeepAliveHeader = "X-KI-Keep-Alive"
 
 // MaxKeepAliveSeconds caps what a client's keep_alive can extend the idle time to; "forever" (-1) means this.
 const MaxKeepAliveSeconds = 3600
+
+// KeepAliveUnload is the keep-alive value (header, tunnel.Task) for "unload an on-demand model after this request",
+// Ollama's keep_alive 0. Fixed models ignore it.
+const KeepAliveUnload = -1
+
+// LoadPath is the agent endpoint that only loads (or, with KeepAliveUnload, unloads) the on-demand model; no inference.
+const LoadPath = "/internal/load"

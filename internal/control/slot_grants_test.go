@@ -268,3 +268,31 @@ func TestSlotGrantGate(t *testing.T) {
 		t.Fatalf("embedding companion as host: %d %v", status, out)
 	}
 }
+
+// The on-demand choice made when a model is added is stored and used by the slot's first plan; the answer only
+// reports what was stored.
+func TestSlotGrantStoresOnDemandChoice(t *testing.T) {
+	f := adminFixture(t)
+	parent := f.enrollWithCapacity("par-6", 1)
+	f.capable(parent)
+	status, out := f.addModel("par-6", `{"model":"gemma-4-e2b","on_demand":false,"idle_seconds":300}`)
+	if status != 202 || out["on_demand"] != false || out["idle_seconds"] != float64(300) {
+		t.Fatalf("add: %d %v", status, out)
+	}
+	if _, noChoice := f.addModel("par-6", `{"model":"gemma-4-e4b"}`); noChoice["on_demand"] != nil {
+		t.Fatalf("answer reports a choice that was not stored: %v", noChoice)
+	}
+	grants := f.beat(parent, management.Heartbeat{}).SlotGrants
+	if err := f.joinSlot(parent, grants[0].Token, filepath.Join(f.dir, "slot-demand.json")); err != nil {
+		t.Fatal(err)
+	}
+	f.beat(parent, management.Heartbeat{SlotAcks: []management.SlotAck{{NodeID: grants[0].NodeID, OK: true}}})
+	status, data := f.admin("POST", "/admin/nodes/"+grants[0].NodeID+"/action", `{"action":"stop"}`)
+	var p struct {
+		OnDemand    bool `json:"on_demand"`
+		IdleSeconds int  `json:"idle_seconds"`
+	}
+	if status != 202 || json.Unmarshal(data, &p) != nil || p.OnDemand || p.IdleSeconds != 300 {
+		t.Fatalf("stored choice not used: %d %s", status, data)
+	}
+}

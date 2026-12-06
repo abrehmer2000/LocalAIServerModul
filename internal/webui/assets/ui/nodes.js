@@ -100,7 +100,7 @@ KB.register("nodes", (ctx) => {
   }
   const gpuChoices = new Map();
   // "Bei Bedarf laden": the choice per node survives re-renders; every action sends the value shown here, so a click
-  // never resets what the plan has.
+  // never resets what the plan (or, before the first plan, the choice stored with the model) has.
   const demandChoices = new Map();
   const idleOptions = [
     [300, "5 Minuten"],
@@ -428,7 +428,7 @@ KB.register("nodes", (ctx) => {
     note.setAttribute("role", "status");
     const local = Boolean(ctx.catalogProfile(slot.model)?.local);
     if (needsStart && live?.state !== "ready" && (!local || report.local_sha256)) {
-      const demand = demandControl("slot:" + slot.id, slot.plan, true);
+      const demand = demandControl("slot:" + slot.id, slot.plan || slot.demand, true);
       row.append(demand.el);
       let ack;
       if (local) {
@@ -784,7 +784,7 @@ KB.register("nodes", (ctx) => {
           help.textContent =
             launchHelp +
             (rec ? " Empfehlung für dieses Modell: " + ctxLabel(rec) + "." : "");
-          const demand = demandControl("device:" + device.id, device.plan, false);
+          const demand = demandControl("device:" + device.id, device.plan || device.demand, false);
           card.append(
             labelled("Kontext pro Slot", ctxSel),
             labelled("Parallele Anfragen (Slots)", slotSel),

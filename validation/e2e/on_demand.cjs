@@ -87,6 +87,27 @@ async function main() {
     assert.equal(await state(), 'running', 'keep_alive 1m must hold the engine past the 5 s idle time');
     assert.ok(await loaded(stack));
     step('keep_alive "1m": still loaded and listed after 8 s with a 5 s limit');
+
+    // Ollama clients unload with keep_alive 0 (even while keep_alive held the model) and preload with an empty prompt.
+    const gen = (body) => flows.gatewayJSON(stack, '/api/generate', stack.key, { model: 'local-gguf', stream: false, ...body }, flows.bearer);
+    const unload = await gen({ keep_alive: 0 });
+    assert.equal(unload.status, 200, unload.text);
+    assert.equal(unload.json().done_reason, 'unload');
+    await waitFor(async () => (await state()) === 'standby', 'standby after keep_alive 0', 30000);
+    step('/api/generate without prompt and keep_alive 0 unloads the model (done_reason unload) -> standby');
+    const preload = await gen({});
+    assert.equal(preload.status, 200, preload.text);
+    assert.deepEqual([preload.json().done, preload.json().done_reason, preload.json().response], [true, 'load', '']);
+    await waitFor(async () => (await state()) === 'running', 'running after the empty request', 30000);
+    step('/api/generate without prompt preloads the model (done_reason load) -> running');
+    const chatUnload = await flows.gatewayJSON(stack, '/api/chat', stack.key, { model: 'local-gguf', keep_alive: 0 }, flows.bearer);
+    assert.equal(chatUnload.json().done_reason, 'unload');
+    assert.equal(chatUnload.json().message.role, 'assistant');
+    await waitFor(async () => (await state()) === 'standby', 'standby after /api/chat keep_alive 0', 30000);
+    const last = await gen({ prompt: 'Once upon a time', keep_alive: 0, options: { num_predict: 4 } });
+    assert.equal(last.status, 200, last.text);
+    await waitFor(async () => (await state()) === 'standby', 'standby after an answered request with keep_alive 0', 30000);
+    step('a normal request with keep_alive 0 is answered, then the model is unloaded');
   } catch (e) {
     for (const f of ['central', 'agent']) console.error(require('node:fs').readFileSync(path.join(stack.root, f + '.log'), 'utf8').slice(-800));
     throw e;

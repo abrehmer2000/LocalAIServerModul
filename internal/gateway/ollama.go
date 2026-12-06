@@ -104,8 +104,9 @@ func ollamaMessages(kind string, v *ollamaRequest) []openAIMessage {
 	return msgs
 }
 
-// keepAliveSeconds turns an Ollama keep_alive into seconds to keep an on-demand model loaded. Here keep_alive can only
-// extend: 0, empty and invalid values give 0 (ignored), negative ("forever") and huge values are capped.
+// keepAliveSeconds turns an Ollama keep_alive into seconds to keep an on-demand model loaded. Empty and invalid values
+// give 0 (ignored), negative ("forever") and huge values are capped. An explicit 0 means "unload now" and gives
+// management.KeepAliveUnload; the agent applies that to on-demand models only.
 func keepAliveSeconds(raw json.RawMessage) int {
 	var v any
 	if json.Unmarshal(raw, &v) != nil {
@@ -125,8 +126,10 @@ func keepAliveSeconds(raw json.RawMessage) int {
 		return 0
 	}
 	switch {
-	case secs != secs || secs == 0: // NaN or zero
+	case secs != secs: // NaN
 		return 0
+	case secs == 0:
+		return management.KeepAliveUnload
 	case secs < 0 || secs > management.MaxKeepAliveSeconds:
 		return management.MaxKeepAliveSeconds
 	}
@@ -135,11 +138,13 @@ func keepAliveSeconds(raw json.RawMessage) int {
 
 // ollamaBody translates an Ollama request into the OpenAI body for kind (chat, generate or embed).
 // resolve maps the name a client sent to the served model; model is the name as sent, for echoing in answers.
-// keepAlive is the request's keep_alive in seconds (see keepAliveSeconds).
-func ollamaBody(kind string, raw []byte, resolve func(string) string) (body []byte, model string, keepAlive int, err error) {
+// keepAlive is the request's keep_alive in seconds (see keepAliveSeconds). loadOnly marks a chat or generate request
+// without prompt or messages: Ollama clients send it to load (or with keep_alive 0 unload) a model, so body then only
+// names the model.
+func ollamaBody(kind string, raw []byte, resolve func(string) string) (body []byte, model string, keepAlive int, loadOnly bool, err error) {
 	var v ollamaRequest
 	if err = json.Unmarshal(raw, &v); err != nil {
-		return nil, "", 0, badField("body")
+		return nil, "", 0, false, badField("body")
 	}
 	model = v.Model
 	keepAlive = keepAliveSeconds(v.KeepAlive)
@@ -147,10 +152,14 @@ func ollamaBody(kind string, raw []byte, resolve func(string) string) (body []by
 	switch kind {
 	case "embed":
 		body, _ = marshalRaw(map[string]any{"model": v.Model, "input": v.Input})
-		return body, model, keepAlive, nil
+		return body, model, keepAlive, false, nil
 	case "embeddings": // old form: one prompt
 		body, _ = marshalRaw(map[string]any{"model": v.Model, "input": v.Prompt})
-		return body, model, keepAlive, nil
+		return body, model, keepAlive, false, nil
+	}
+	if len(v.Messages) == 0 && v.Prompt == "" && len(v.Images) == 0 {
+		body, _ = marshalRaw(map[string]any{"model": v.Model})
+		return body, model, keepAlive, true, nil
 	}
 	msgs := ollamaMessages(kind, &v)
 	o := v.Options
@@ -177,7 +186,7 @@ func ollamaBody(kind string, raw []byte, resolve func(string) string) (body []by
 		req["response_format"] = map[string]any{"type": "json_schema", "json_schema": map[string]any{"name": "schema", "schema": v.Format}}
 	}
 	body, _ = marshalRaw(req)
-	return body, model, keepAlive, nil
+	return body, model, keepAlive, false, nil
 }
 
 // ollamaContent turns Ollama's bare base64 images into OpenAI data-URI parts, so the normal image checks
@@ -471,8 +480,9 @@ func (g *Gateway) ollama(kind string) http.HandlerFunc {
 		raw, err := io.ReadAll(http.MaxBytesReader(ow, r.Body, g.cfg.MaxBodyBytes))
 		var body []byte
 		var keepAlive int
+		var loadOnly bool
 		if err == nil {
-			body, ow.model, keepAlive, err = ollamaBody(kind, raw, g.servedName)
+			body, ow.model, keepAlive, loadOnly, err = ollamaBody(kind, raw, g.servedName)
 		}
 		if err != nil {
 			g.rejectBody(ow, e, err) // keeps its endpoint label for the metrics
@@ -482,10 +492,17 @@ func (g *Gateway) ollama(kind string) http.HandlerFunc {
 		r2, _ := http.NewRequestWithContext(r.Context(), http.MethodPost, target, bytes.NewReader(body))
 		r2.Header = r.Header.Clone()
 		r2.Header.Set("Content-Type", "application/json")
-		if keepAlive > 0 {
+		if keepAlive != 0 {
 			r2.Header.Set(management.KeepAliveHeader, strconv.Itoa(keepAlive))
 		}
 		r2.RemoteAddr = r.RemoteAddr
+		if loadOnly {
+			ow.reason = "load"
+			if keepAlive == management.KeepAliveUnload {
+				ow.reason = "unload"
+			}
+			handler = g.loadModel
+		}
 		handler(ow, r2)
 	})
 }

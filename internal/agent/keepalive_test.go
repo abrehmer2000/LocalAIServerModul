@@ -44,11 +44,64 @@ func TestOnDemandKeepAliveExtendsUnload(t *testing.T) {
 }
 
 func TestKeepAliveSecondsHeader(t *testing.T) {
-	for v, want := range map[string]int{"": 0, "x": 0, "-3": 0, "0": 0, "90": 90, "99999": management.MaxKeepAliveSeconds} {
+	maxKA := management.MaxKeepAliveSeconds
+	for v, want := range map[string]int{"": 0, "x": 0, "-3": 0, "-1": management.KeepAliveUnload, "0": 0, "90": 90, "99999": maxKA} {
 		h := http.Header{}
 		h.Set(management.KeepAliveHeader, v)
 		if got := keepAliveSeconds(h); got != want {
 			t.Errorf("%q = %d, want %d", v, got, want)
 		}
+	}
+}
+
+func TestOnDemandUnloadAfterRelease(t *testing.T) {
+	f := newDemandFixture(t, 3600)
+	f.waitState(t, management.StateStandby)
+	r1, err := f.m.EnsureLoaded(context.Background(), time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r1()
+	other, err := f.m.EnsureLoaded(context.Background(), 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	last, err := f.m.EnsureLoaded(context.Background(), -time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	last()
+	time.Sleep(100 * time.Millisecond)
+	if f.state() != management.StateRunning {
+		t.Fatal("unloaded while another request was still running")
+	}
+	other() // no unload request of its own, but the last one asked: it stays up
+	time.Sleep(100 * time.Millisecond)
+	if f.state() != management.StateRunning {
+		t.Fatal("a request without keep_alive 0 unloaded the model")
+	}
+	again, err := f.m.EnsureLoaded(context.Background(), -time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	again()
+	f.waitState(t, management.StateStandby)
+	if at := f.m.Report().UnloadAt; at != 0 {
+		t.Errorf("standby reports unload time %d", at)
+	}
+}
+
+func TestLoadOnlyUnloadsWithoutLoading(t *testing.T) {
+	f := newDemandFixture(t, 3600)
+	f.waitState(t, management.StateStandby)
+	r := &Runner{Manager: f.m}
+	if err := r.loadOnly(context.Background(), -time.Second); err != nil || f.state() != management.StateStandby {
+		t.Fatalf("unload in standby: %v, state %s", err, f.state())
+	}
+	if err := r.loadOnly(context.Background(), 0); err != nil || f.state() != management.StateRunning {
+		t.Fatalf("load: %v, state %s", err, f.state())
+	}
+	if err := r.loadOnly(context.Background(), -time.Second); err != nil || f.state() != management.StateStandby {
+		t.Fatalf("unload: %v, state %s", err, f.state())
 	}
 }
