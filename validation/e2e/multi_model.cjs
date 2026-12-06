@@ -52,11 +52,11 @@ async function main() {
     await card.locator('details.add-model > summary').click();
     assert.match(await card.locator('.ledger-row').first().innerText(), /RAM: .* GB frei · .* GB belegt/);
     await card.locator('.add-model select[aria-label^="Modell für"]').selectOption(SECOND);
-    await card.locator('.add-model input:not([type=checkbox])').fill(model);
+    await card.locator('.add-model input[aria-label="Pfad einer vorhandenen GGUF-Datei auf diesem Server"]').fill(model);
     // The 10 s refresh must not wipe the open form.
     await page.evaluate(() => document.querySelector('#refresh-top').click());
     await page.waitForTimeout(1500);
-    assert.equal(await card.locator('.add-model input:not([type=checkbox])').inputValue(), model);
+    assert.equal(await card.locator('.add-model input[aria-label="Pfad einer vorhandenen GGUF-Datei auf diesem Server"]').inputValue(), model);
     await card.locator('.add-model button', { hasText: 'Modell hinzufügen' }).click();
     const row = card.locator('.slot-row', { hasText: SECOND });
     await row.waitFor({ timeout: 15000 });
