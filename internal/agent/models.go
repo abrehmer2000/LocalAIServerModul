@@ -113,7 +113,7 @@ func NewModelManager(dir, binary, engineURL, alias string, capacity int, opts ..
 	m := &ModelManager{
 		dir: dir, binary: binary, engine: engineURL, alias: alias, capacity: capacity,
 		policy: defaultPolicy(), detect: detectHardware,
-		loadTimeout: defaultLoadTimeout, idleTick: defaultIdleTick, healthTick: defaultHealthTick,
+		loadTimeout: loadTimeoutFromEnv(), idleTick: defaultIdleTick, healthTick: defaultHealthTick,
 	}
 	m.client = newDownloadClient()
 	for _, o := range opts {

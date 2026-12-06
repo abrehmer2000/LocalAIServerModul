@@ -4,6 +4,8 @@ import (
 	"context"
 	"net/http"
 	"net/url"
+	"os"
+	"strconv"
 	"time"
 
 	"localaiserver/internal/management"
@@ -13,10 +15,21 @@ import (
 // when no request ran for the plan's idle time; the slot is then in standby and holds no memory in the ledger.
 
 const (
-	defaultLoadTimeout = 3 * time.Minute // longest wait of one request for the engine to come up
-	defaultIdleTick    = time.Second     // how often the idle time is checked
+	defaultLoadTimeout = 10 * time.Minute // longest wait of one request for the engine to come up (cold start of big models)
+	defaultIdleTick    = time.Second      // how often the idle time is checked
 	defaultHealthTick  = 200 * time.Millisecond
 )
+
+// loadTimeoutEnv overrides defaultLoadTimeout (whole seconds). Like Ollama, a request waits for the model to load;
+// slow disks need more than a few minutes for big models.
+const loadTimeoutEnv = "KI_BASIS_LOAD_TIMEOUT_SECONDS"
+
+func loadTimeoutFromEnv() time.Duration {
+	if s, err := strconv.Atoi(os.Getenv(loadTimeoutEnv)); err == nil && s > 0 {
+		return time.Duration(s) * time.Second
+	}
+	return defaultLoadTimeout
+}
 
 // loadError is the reason a request could not be given an engine; Code is one of the management.Err* values.
 type loadError struct{ Code string }

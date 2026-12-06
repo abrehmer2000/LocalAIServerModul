@@ -351,8 +351,8 @@ func (p *Pool) affinityPickLocked(key string, cands []int) int {
 		return -1
 	}
 	for _, j := range cands {
-		if p.nodes[j].Config.ID == want {
-			return j
+		if p.nodes[j].Config.ID == want && p.nodes[j].runningLocked() {
+			return j // a standby affinity node would force a cold start; the score pick prefers running ones
 		}
 	}
 	return -1
@@ -369,12 +369,22 @@ func (p *Pool) bestScoreLocked(model string, cands []int) int {
 		if t <= 0 {
 			t = def
 		}
-		if sc := t * float64(n.Config.Capacity-n.active) / float64(n.Config.Capacity); sc > bestScore {
+		sc := t * float64(n.Config.Capacity-n.active) / float64(n.Config.Capacity)
+		if !n.runningLocked() {
+			sc *= standbyPenalty // a cold start costs far more than a slower, loaded node
+		}
+		if sc > bestScore {
 			best, bestScore = j, sc
 		}
 	}
 	return best
 }
+
+// standbyPenalty scales the score of an agent node whose engine is not running (on-demand standby).
+const standbyPenalty = 0.001
+
+// runningLocked reports whether the node can answer without a cold start; static nodes always can.
+func (n *Node) runningLocked() bool { return !n.dynamic || n.engine.Running }
 
 // usableLocked reports whether the node may take a request now: dynamic nodes must be
 // ready, leased and authorized; the node needs a free slot, no active failure back-off

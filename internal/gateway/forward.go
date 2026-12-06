@@ -314,8 +314,33 @@ func (g *Gateway) forward(w http.ResponseWriter, r *http.Request, e event.Event,
 		fault = f
 		return
 	}
-	defer resp.Body.Close()
+	if n.Agent() && resp.StatusCode == 503 && loadingCode(peekBody(resp)) != "" {
+		// Nothing was written to the client yet: try one other node before passing the 503 on.
+		req := pool.Request{Affinity: affinity, PromptTokens: tokens, NeedVision: vision}
+		if n2, rel2 := g.pool.AcquireOther(model, req, n); n2 != nil {
+			resp.Body.Close()
+			release(pool.OutcomeNeutral) // loading is no fault of the first node
+			n, release = n2, rel2
+			e.NodeID, e.Revision = n.Config.ID, n.Config.Revision
+			up.n = n
+			if resp, f, ok = g.sendUpstream(ctx, w, up, &e); !ok {
+				fault = f
+				return
+			}
+		}
+	}
+	defer func() { resp.Body.Close() }()
 	fault = g.handleResponse(ctx, cancel, w, resp, stream, model, &e, d)
+}
+
+// peekBody returns the start of an upstream error body and leaves resp.Body readable from the beginning.
+func peekBody(resp *http.Response) []byte {
+	b, _ := io.ReadAll(io.LimitReader(resp.Body, maxUpstreamErrBody))
+	resp.Body = struct {
+		io.Reader
+		io.Closer
+	}{io.MultiReader(bytes.NewReader(b), resp.Body), resp.Body}
+	return b
 }
 
 // auditTerminal writes the terminal audit event and feeds the node's speed estimate.
