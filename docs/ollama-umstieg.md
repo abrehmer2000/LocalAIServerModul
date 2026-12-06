@@ -41,8 +41,8 @@ Dass Claude Code und das OpenAI-Python-SDK gegen KI-Basis laufen, prüft das E2E
 
 ## Was anders ist
 
-- **Ein Modell pro Server, mehrere Server pro Alias.** Gleichzeitige Anfragen teilen sich Slots; ist alles belegt, wartet die Anfrage in der Warteschlange oder erhält 429 `model_busy`.
-- **Kein automatisches Nachladen.** Modelle laufen, solange der Server läuft; es gibt kein „Modell bei Bedarf laden und entladen“.
+- **Bis zu vier Modelle pro Rechner, mehrere Rechner pro Alias.** Gleichzeitige Anfragen teilen sich Slots; ist alles belegt, wartet die Anfrage in der Warteschlange oder erhält 429 `model_busy`.
+- **Laden bei Bedarf ist eine Einstellung pro Modell.** Das Hauptmodell eines Rechners bleibt standardmäßig geladen; weitere Modelle laden mit der ersten Anfrage und werden nach der Leerlaufzeit (Standard 15 min, im Dashboard „Entladen nach“) entladen. Fehlt Speicher, wird das am längsten ungenutzte Bei-Bedarf-Modell verdrängt, feste Modelle nie. `keep_alive` kann die Ladezeit nur verlängern (höchstens 1 h), damit ein Client im Teambetrieb nichts dauerhaft belegt; `/api/ps` zeigt nur wirklich geladene Modelle. Die erste Anfrage wartet, bis das Modell geladen ist (Standard bis 10 min).
 - **Embeddings und Completions** gibt es unter `/v1/embeddings` und `/v1/completions` (sowie `/api/embed`). Ein Server bedient ein Modell; ein Embedding-Modell läuft deshalb als Begleitknoten auf demselben Rechner („Embedding-Modell hinzufügen“ auf der Serverkarte, entfernbar dort oder im Agentenfenster).
 - **Kein `ollama run` im Terminal**, kein Modell-Hub zum Teilen eigener Modelle. Der Downloadkatalog ist eine feste Allowlist.
 - **Eingabeprüfung.** Unbekannte Felder auf der obersten Ebene werden verworfen und nur dem Namen nach im Audit vermerkt; ungültige Werte, `messages`, `tools` und `response_format` ergeben 400, Meldung und `param` nennen das Feld ([FEHLERCODES.md](../FEHLERCODES.md)).
@@ -58,7 +58,7 @@ Dass Claude Code und das OpenAI-Python-SDK gegen KI-Basis laufen, prüft das E2E
 | Mehrere Rechner oder GPUs für dasselbe Modell | KI-Basis (weitere Server per „Weiteren Server für dieses Modell hinzufügen“) |
 | Nachvollziehbarkeit ohne Inhalte, geprüfte Modelldatei | KI-Basis (Audit mit `model_sha256`, Revision `local-<sha12>` bei eigenen Dateien) |
 | Claude Code gegen lokale Modelle | KI-Basis (`/v1/messages`) |
-| Modelle bei Bedarf laden und entladen, viele Modelle auf einem Rechner | Ollama |
+| Mehrere Modelle auf einem Rechner, bei Bedarf geladen | beide (KI-Basis: bis zu vier Modelle je Rechner, feste Modelle werden nie verdrängt) |
 | Werkzeuge, die Modellverwaltung der Ollama-Schnittstelle (`pull` u. a.) brauchen | Ollama |
 | Eigenen Modell-Hub, `ollama run` im Terminal | Ollama |
 
