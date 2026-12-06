@@ -92,12 +92,52 @@ func (m *ModelManager) serveOnDemand(ctx context.Context, p management.Plan, pat
 func (m *ModelManager) unloadIfIdle(d *demand) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if l := d.unloadable(); l != nil && !time.Now().Before(d.unloadAt()) { // memory pressure may evict earlier (evictFor)
+		l.unloading = true
+		close(l.stop)
+	}
+}
+
+// unloadable returns the loaded engine when it runs and serves no request; ModelManager.mu must be held.
+func (d *demand) unloadable() *engineLoad {
 	l := d.cur
-	if l == nil || l.unloading || d.active > 0 || time.Now().Before(d.unloadAt()) || !closed(l.ready) || l.err != nil {
-		return
+	if l == nil || l.unloading || d.active > 0 || !closed(l.ready) || l.err != nil {
+		return nil
+	}
+	return l
+}
+
+// evictable tells when the loaded, unused engine of an on-demand plan was last used; a slot that is still loading
+// or serves a request is not evictable.
+func (m *ModelManager) evictable() (time.Time, bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.demand == nil || m.demand.unloadable() == nil {
+		return time.Time{}, false
+	}
+	return m.demand.last, true
+}
+
+// unload stops the engine if it is still unused and waits until it has stopped and released its memory.
+func (m *ModelManager) unload(ctx context.Context) bool {
+	m.mu.Lock()
+	var l *engineLoad
+	if m.demand != nil {
+		l = m.demand.unloadable()
+	}
+	if l == nil {
+		m.mu.Unlock()
+		return false
 	}
 	l.unloading = true
 	close(l.stop)
+	m.mu.Unlock()
+	select {
+	case <-l.gone:
+		return true
+	case <-ctx.Done():
+		return false
+	}
 }
 
 func laterOf(a, b time.Time) time.Time {

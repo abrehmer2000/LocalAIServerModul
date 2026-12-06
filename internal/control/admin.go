@@ -191,12 +191,14 @@ func (s *Service) action(w http.ResponseWriter, r *http.Request) {
 		Slots  int    `json:"slots"`
 		Ctx    int    `json:"ctx_per_slot"`
 		// OnDemand loads the model with the first request and unloads it after IdleSeconds (0 = default) without requests.
-		OnDemand    bool `json:"on_demand"`
-		IdleSeconds int  `json:"idle_seconds"`
+		// Left out, both keep what the node's plan has; a node without plan loads on demand from slot 1 on.
+		OnDemand    *bool `json:"on_demand"`
+		IdleSeconds *int  `json:"idle_seconds"`
 		// Approve is the SHA-256 of an agent-supplied local file the operator confirms in the GUI.
 		Approve string `json:"approve_sha256"`
 	}
-	if decode(w, r, &in) != nil || !validAction(in.Action, in.GPU, in.Slots, in.Ctx) || !validIdle(in.IdleSeconds) {
+	if decode(w, r, &in) != nil || !validAction(in.Action, in.GPU, in.Slots, in.Ctx) ||
+		in.IdleSeconds != nil && !validIdle(*in.IdleSeconds) {
 		deny(w, 400)
 		return
 	}
@@ -215,8 +217,8 @@ func (s *Service) action(w http.ResponseWriter, r *http.Request) {
 		respond(w, 409, map[string]string{"error": "outbound_agent_required"})
 		return
 	}
-	p := management.Plan{Generation: randomID("op_"), Action: in.Action, GPU: in.GPU, Slots: in.Slots, CtxPerSlot: in.Ctx,
-		OnDemand: in.OnDemand, IdleSeconds: in.IdleSeconds}
+	p := management.Plan{Generation: randomID("op_"), Action: in.Action, GPU: in.GPU, Slots: in.Slots, CtxPerSlot: in.Ctx}
+	p.OnDemand, p.IdleSeconds = s.demandChoice(r.Context(), n, in.OnDemand, in.IdleSeconds)
 	if p.GPU == "" {
 		p.GPU = "auto"
 	}
@@ -242,6 +244,22 @@ func (s *Service) action(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	respond(w, 202, p)
+}
+
+// demandChoice is the on-demand setting of a new plan: the request's value, else the node's current plan, else the
+// default (only the main model of a machine stays loaded).
+func (s *Service) demandChoice(ctx context.Context, n config.Node, onDemand *bool, idle *int) (bool, int) {
+	cur, err := s.store.Plan(ctx, n.ID)
+	if err != nil {
+		cur = &management.Plan{OnDemand: n.Slot >= 1}
+	}
+	if onDemand == nil {
+		return cur.OnDemand, cur.IdleSeconds
+	}
+	if idle == nil {
+		return *onDemand, cur.IdleSeconds
+	}
+	return *onDemand, *idle
 }
 
 // activeNode returns the non-revoked device node with the given id, or the zero Node.

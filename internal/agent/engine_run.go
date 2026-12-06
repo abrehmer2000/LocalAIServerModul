@@ -98,14 +98,19 @@ func (m *ModelManager) planInstances(
 	m.mu.Lock()
 	hw := m.hw.Info()
 	m.mu.Unlock()
-	fit = m.tryPlanMemory(func(others MemClaim) (MemClaim, bool) {
-		info := withoutMemory(hw, others)
-		profs = engine.PlanInstances(info, p.Model.Size, overrides)
-		var ok bool
-		claim, ok = footprintNextTo(profs, p.Model.Size, overrides.Model, info, hw, others)
-		return claim, ok
-	})
-	return profs, claim, fit
+	for {
+		fit = m.tryPlanMemory(func(others MemClaim) (MemClaim, bool) {
+			info := withoutMemory(hw, others)
+			profs = engine.PlanInstances(info, p.Model.Size, overrides)
+			var ok bool
+			claim, ok = footprintNextTo(profs, p.Model.Size, overrides.Model, info, hw, others)
+			return claim, ok
+		})
+		// An on-demand model pushes out the least recently used unused one, as long as there is one.
+		if fit || !p.OnDemand || m.evict == nil || ctx.Err() != nil || !m.evict(ctx) {
+			return profs, claim, fit
+		}
+	}
 }
 
 // Pauses between two planning attempts of a slot that found no memory; memory given back wakes it earlier.

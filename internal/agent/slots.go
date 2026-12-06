@@ -395,7 +395,7 @@ func (h *SlotHost) start(ctx context.Context, s SlotSpec) error {
 	node := st.Identity.Node
 	r.Manager = NewModelManager(h.models, h.binary, engineURL, node.UpstreamModel, node.Capacity,
 		WithRuntimeDir(filepath.Join(h.dir, "runtimes")), WithLedger(h.Ledger, s.Index),
-		WithOnPlanned(func(c MemClaim) { h.rememberPlanned(s.Index, c) }))
+		WithOnPlanned(func(c MemClaim) { h.rememberPlanned(s.Index, c) }), WithEvictor(h.evictFor(s.Index)))
 	r.Manager.ExistingModel = s.ExistingModel
 	if s.Index == 0 {
 		h.Ledger.mu.Lock()
@@ -419,6 +419,34 @@ func (h *SlotHost) start(ctx context.Context, s SlotSpec) error {
 	}
 	go serveSlot(work, cancel, r, slot.done)
 	return nil
+}
+
+// evictFor returns the evictor of slot k: it unloads the least recently used on-demand slot other than k that holds
+// a loaded engine without a running request. Fixed slots and slots that are loading are never touched.
+func (h *SlotHost) evictFor(k int) func(context.Context) bool {
+	return func(ctx context.Context) bool {
+		for ctx.Err() == nil {
+			var victim *ModelManager
+			var oldest time.Time
+			h.mu.Lock()
+			for i, s := range h.slots {
+				if i == k || s.Runner.Manager == nil {
+					continue
+				}
+				if last, ok := s.Runner.Manager.evictable(); ok && (victim == nil || last.Before(oldest)) {
+					victim, oldest = s.Runner.Manager, last
+				}
+			}
+			h.mu.Unlock()
+			if victim == nil {
+				return false
+			}
+			if victim.unload(ctx) {
+				return true
+			}
+		}
+		return false
+	}
 }
 
 // serveSlot runs heartbeats and the outbound connection of one node until ctx ends, then closes the runner.

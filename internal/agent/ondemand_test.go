@@ -32,6 +32,12 @@ type demandFixture struct {
 
 func newDemandFixture(t *testing.T, idle int) *demandFixture {
 	t.Helper()
+	return newDemandFixtureOn(t, idle, &MemoryLedger{}, 0)
+}
+
+// newDemandFixtureOn is newDemandFixture for slot k of a shared ledger; opts come last and so win.
+func newDemandFixtureOn(t *testing.T, idle int, ledger *MemoryLedger, k int, opts ...Option) *demandFixture {
+	t.Helper()
 	bin, starts := scriptEngine(t, "exec sleep 30")
 	dir := t.TempDir()
 	body := []byte("fixture model")
@@ -40,10 +46,10 @@ func newDemandFixture(t *testing.T, idle int) *demandFixture {
 	if err := os.WriteFile(model, body, 0600); err != nil {
 		t.Fatal(err)
 	}
-	f := &demandFixture{ledger: &MemoryLedger{}, starts: starts}
-	f.m = NewModelManager(dir, bin, freeEngineURL(t), catalog.DefaultAlias, 0, WithLedger(f.ledger, 0),
+	f := &demandFixture{ledger: ledger, starts: starts}
+	f.m = NewModelManager(dir, bin, freeEngineURL(t), catalog.DefaultAlias, 0, append([]Option{WithLedger(ledger, k),
 		withDetect(func() Hardware { return Hardware{RAMBytes: 64 << 30, PhysicalCores: 8, Backend: engine.BackendCPU} }),
-		withPolicy(func(p *policy) { *p = fastPolicy() }))
+		withPolicy(func(p *policy) { *p = fastPolicy() })}, opts...)...)
 	f.m.ExistingModel = model
 	f.m.modelCheck = func(string) error { return nil }
 	f.m.idleTick, f.m.healthTick = 20*time.Millisecond, 10*time.Millisecond
@@ -212,5 +218,64 @@ func TestOnDemandReadyInStandby(t *testing.T) {
 	r := &Runner{Manager: f.m, upstream: &url.URL{Scheme: "http", Host: "127.0.0.1:1"}}
 	if !r.Ready(context.Background()) {
 		t.Fatal("standby must count as ready")
+	}
+}
+
+// evictionSetup has slots 1 and 2 loaded (slot 1 used earlier) and returns a third slot that has room for only two.
+func evictionSetup(t *testing.T) (host *SlotHost, a, b, c *demandFixture) {
+	t.Helper()
+	ledger := &MemoryLedger{}
+	host = &SlotHost{slots: map[int]*Slot{}}
+	a, b = newDemandFixtureOn(t, 0, ledger, 1), newDemandFixtureOn(t, 0, ledger, 2)
+	for k, f := range map[int]*demandFixture{1: a, 2: b} {
+		f.waitState(t, management.StateStandby)
+		host.slots[k] = &Slot{Runner: &Runner{Manager: f.m}}
+	}
+	for _, f := range []*demandFixture{a, b} { // a is used first, so it is the least recently used
+		release, err := f.m.EnsureLoaded(context.Background(), 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		release()
+		time.Sleep(20 * time.Millisecond)
+	}
+	claim := ledger.Others(3)
+	tight := func() Hardware {
+		return Hardware{RAMBytes: claim.RAM + 5, PhysicalCores: 8, Backend: engine.BackendCPU}
+	}
+	c = newDemandFixtureOn(t, 0, ledger, 3, WithEvictor(host.evictFor(3)), withDetect(tight))
+	c.waitState(t, management.StateStandby)
+	return host, a, b, c
+}
+
+func TestOnDemandEvictsLeastRecentlyUsedSlot(t *testing.T) {
+	_, a, b, c := evictionSetup(t)
+	release, err := c.m.EnsureLoaded(context.Background(), 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer release()
+	a.waitState(t, management.StateStandby)
+	if b.state() != management.StateRunning || c.state() != management.StateRunning {
+		t.Fatalf("states: b=%s c=%s", b.state(), c.state())
+	}
+}
+
+func TestOnDemandNeverEvictsActiveOrFixedSlots(t *testing.T) {
+	host, a, b, c := evictionSetup(t)
+	host.slots[0] = &Slot{Runner: &Runner{Manager: &ModelManager{}}} // a fixed slot: no on-demand plan
+	for _, f := range []*demandFixture{a, b} {
+		release, err := f.m.EnsureLoaded(context.Background(), 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer release()
+	}
+	_, err := c.m.EnsureLoaded(context.Background(), 0)
+	if loadErrorCode(err) != management.ErrInsufficientMemorySlot {
+		t.Fatalf("err = %v", err)
+	}
+	if a.state() != management.StateRunning || b.state() != management.StateRunning {
+		t.Fatalf("an active slot was evicted: a=%s b=%s", a.state(), b.state())
 	}
 }

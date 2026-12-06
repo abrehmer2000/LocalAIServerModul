@@ -221,6 +221,12 @@ KB.register("setup", (ctx) => {
       saved ||= localStorage.getItem(gpuKey(S.setupNode)) || "";
     } catch {}
     if (saved === "auto" || saved === "cpu") byId("setup-gpu").value = saved;
+    if (device?.plan) {
+      byId("setup-ondemand").checked = Boolean(device.plan.on_demand);
+      const idle = String(device.plan.idle_seconds || 900);
+      if ([...byId("setup-idle").options].some((o) => o.value === idle)) byId("setup-idle").value = idle;
+    }
+    byId("setup-idle").disabled = !byId("setup-ondemand").checked;
   }
   function updateSetup(data) {
     if (!S.setupNode) return;
@@ -304,6 +310,9 @@ KB.register("setup", (ctx) => {
     return hash && byId("setup-local-ack")?.checked ? { approve_sha256: hash } : {};
   }
   byId("setup-gpu").addEventListener("change", rememberGPU);
+  byId("setup-ondemand").addEventListener("change", () => {
+    byId("setup-idle").disabled = !byId("setup-ondemand").checked;
+  });
   byId("setup-start").addEventListener("click", async () => {
     byId("setup-start").disabled = true;
     try {
@@ -312,6 +321,8 @@ KB.register("setup", (ctx) => {
         {
           action: "start",
           gpu: byId("setup-gpu").value,
+          on_demand: byId("setup-ondemand").checked,
+          idle_seconds: Number(byId("setup-idle").value),
           ...localApproval(),
         },
       );

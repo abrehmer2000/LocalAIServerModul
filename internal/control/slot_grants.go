@@ -78,7 +78,8 @@ func (s *Service) addSlotModel(w http.ResponseWriter, r *http.Request) {
 		respond(w, 409, map[string]string{"error": code})
 		return
 	}
-	respond(w, 202, map[string]any{"node_id": g.NodeID, "device_id": parent.ID, "slot": slot, "model": in.Model, "state": "pending"})
+	respond(w, 202, map[string]any{"node_id": g.NodeID, "device_id": parent.ID, "slot": slot, "model": in.Model, "state": "pending",
+		"on_demand": in.OnDemand == nil || *in.OnDemand})
 }
 
 // issueSlotGrant creates the join token and the stored grant for slot of parent; code is "" on success.
@@ -107,11 +108,14 @@ func (s *Service) issueSlotGrant(ctx context.Context, parent config.Node, slot i
 type slotRequest struct {
 	Model         string `json:"model"`
 	ExistingModel string `json:"existing_model"`
+	// OnDemand and IdleSeconds are the choice for the slot's start; the dashboard sends it with that start.
+	OnDemand    *bool `json:"on_demand"`
+	IdleSeconds int   `json:"idle_seconds"`
 }
 
 // readSlotRequest decodes and checks the request; it has answered the caller itself when ok is false.
 func readSlotRequest(w http.ResponseWriter, r *http.Request) (in slotRequest, ok bool) {
-	if decode(w, r, &in) != nil || !validExistingPath(in.ExistingModel) {
+	if decode(w, r, &in) != nil || !validExistingPath(in.ExistingModel) || !validIdle(in.IdleSeconds) {
 		deny(w, 400)
 		return in, false
 	}

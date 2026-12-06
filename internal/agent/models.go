@@ -48,8 +48,9 @@ type ModelManager struct {
 	pendingN                   int
 	warnedNoGPU                bool
 	rt                         runtimeConfig
-	rtBackend, rtVersion       string  // of the automatically downloaded runtime in use
-	demand                     *demand // the on-demand plan being served, nil otherwise (ondemand.go)
+	rtBackend, rtVersion       string                     // of the automatically downloaded runtime in use
+	demand                     *demand                    // the on-demand plan being served, nil otherwise (ondemand.go)
+	evict                      func(context.Context) bool // unloads another on-demand slot to free memory; set by the slot host
 	loadTimeout                time.Duration
 	idleTick, healthTick       time.Duration
 	healthy                    func(context.Context, *url.URL) bool // health check of an engine instance (test seam)
@@ -102,6 +103,10 @@ func WithLedger(l *MemoryLedger, slot int) Option {
 
 // WithOnPlanned is called with the memory claim each time the engine has been planned.
 func WithOnPlanned(f func(MemClaim)) Option { return func(m *ModelManager) { m.onPlanned = f } }
+
+// WithEvictor sets how an on-demand slot that finds no memory makes room: evict unloads one other unused on-demand
+// slot and reports whether it did.
+func WithEvictor(f func(context.Context) bool) Option { return func(m *ModelManager) { m.evict = f } }
 
 // NewModelManager creates a manager that owns the engine processes and model files under dir.
 func NewModelManager(dir, binary, engineURL, alias string, capacity int, opts ...Option) *ModelManager {

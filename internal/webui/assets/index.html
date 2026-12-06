@@ -242,6 +242,17 @@
                 </option>
                 <option value="cpu">CPU verwenden</option>
               </select>
+              <label class="check-label"
+                ><input type="checkbox" id="setup-ondemand" /> Bei Bedarf laden
+                (spart Speicher, erste Anfrage dauert länger)</label
+              >
+              <label for="setup-idle">Entladen nach</label
+              ><select id="setup-idle" disabled>
+                <option value="300">5 Minuten</option>
+                <option value="900" selected>15 Minuten</option>
+                <option value="3600">1 Stunde</option>
+                <option value="14400">4 Stunden</option>
+              </select>
               <p>
                 Die endgültige Eignung wird auf dem Agent-Rechner geprüft. Eine
                 erkannte GPU allein bestätigt keine Beschleunigung.

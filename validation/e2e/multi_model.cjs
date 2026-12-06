@@ -51,7 +51,7 @@ async function main() {
     await refresh();
     await card.locator('details.add-model > summary').click();
     assert.match(await card.locator('.ledger-row').first().innerText(), /RAM: .* GB frei · .* GB belegt/);
-    await card.locator('.add-model select').selectOption(SECOND);
+    await card.locator('.add-model select[aria-label^="Modell für"]').selectOption(SECOND);
     await card.locator('.add-model input:not([type=checkbox])').fill(model);
     // The 10 s refresh must not wipe the open form.
     await page.evaluate(() => document.querySelector('#refresh-top').click());
@@ -81,6 +81,20 @@ async function main() {
     const ledger = (await overview()).devices.find((d) => d.id === machine.id).report.ledger;
     assert.ok(ledger && ledger.ram_used > 0, `machine reports its memory ledger: ${JSON.stringify(ledger)}`);
     step('one agent serves two chat models, both answer, ledger reported');
+
+    // Further models load on demand by default: after the idle time the slot is in standby, the next request loads it.
+    const slot = async () => (await overview()).devices.find((d) => d.id === slotId);
+    assert.equal((await slot()).plan.on_demand, true, 'a further model defaults to on demand');
+    const restart = await admin(stack, 'POST', `/admin/nodes/${slotId}/action`, {
+      action: 'start', gpu: 'cpu', on_demand: true, idle_seconds: 5, approve_sha256: (await slot()).plan.model.sha256,
+    });
+    assert.equal(restart.status, 202, restart.text);
+    await waitFor(async () => (await slot()).report.state === 'standby', 'second model in standby', 90000);
+    assert.ok((await flows.fetchModels(stack, stack.key)).models.includes(SECOND), 'standby model stays listed');
+    await waitFor(async () => (await chat(stack, SECOND)).status === 200, 'standby model loads and answers', 120000);
+    await waitFor(async () => (await slot()).report.state === 'standby', 'second model unloaded after the idle time', 60000);
+    await waitFor(async () => (await chat(stack, SECOND)).status === 200, 'unloaded model loads again', 120000);
+    step('second model: on demand, standby, next request loads and answers');
 
     await page.setViewportSize({ width: 375, height: 800 });
     await refresh();

@@ -99,6 +99,48 @@ KB.register("nodes", (ctx) => {
     return " (" + gpu + "/" + report.total_layers + " Schichten auf GPU)";
   }
   const gpuChoices = new Map();
+  // "Bei Bedarf laden": the choice per node survives re-renders; every action sends the value shown here, so a click
+  // never resets what the plan has.
+  const demandChoices = new Map();
+  const idleOptions = [
+    [300, "5 Minuten"],
+    [900, "15 Minuten"],
+    [3600, "1 Stunde"],
+    [14400, "4 Stunden"],
+  ];
+  function demandControl(key, plan, defaultOn) {
+    const planned = plan ? { on: Boolean(plan.on_demand), idle: plan.idle_seconds || 900 } : { on: defaultOn, idle: 900 };
+    const saved = demandChoices.get(key) || planned;
+    const box = document.createElement("input");
+    box.type = "checkbox";
+    box.checked = saved.on;
+    const select = document.createElement("select");
+    select.setAttribute("aria-label", "Entladen nach");
+    const options = idleOptions.some(([s]) => s === saved.idle)
+      ? idleOptions
+      : [...idleOptions, [saved.idle, Math.round(saved.idle / 60) + " Minuten"]];
+    for (const [value, label] of options) {
+      const option = document.createElement("option");
+      option.value = String(value);
+      option.textContent = label;
+      select.append(option);
+    }
+    select.value = String(saved.idle);
+    const body = () => ({ on_demand: box.checked, idle_seconds: Number(select.value) });
+    const sync = () => {
+      select.disabled = !box.checked;
+      demandChoices.set(key, { on: box.checked, idle: Number(select.value) });
+    };
+    box.addEventListener("change", sync);
+    select.addEventListener("change", sync);
+    select.disabled = !box.checked;
+    const label = document.createElement("label");
+    label.className = "check-label";
+    label.append(box, " Bei Bedarf laden (spart Speicher, erste Anfrage dauert länger)");
+    const wrap = document.createElement("div");
+    wrap.append(label, labelled("Entladen nach", select));
+    return { el: wrap, body };
+  }
   const pendingActions = new Set();
   function renderNodes(data) {
       byId("nodes").replaceChildren();
@@ -386,6 +428,8 @@ KB.register("nodes", (ctx) => {
     note.setAttribute("role", "status");
     const local = Boolean(ctx.catalogProfile(slot.model)?.local);
     if (needsStart && live?.state !== "ready" && (!local || report.local_sha256)) {
+      const demand = demandControl("slot:" + slot.id, slot.plan, true);
+      row.append(demand.el);
       let ack;
       if (local) {
         ack = document.createElement("input");
@@ -411,6 +455,7 @@ KB.register("nodes", (ctx) => {
           await adminRequest("/admin/nodes/" + encodeURIComponent(slot.id) + "/action", {
             action: "start",
             gpu: gpuChoices.get(parent.id) || parent.plan?.gpu || "auto",
+            ...demand.body(),
             ...(local ? { approve_sha256: report.local_sha256 } : {}),
           });
           slotAcks.delete(slot.id);
@@ -487,6 +532,7 @@ KB.register("nodes", (ctx) => {
     const hint = document.createElement("small");
     const note = document.createElement("small");
     note.setAttribute("role", "status");
+    const demand = demandControl("add:" + parent.id, null, true);
     const sync = () => {
       const p = ctx.catalogProfile(select.value);
       path.hidden = !p?.local;
@@ -509,10 +555,14 @@ KB.register("nodes", (ctx) => {
       }
       add.disabled = true;
       try {
-        await adminRequest("/admin/devices/" + encodeURIComponent(parent.id) + "/models", {
+        const granted = await adminRequest("/admin/devices/" + encodeURIComponent(parent.id) + "/models", {
           model: p.alias,
           ...(p.local ? { existing_model: path.value.trim() } : {}),
+          ...demand.body(),
         });
+        // The slot's own start button offers the same choice.
+        demandChoices.set("slot:" + granted.node_id, demandChoices.get("add:" + parent.id));
+        demandChoices.delete("add:" + parent.id);
         addForms.delete(parent.id);
         void load();
       } catch (e) {
@@ -520,7 +570,7 @@ KB.register("nodes", (ctx) => {
         add.disabled = false;
       }
     });
-    form.append(select, path, hint, add, note);
+    form.append(select, path, hint, demand.el, add, note);
     return form;
   }
   function renderDevices(data) {
@@ -734,10 +784,12 @@ KB.register("nodes", (ctx) => {
           help.textContent =
             launchHelp +
             (rec ? " Empfehlung für dieses Modell: " + ctxLabel(rec) + "." : "");
+          const demand = demandControl("device:" + device.id, device.plan, false);
           card.append(
             labelled("Kontext pro Slot", ctxSel),
             labelled("Parallele Anfragen (Slots)", slotSel),
             help,
+            demand.el,
           );
           const actions = document.createElement("div");
           actions.className = "actions";
@@ -763,6 +815,7 @@ KB.register("nodes", (ctx) => {
                     gpu: mode.value,
                     ctx_per_slot: Number(ctxSel.value),
                     slots: Number(slotSel.value),
+                    ...demand.body(),
                   },
                 );
                 if (s === S.session)
@@ -847,6 +900,7 @@ KB.register("nodes", (ctx) => {
   ctx.on("admin", renderDevices);
   ctx.on("clear", () => {
     gpuChoices.clear();
+    demandChoices.clear();
     pendingActions.clear();
     addForms.clear();
     slotAcks.clear();
