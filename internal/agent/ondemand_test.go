@@ -256,8 +256,9 @@ func TestOnDemandEvictsLeastRecentlyUsedSlot(t *testing.T) {
 	}
 	defer release()
 	a.waitState(t, management.StateStandby)
-	if b.state() != management.StateRunning || c.state() != management.StateRunning {
-		t.Fatalf("states: b=%s c=%s", b.state(), c.state())
+	c.waitState(t, management.StateRunning) // the report can lag behind a finished load, notably on slow macOS runners
+	if b.state() != management.StateRunning {
+		t.Fatalf("the recently used slot must stay loaded: b=%s", b.state())
 	}
 }
 
