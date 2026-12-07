@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"regexp"
 	"strconv"
+	"syscall"
 	"time"
 )
 
@@ -62,9 +63,18 @@ func MeetsMinimum(build int, semver [3]int) bool {
 func CheckBinary(ctx context.Context, binary string, env []string) (known bool, err error) {
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, binary, "--version")
-	cmd.Env = env
-	out, err := cmd.CombinedOutput() // llama-server prints the banner on stderr (older builds: stdout)
+	var out []byte
+	for attempt := 0; ; attempt++ {
+		cmd := exec.CommandContext(ctx, binary, "--version")
+		cmd.Env = env
+		out, err = cmd.CombinedOutput() // llama-server prints the banner on stderr (older builds: stdout)
+		// A just-written program can be "busy" while a parallel start still holds its write handle between fork and
+		// exec (two slots preparing the same runtime); it clears within milliseconds, so ask again.
+		if !errors.Is(err, syscall.ETXTBSY) || attempt >= 20 || ctx.Err() != nil {
+			break
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
 	if err != nil {
 		return false, fmt.Errorf("engine --version failed: %w", err)
 	}
