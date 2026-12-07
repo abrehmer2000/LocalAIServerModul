@@ -4,6 +4,22 @@ KI-Basis stellt Sprachmodelle auf eigenen Rechnern bereit und spricht dabei die 
 
 Die Bausteine: Die **Zentrale** nimmt Anfragen an, prüft API-Schlüssel, führt das Audit und verteilt auf **Knoten**. Ein **Agent** auf jedem Modellserver lädt das Modell und die Inferenz-Laufzeit (llama.cpp) selbst herunter und startet sie. Begriffe: [GLOSSAR.md](GLOSSAR.md).
 
+## Installation ohne Terminal
+
+Der einfachste Weg: **Code → Download ZIP**, entpacken, im Ordner
+[`installer`](installer/README.md) die Startdatei für das eigene System
+doppelklicken. Der Installer baut KI-Basis aus diesem Quellcode, lädt die
+KI-Laufzeit und richtet Zentrale und KI-Server ein, ohne Administratorrechte.
+Ebenso lässt sich der Rechner mit einer bestehenden Zentrale verbinden.
+Aktualisieren und Deinstallieren gehen auf demselben Weg. Die Anleitung mit
+Bildern steht in [installer/README.md](installer/README.md).
+
+Der Installer richtet KI-Basis für den angemeldeten Benutzer ein (Start bei der
+Anmeldung, keine Administratorrechte). Für Server und den Betrieb im Unternehmen
+(Dienst, der schon vor einer Anmeldung läuft, Firewall-Regel, mehrere Anwender)
+nehmen Sie die Pakete unter „Erste Schritte“ (MSI, pkg, deb, rpm); Server ohne
+Desktop und Automatisierung bleiben bei Befehlszeile und SSH-Assistent.
+
 ## Erste Schritte (ohne Terminal)
 
 1. **Installer holen und ausführen.** Aus dem Release das Paket für Ihr Betriebssystem öffnen:

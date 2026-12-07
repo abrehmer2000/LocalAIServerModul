@@ -1,0 +1,325 @@
+name: Installer
+on: [push, pull_request]
+permissions:
+  contents: read
+
+jobs:
+  checks:
+    name: Go checks (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+        working-directory: installer
+    steps:
+      - uses: actions/checkout@v4
+      # CI tests with exactly the toolchain the bootstrap scripts give users.
+      - name: Read pinned Go version
+        id: go
+        run: echo "version=$(awk '$1 == "version" { sub(/^go/, "", $2); print $2 }' bootstrap/toolchain.txt)" >> "$GITHUB_OUTPUT"
+      - uses: actions/setup-go@v5
+        with:
+          go-version: ${{ steps.go.outputs.version }}
+          cache: false # the installer module has no dependencies to cache
+      - name: Formatting
+        if: runner.os == 'Linux' # Windows checkouts may use CRLF, which gofmt reports
+        run: |
+          unformatted=$(gofmt -l .)
+          if [ -n "$unformatted" ]; then echo "$unformatted"; exit 1; fi
+      - run: go vet ./...
+      - run: go test -race -count=1 -timeout=180s ./...
+      - name: Installer stays independent of the core
+        run: |
+          if go list -deps -test ./... | grep -E '^localaiserver/' | grep -vE '^localaiserver/installer(/|$)'; then
+            echo "The installer must not import the KI-Basis core module." >&2
+            exit 1
+          fi
+
+  shell-scripts:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: ShellCheck (POSIX sh)
+        run: shellcheck -s sh installer/bootstrap/bootstrap-unix.sh installer/*.command installer/*.sh
+
+  powershell-script:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: PSScriptAnalyzer
+        shell: pwsh
+        run: |
+          if (-not (Get-Module -ListAvailable PSScriptAnalyzer)) {
+            Install-Module PSScriptAnalyzer -Scope CurrentUser -Force
+          }
+          $findings = Invoke-ScriptAnalyzer -Path installer/bootstrap/bootstrap-windows.ps1 -Severity Warning, Error
+          $findings | Format-Table -AutoSize
+          if ($findings) { exit 1 }
+
+  # Reproduces a user's whole journey: GitHub's "Download ZIP" (which is git
+  # archive, including line ending and permission handling), unpacking with
+  # the system's own tool into a path with spaces and parentheses, starting
+  # the double-click file, installing (real Go toolchain and llama.cpp
+  # downloads) with Zentrale and agent on this computer, checking that both
+  # run and are connected, uninstalling and checking that nothing runs or is
+  # left behind.
+  lifecycle:
+    name: Download ZIP, install, uninstall (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            start: KI-Basis installieren (Linux).sh
+            root: .local/share/KI-Basis # below $HOME
+            programs: .local/share/KI-Basis
+            library_path: LD_LIBRARY_PATH
+            cache: .cache/KI-Basis
+            autostart: .config/autostart/ki-basis.desktop
+            data: .config/KI-Basis
+            uninstall_entry: .local/share/applications/ki-basis-uninstall.desktop
+          - os: macos-latest
+            start: KI-Basis installieren (Mac).command
+            root: Applications/KI-Basis.app
+            programs: Applications/KI-Basis.app/Contents/MacOS
+            library_path: DYLD_LIBRARY_PATH
+            cache: Library/Caches/KI-Basis
+            autostart: Library/LaunchAgents/de.ki-basis.launcher.plist
+            data: Library/Application Support/KI-Basis
+            uninstall_entry: Applications/KI-Basis deinstallieren.app
+          - os: windows-latest
+            start: KI-Basis installieren (Windows).cmd
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Create the archive GitHub serves as "Download ZIP"
+        shell: bash
+        run: git archive --format=zip --prefix='KI Basis (Download)/' -o "$RUNNER_TEMP/source.zip" HEAD
+
+      # ---------- Linux and macOS ----------
+      - name: Unpack (Linux)
+        if: runner.os == 'Linux'
+        run: unzip -q "$RUNNER_TEMP/source.zip" -d "$RUNNER_TEMP/user"
+      - name: Unpack (macOS)
+        if: runner.os == 'macOS'
+        run: ditto -x -k "$RUNNER_TEMP/source.zip" "$RUNNER_TEMP/user"
+      - name: Install with the start file
+        if: runner.os != 'Windows'
+        run: '"$RUNNER_TEMP/user/KI Basis (Download)/installer/${{ matrix.start }}" -unattended < /dev/null'
+      - name: Check the installation
+        if: runner.os != 'Windows'
+        run: |
+          programs="$HOME/${{ matrix.programs }}"
+          "$programs/ki-basis" --help
+          ${{ matrix.library_path }}="$programs/runtime" "$programs/runtime/llama-server" --version
+          test -s "$programs/agents/linux-amd64/ki-basis"
+          test -s "$programs/agents/linux-arm64/ki-basis"
+          test -x "$programs/ki-basis-installer"
+          test -s "$HOME/${{ matrix.autostart }}"
+          test -e "$HOME/${{ matrix.uninstall_entry }}"
+          cat "$programs/install.json"
+          # Zentrale and agent run under the launcher (the installer already
+          # waited until the Zentrale reported the agent as connected).
+          "$programs/ki-basis-launcher" --status | tee "$RUNNER_TEMP/status.json"
+          test "$(grep -c '"running"' "$RUNNER_TEMP/status.json")" = 2
+          if [ "$RUNNER_OS" = Linux ]; then
+            grep -q "Exec=\"$programs/ki-basis-launcher\"" "$HOME/.local/share/applications/ki-basis.desktop"
+          else
+            plutil -lint "$HOME/${{ matrix.root }}/Contents/Info.plist"
+          fi
+          # Only the running installer may remain in the cache.
+          test "$(ls "$HOME/${{ matrix.cache }}/installer")" = bin
+      - name: Update over the running installation
+        if: runner.os != 'Windows'
+        run: |
+          "$RUNNER_TEMP/user/KI Basis (Download)/installer/${{ matrix.start }}" -unattended < /dev/null
+          ls "$HOME/${{ matrix.data }}/backups" | grep -q .
+          test ! -e "$HOME/${{ matrix.root }}.previous"
+          "$HOME/${{ matrix.programs }}/ki-basis-launcher" --status | grep -c '"running"' | grep -qx 2
+      - name: Uninstall and check that nothing is left
+        if: runner.os != 'Windows'
+        run: |
+          "$HOME/${{ matrix.programs }}/ki-basis-installer" -uninstall -unattended
+          for gone in "$HOME/${{ matrix.root }}" "$HOME/${{ matrix.cache }}" "$HOME/${{ matrix.autostart }}" "$HOME/${{ matrix.uninstall_entry }}" "$HOME/.local/share/applications/ki-basis.desktop"; do
+            if [ -e "$gone" ]; then echo "left behind: $gone"; exit 1; fi
+          done
+          if pgrep -fl "ki-basis|llama-server"; then echo "processes left running"; exit 1; fi
+
+      # ---------- Windows ----------
+      - name: Unpack (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: Expand-Archive -LiteralPath "$env:RUNNER_TEMP\source.zip" -DestinationPath "$env:RUNNER_TEMP\user"
+      - name: Install with the start file (Windows)
+        if: runner.os == 'Windows'
+        shell: cmd
+        run: |
+          call "%RUNNER_TEMP%\user\KI Basis (Download)\installer\${{ matrix.start }}" -unattended < NUL
+          if errorlevel 1 exit /b 1
+      - name: Check the installation (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          # GitHub runs pwsh steps with ErrorActionPreference=Stop. llama-server
+          # prints its version to stderr, which that would turn into an error,
+          # so this step checks exit codes explicitly instead.
+          $ErrorActionPreference = 'Continue'
+          $PSNativeCommandUseErrorActionPreference = $false
+          $programs = Join-Path $env:LOCALAPPDATA 'Programs\KI-Basis'
+          & "$programs\ki-basis.exe" --help
+          if ($LASTEXITCODE -ne 0) { throw "ki-basis.exe exited with $LASTEXITCODE" }
+          $version = & "$programs\runtime\llama-server.exe" --version 2>&1 | Out-String
+          $code = $LASTEXITCODE
+          Write-Output $version
+          if ($code -ne 0) { throw ('llama-server.exe exited with 0x{0:X8}' -f $code) }
+          $expected = @(
+            "$programs\ki-basis-launcher.exe", "$programs\ki-basis-installer.exe", "$programs\install.json",
+            "$programs\agents\linux-amd64\ki-basis", "$programs\agents\linux-arm64\ki-basis",
+            (Join-Path ([Environment]::GetFolderPath('Programs')) 'KI-Basis.lnk'),
+            (Join-Path ([Environment]::GetFolderPath('Desktop')) 'KI-Basis.lnk'),
+            'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\KI-Basis'
+          )
+          foreach ($path in $expected) { if (-not (Test-Path $path)) { throw "missing: $path" } }
+          Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\KI-Basis' | Format-List DisplayName, UninstallString, EstimatedSize
+          (Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run' -Name 'KI-Basis').'KI-Basis'
+          # The launcher has no console; Start-Process captures its output.
+          $statusFile = Join-Path $env:RUNNER_TEMP 'status.json'
+          $launcher = Start-Process -FilePath "$programs\ki-basis-launcher.exe" -ArgumentList '--status' -Wait -PassThru -NoNewWindow -RedirectStandardOutput $statusFile
+          Get-Content $statusFile
+          if ($launcher.ExitCode -ne 0) { throw "launcher --status exited with $($launcher.ExitCode)" }
+          $running = (Get-Content $statusFile -Raw | ConvertFrom-Json).services | Where-Object state -eq 'running'
+          if (@($running).Count -ne 2) { throw 'Zentrale and agent are not both running' }
+      - name: Update over the running installation (Windows)
+        if: runner.os == 'Windows'
+        shell: cmd
+        run: |
+          call "%RUNNER_TEMP%\user\KI Basis (Download)\installer\${{ matrix.start }}" -unattended < NUL
+          if errorlevel 1 exit /b 1
+      - name: Check the update (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Continue'
+          $programs = Join-Path $env:LOCALAPPDATA 'Programs\KI-Basis'
+          if (-not (Get-ChildItem (Join-Path $env:APPDATA 'KI-Basis\backups'))) { throw 'no data backup' }
+          if (Test-Path "$programs.previous") { throw 'previous installation kept after a successful update' }
+          $statusFile = Join-Path $env:RUNNER_TEMP 'status-update.json'
+          $launcher = Start-Process -FilePath "$programs\ki-basis-launcher.exe" -ArgumentList '--status' -Wait -PassThru -NoNewWindow -RedirectStandardOutput $statusFile
+          $running = (Get-Content $statusFile -Raw | ConvertFrom-Json).services | Where-Object state -eq 'running'
+          if ($launcher.ExitCode -ne 0 -or @($running).Count -ne 2) { throw 'not running after the update' }
+      - name: Uninstall and check that nothing is left (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $programs = Join-Path $env:LOCALAPPDATA 'Programs\KI-Basis'
+          # Started from the program folder, like "Installed apps" does.
+          & "$programs\ki-basis-installer.exe" -uninstall -unattended
+          if ($LASTEXITCODE -ne 0) { throw 'uninstall failed' }
+          # The folder holding the uninstaller is removed shortly after it exits.
+          for ($i = 0; $i -lt 60 -and (Test-Path $programs); $i++) { Start-Sleep -Seconds 1 }
+          $log = Join-Path $env:TEMP 'ki-basis-uninstall.log'
+          if (Test-Path $log) { Get-Content $log }
+          $gone = @(
+            $programs, (Join-Path $env:LOCALAPPDATA 'KI-Basis'),
+            (Join-Path ([Environment]::GetFolderPath('Programs')) 'KI-Basis.lnk'),
+            (Join-Path ([Environment]::GetFolderPath('Desktop')) 'KI-Basis.lnk'),
+            'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\KI-Basis'
+          )
+          foreach ($path in $gone) { if (Test-Path $path) { throw "left behind: $path" } }
+          if (Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run' -Name 'KI-Basis' -ErrorAction SilentlyContinue) { throw 'autostart left behind' }
+          $left = Get-Process -Name 'ki-basis*', 'llama-server' -ErrorAction SilentlyContinue
+          if ($left) { $left | Format-Table Id, Path; throw 'processes left running' }
+
+  # The second role: only the agent interface, for connecting to a Zentrale
+  # elsewhere. Windows matters most here: the agent runs detached there.
+  agent-role:
+    name: Role "connect to a Zentrale" (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            start: KI-Basis installieren (Linux).sh
+            programs: .local/share/KI-Basis # below $HOME
+            root: .local/share/KI-Basis
+            data: .config/KI-Basis
+            cache: .cache/KI-Basis
+          - os: macos-latest
+            start: KI-Basis installieren (Mac).command
+            programs: Applications/KI-Basis.app/Contents/MacOS
+            root: Applications/KI-Basis.app
+            data: Library/Application Support/KI-Basis
+            cache: Library/Caches/KI-Basis
+          - os: windows-latest
+            start: KI-Basis installieren (Windows).cmd
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Create the archive GitHub serves as "Download ZIP"
+        shell: bash
+        run: git archive --format=zip --prefix='KI Basis (Download)/' -o "$RUNNER_TEMP/source.zip" HEAD
+
+      # ---------- Linux and macOS ----------
+      - name: Install with the agent role
+        if: runner.os != 'Windows'
+        run: |
+          if [ "$RUNNER_OS" = macOS ]; then ditto -x -k "$RUNNER_TEMP/source.zip" "$RUNNER_TEMP/user"
+          else unzip -q "$RUNNER_TEMP/source.zip" -d "$RUNNER_TEMP/user"; fi
+          "$RUNNER_TEMP/user/KI Basis (Download)/installer/${{ matrix.start }}" -unattended -role agent < /dev/null
+      - name: Only the agent runs
+        if: runner.os != 'Windows'
+        run: |
+          status=$("$HOME/${{ matrix.programs }}/ki-basis-launcher" --status)
+          echo "$status"
+          echo "$status" | grep -q '"name": "agent"'
+          if echo "$status" | grep -q zentrale; then echo "Zentrale runs in the agent role"; exit 1; fi
+          test -f "$HOME/${{ matrix.data }}/agent/.ui-session.json"
+      - name: Uninstall with data and check that nothing is left
+        if: runner.os != 'Windows'
+        run: |
+          "$HOME/${{ matrix.programs }}/ki-basis-installer" -uninstall -unattended -remove-data
+          if pgrep -fl "ki-basis|llama-server"; then echo "processes left running"; exit 1; fi
+          for gone in "$HOME/${{ matrix.root }}" "$HOME/${{ matrix.data }}" "$HOME/${{ matrix.cache }}"; do
+            if [ -e "$gone" ]; then echo "left behind: $gone"; exit 1; fi
+          done
+
+      # ---------- Windows ----------
+      - name: Unpack (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: Expand-Archive -LiteralPath "$env:RUNNER_TEMP\source.zip" -DestinationPath "$env:RUNNER_TEMP\user"
+      - name: Install with the agent role (Windows)
+        if: runner.os == 'Windows'
+        shell: cmd
+        run: |
+          call "%RUNNER_TEMP%\user\KI Basis (Download)\installer\${{ matrix.start }}" -unattended -role agent < NUL
+          if errorlevel 1 exit /b 1
+      - name: Only the agent runs (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Continue'
+          $programs = Join-Path $env:LOCALAPPDATA 'Programs\KI-Basis'
+          $statusFile = Join-Path $env:RUNNER_TEMP 'status.json'
+          $launcher = Start-Process -FilePath "$programs\ki-basis-launcher.exe" -ArgumentList '--status' -Wait -PassThru -NoNewWindow -RedirectStandardOutput $statusFile
+          Get-Content $statusFile
+          $names = @((Get-Content $statusFile -Raw | ConvertFrom-Json).services | ForEach-Object name)
+          if ($launcher.ExitCode -ne 0 -or ($names -join ',') -ne 'agent') { throw "services: $($names -join ',')" }
+          if (-not (Test-Path (Join-Path $env:APPDATA 'KI-Basis\agent\.ui-session.json'))) { throw 'agent interface not running' }
+      - name: Uninstall with data and check that nothing is left (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $programs = Join-Path $env:LOCALAPPDATA 'Programs\KI-Basis'
+          & "$programs\ki-basis-installer.exe" -uninstall -unattended -remove-data
+          if ($LASTEXITCODE -ne 0) { throw 'uninstall failed' }
+          for ($i = 0; $i -lt 60 -and (Test-Path $programs); $i++) { Start-Sleep -Seconds 1 }
+          foreach ($path in $programs, (Join-Path $env:APPDATA 'KI-Basis'), (Join-Path $env:LOCALAPPDATA 'KI-Basis')) {
+            if (Test-Path $path) { throw "left behind: $path" }
+          }
+          $left = Get-Process -Name 'ki-basis*', 'llama-server' -ErrorAction SilentlyContinue
+          if ($left) { $left | Format-Table Id, Path; throw 'processes left running' }

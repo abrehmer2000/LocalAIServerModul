@@ -156,6 +156,7 @@ func (r *bootstrapRun) moveExecutable() error {
 func (r *bootstrapRun) locateRuntime() (cleanup func(), err error) {
 	candidates := []string{
 		filepath.Join(filepath.Dir(r.exe), "runtime", "llama-server"),
+		filepath.Join(filepath.Dir(r.exe), "runtime", "llama-server.exe"), // Windows file name, as in agent-ui
 		"/workspace/llama-runtime/llama-server",
 		"/workspace/llama.cpp/build/bin/llama-server",
 	}

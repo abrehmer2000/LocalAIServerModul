@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="de">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>KI-Basis</title>
+    <link rel="stylesheet" href="style.css" />
+    <script src="app.js" defer></script>
+  </head>
+  <body>
+    <main>
+      <header>
+        <p class="eyebrow">KI-Basis</p>
+        <h1 id="title">Verbindung wird hergestellt …</h1>
+        <p id="summary" role="status" aria-live="polite"></p>
+      </header>
+
+      <ul id="findings" class="findings" aria-label="Prüfergebnis" hidden></ul>
+
+      <!-- Decisions come before the steps, so that they need no scrolling. -->
+      <div id="choices"></div>
+      <fieldset id="options" class="options" hidden></fieldset>
+      <div id="actions" class="actions"></div>
+
+      <p id="keep-open" class="hint" hidden>
+        Bitte das Fenster mit dem Fortschrittstext geöffnet lassen, bis dieser
+        Vorgang abgeschlossen ist.
+      </p>
+
+      <details id="problem" hidden>
+        <summary>Technische Details für den Support</summary>
+        <pre id="problem-detail"></pre>
+      </details>
+
+      <ol id="steps" class="steps" aria-label="Fortschritt"></ol>
+    </main>
+
+    <template id="step-template">
+      <li class="step">
+        <span class="marker" aria-hidden="true"></span>
+        <span class="text"><span class="title"></span><span class="note"></span></span>
+        <span class="state"></span>
+      </li>
+    </template>
+    <template id="finding-template">
+      <li class="finding"><span class="marker" aria-hidden="true"></span><strong class="topic"></strong><span class="text"></span></li>
+    </template>
+    <template id="choice-template">
+      <fieldset class="choice"><legend></legend></fieldset>
+    </template>
+    <template id="alternative-template">
+      <label class="alternative"><input type="radio" /><span><strong></strong><small></small></span></label>
+    </template>
+    <template id="option-template">
+      <label class="option"><input type="checkbox" /><span></span></label>
+    </template>
+  </body>
+</html>
