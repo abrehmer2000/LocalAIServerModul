@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"time"
@@ -78,9 +79,18 @@ func runDialogue(ctx context.Context, out io.Writer, d dialogue, unattended bool
 		case <-ctx.Done():
 			return stop(cancel, running, served, ctx.Err())
 		case err := <-served:
+			// Serve also returns without an error when the program is cancelled (Ctrl+C), and then both this case and
+			// ctx.Done() are ready; only an end the user did not ask for is a server failure.
+			cancelled := ctx.Err()
 			cancel()
 			if running != nil {
 				<-running
+			}
+			if cancelled != nil {
+				return cancelled
+			}
+			if err == nil {
+				err = errors.New("der Server hat sich unerwartet beendet")
 			}
 			return fmt.Errorf("lokale Browseroberfläche: %w", err)
 		}
