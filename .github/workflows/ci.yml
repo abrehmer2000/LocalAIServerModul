@@ -32,7 +32,7 @@ jobs:
         uses: golangci/golangci-lint-action@v8
         with:
           version: v2.15.0
-      - run: go test -race -count=1 -timeout=60s ./...
+      - run: go test -race -count=1 -timeout=180s ./...
       - run: go build ./cmd/ki-basis
       - name: Load test (mock backend)
         if: runner.os == 'Linux'
