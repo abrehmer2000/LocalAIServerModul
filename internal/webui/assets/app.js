@@ -155,7 +155,6 @@ window.KB = {
     reloadPending = false;
     const currentSession = S.session;
     byId("connect-button").disabled = true;
-    byId("refresh").disabled = true;
     try {
       const response = await fetch("/v1/status", {
         cache: "no-store",
@@ -208,7 +207,6 @@ window.KB = {
     } finally {
       loading = false;
       byId("connect-button").disabled = false;
-      byId("refresh").disabled = !S.apiKey;
     }
     await health();
     if (reloadPending) void load();
@@ -354,11 +352,11 @@ window.KB = {
   byId("disconnect-top").addEventListener("click", clear);
   byId("refresh-top").addEventListener("click", () => void load());
   byId("offline-retry").addEventListener("click", () => void load());
-  // The periodic refresh rebuilds the admin cards; skip it while the user types in or has focused a field there.
+  // The periodic refresh rebuilds parts of the server pages; skip it while the user has a field focused or a dialog open.
   // Exposed as ctx.editing so the heartbeat in the top bar can say why nothing updates.
   const editing = () =>
     (document.activeElement?.matches?.("input:not([type=checkbox]):not([type=radio]), textarea, select") ?? false) ||
-    Boolean(document.querySelector("details.add-model[open]"));
+    Boolean(document.querySelector("dialog[open]"));
   ctx.editing = editing;
   setInterval(() => {
     if (S.apiKey && !document.hidden && !editing()) void load();
@@ -370,9 +368,6 @@ window.KB = {
     S.userId = byId("user-id").value.trim();
     byId("api-key").value = "";
     message("Verbindung wird hergestellt …");
-    void load();
-  });
-  byId("refresh").addEventListener("click", () => {
     void load();
   });
   byId("disconnect").addEventListener("click", clear);

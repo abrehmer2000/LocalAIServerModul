@@ -66,6 +66,7 @@ KB.register("router", (ctx) => {
   }
   function show(route, moved) {
     for (const view of document.querySelectorAll(".view")) view.hidden = view.dataset.view !== route.view;
+    document.body.dataset.view = route.view; // the server name in the top bar is set in mono (style.css)
     byId("page-title").textContent = route.title;
     document.title = route.title + " · KI-Basis";
     for (const link of document.querySelectorAll("#main-nav [data-nav]")) {
@@ -77,17 +78,18 @@ KB.register("router", (ctx) => {
       const tabBar = byId(route.view === "zugang" ? "zugang-tabs" : "detail-tabs");
       for (const link of tabBar.querySelectorAll("[data-tab]")) {
         link.href = "#" + base + link.dataset.tab;
-        if (link.dataset.tab === route.tab) link.setAttribute("aria-current", "page");
+        const on = link.dataset.tab === route.tab;
+        if (on) link.setAttribute("aria-current", "page");
         else link.removeAttribute("aria-current");
+        if (link.getAttribute("role") === "tab") {
+          link.setAttribute("aria-selected", String(on));
+          link.tabIndex = on ? 0 : -1; // arrow keys move between tabs (ui/server-detail.js)
+        }
       }
     }
     for (const panel of document.querySelectorAll("#view-zugang [data-tab-panel]"))
       panel.hidden = route.view !== "zugang" || panel.dataset.tabPanel !== route.tab;
     if (route.view === "server-neu") byId("add-server").open = true;
-    if (route.view === "server-detail")
-      byId("server-detail-note").textContent =
-        "Die Detailseite für " + route.id + " (" + byId("detail-tabs").querySelector("[aria-current]")?.textContent + ") folgt. " +
-        "Bis dahin steht der Server mit allen Aktionen in der Liste.";
     if (moved) {
       window.scrollTo(0, 0);
       byId("page-title").focus({ preventScroll: true });

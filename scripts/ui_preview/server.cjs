@@ -84,6 +84,7 @@ function busy() {
       report: mainReport({ gpu: "NVIDIA GeForce RTX 3060", vram_bytes: 12e9, free_bytes: 90e9, ram_bytes: 32 * GIB, backend: "cuda", state: "error", error: "engine_out_of_memory", cpus: 12 }),
       plan: { generation: "g5", action: "start", gpu: "auto", model: { alias: M, commit: "d".repeat(40) } },
     },
+    { id: "lager-05", model: M, revision: "catalog-gemma4-q4_0-v1", connection: "outbound", capacity: 1, revoked: false, can_add_model: false, report: {} },
     {
       id: "altgeraet-07", model: "gemma-4-e2b", revision: "catalog-gemma4-q4_0-v1", connection: "outbound", capacity: 1, revoked: true, can_add_model: false,
       report: mainReport({ state: "stopped", cpus: 8, ram_bytes: 16 * GIB, backend: "cpu" }),
@@ -96,6 +97,7 @@ function busy() {
     node("buero-gpu-02", M, "unavailable", { running: false }),
     node("cpu-01", "gemma-4-e4b", "ready", { capacity: 1, ctx_per_slot: 16384, tokens_per_second: 7.9 }),
     node("labor-03", M, "unavailable", { capacity: 1, running: false, consecutive_failures: 3 }),
+    node("lager-05", M, "unavailable", { capacity: 1, running: false }),
   ];
   const users = ["a.becker", "m.schneider", "k.hoffmann", "j.wagner", "svc-claude-code", "admin"];
   const types = ["chat.completed", "chat.completed", "chat.completed", "status.viewed", "admin.overview_viewed", "auth.rejected_summary", "admin.key_created", "admin.node_action", "chat.rejected"];

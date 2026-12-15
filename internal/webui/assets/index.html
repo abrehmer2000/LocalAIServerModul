@@ -12,6 +12,7 @@
     <script src="/ui/overview.js" defer></script>
     <script src="/ui/hub.js" defer></script>
     <script src="/ui/nodes.js" defer></script>
+    <script src="/ui/server-detail.js" defer></script>
     <script src="/ui/setup.js" defer></script>
     <script src="/ui/audit.js" defer></script>
     <script src="/ui/backup.js" defer></script>
@@ -188,71 +189,56 @@
             </div>
           </section>
 
-          <!-- Server & Modelle -->
+          <!-- Server & Modelle: eine Tabelle, ein Server pro Zeile -->
           <section id="view-server" class="view" data-view="server" aria-labelledby="page-title" hidden>
             <div class="view-head">
               <p class="section-lead">Ihre Modellserver und was auf ihnen läuft.</p>
               <div class="view-actions">
-                <button type="button" class="secondary" id="refresh" disabled>Aktualisieren</button>
                 <button type="button" class="primary" id="new-server">Server hinzufügen</button>
               </div>
             </div>
-            <section class="panel nodes-panel" id="nodes-summary">
-              <h2>Modellserver im Gateway</h2>
-              <div id="nodes" class="empty">
-                Verbinden Sie sich mit dem Gateway, um die registrierten Knoten zu sehen.
-              </div>
-            </section>
-            <section class="panel" id="admin-tools" hidden>
-              <h2>Verwaltete Server</h2>
-              <p class="section-lead">
-                Weitere Rechner verbinden sich ausgehend mit dieser Zentrale.
-                Cloud-Instanzen und eigene Rechner werden auf dieselbe Weise
-                aufgenommen.
-              </p>
-              <div id="managed-devices" class="empty">
-                Noch keine verwalteten Server.
-              </div>
-              <p id="admin-message" role="status" aria-live="polite"></p>
+            <section id="admin-tools" class="server-list" aria-label="Modellserver" hidden>
+              <div id="managed-devices" class="empty">Server werden geladen …</div>
+              <details id="revoked-servers" class="revoked-servers" hidden>
+                <summary id="revoked-summary">Gesperrte Server</summary>
+                <div id="revoked-body"></div>
+              </details>
             </section>
           </section>
 
-          <!-- Serverdetail (Phase 2) -->
+          <!-- Serverdetail: Kopf, Reiter (route-gesteuert), Inhalt -->
           <section id="view-server-detail" class="view" data-view="server-detail" aria-labelledby="page-title" hidden>
-            <p class="crumb"><a href="#/server">&larr; Alle Server</a></p>
-            <nav class="tabs" id="detail-tabs" aria-label="Serverdetails">
-              <a href="#" data-tab="ueberblick">Überblick</a>
-              <a href="#" data-tab="betrieb">Betrieb</a>
-              <a href="#" data-tab="modelle">Modelle</a>
-              <a href="#" data-tab="einstellungen">Einstellungen</a>
+            <p class="crumb"><a href="#/server">&larr; Server &amp; Modelle</a></p>
+            <div id="detail-head"></div>
+            <nav class="tabs" id="detail-tabs" role="tablist" aria-label="Serverdetails">
+              <a href="#" role="tab" id="tab-ueberblick" data-tab="ueberblick" aria-controls="detail-panel">Überblick</a>
+              <a href="#" role="tab" id="tab-betrieb" data-tab="betrieb" aria-controls="detail-panel">Betrieb</a>
+              <a href="#" role="tab" id="tab-modelle" data-tab="modelle" aria-controls="detail-panel">Modelle</a>
+              <a href="#" role="tab" id="tab-einstellungen" data-tab="einstellungen" aria-controls="detail-panel">Einstellungen</a>
             </nav>
-            <section class="panel" id="server-detail-body">
-              <p class="section-lead" id="server-detail-note"></p>
-              <p><a href="#/server">Zur Serverliste</a></p>
-            </section>
+            <div id="detail-panel" class="detail-panel" role="tabpanel"></div>
+            <dialog id="model-dialog" class="dialog-wide" aria-labelledby="model-dialog-title">
+              <div class="dialog-head">
+                <h2 id="model-dialog-title">Modell hinzufügen</h2>
+                <button type="button" class="icon-button" id="model-dialog-close" aria-label="Dialog schließen">&times;</button>
+              </div>
+              <div id="model-dialog-body"></div>
+            </dialog>
           </section>
 
           <!-- Server hinzufügen: fokussierte Seite -->
           <section id="view-server-neu" class="view view-narrow" data-view="server-neu" aria-labelledby="page-title" hidden>
-            <p class="crumb"><a href="#/server">&larr; Alle Server</a></p>
+            <p class="crumb"><a href="#/server">&larr; Server &amp; Modelle</a></p>
             <div class="panel wizard-page">
-<details id="add-server" class="setup-wizard">
-          <summary>+ Server hinzufügen</summary>
-          <p>
-            Cloud oder eigener Server: Jeder Rechner durchläuft dieselbe
-            Einrichtung.
-          </p>
-          <ol
-            class="steps"
-            id="server-steps"
-            aria-label="Fortschritt der Servereinrichtung"
-          >
-            <li>1 · Verbindung</li>
-            <li>2 · Modell</li>
-            <li>3 · Anmeldung</li>
-            <li>4 · Einrichtung</li>
-            <li>5 · Test</li>
-          </ol>
+              <details id="add-server" class="setup-wizard">
+                <summary>Server hinzufügen</summary>
+                <ol class="steps" id="server-steps" aria-label="Fortschritt der Servereinrichtung">
+                  <li><span>Verbindung</span></li>
+                  <li><span>Modell</span></li>
+                  <li><span>Anmeldung</span></li>
+                  <li><span>Einrichtung</span></li>
+                  <li><span>Test</span></li>
+                </ol>
           <form id="enroll-server">
             <section data-server-step="0">
               <h3>Welchen Rechner möchten Sie verbinden?</h3>
@@ -332,7 +318,7 @@
               <p id="capacity-hint" class="muted">
                 Automatisch (Hardware): Der Wert startet bei 1 und wird nach der
                 Hardwaremeldung des Servers vorgeschlagen; er lässt sich später
-                in der Serverkarte ändern.
+                unter „Einstellungen“ des Servers ändern.
               </p>
               <div id="model-catalog" aria-label="Modellkatalog"></div>
               <div id="model-hub"></div>
@@ -371,7 +357,7 @@
               <a id="bundle-download" hidden download="connection.json"
                 >Verbindungsdatei herunterladen</a
               >
-              <p id="enroll-file-note">
+              <p id="enroll-file-note" class="muted">
                 Die Datei ist zehn Minuten gültig und enthält einen
                 vertraulichen Anmeldecode. Bei Ablauf hier eine neue Datei
                 erstellen.
@@ -412,15 +398,14 @@
               <button type="button" id="setup-finish" hidden>Zum Server</button>
             </section>
             <div class="wizard-nav">
-              <button type="button" class="secondary" id="server-back" hidden>
-                Zurück</button
-              ><button type="button" id="server-next">
-                Weiter zur Modellauswahl
-              </button>
+              <a class="cancel-link" href="#/server">Abbrechen</a>
+              <div class="wizard-nav-main">
+                <button type="button" class="secondary" id="server-back" hidden>Zurück</button>
+                <button type="button" id="server-next">Weiter zur Modellauswahl</button>
+              </div>
             </div>
           </form>
-        </details>
-        
+              </details>
             </div>
           </section>
 

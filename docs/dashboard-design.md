@@ -27,6 +27,8 @@ Feste Seitenleiste (232 px, Markengrün) mit fünf Bereichen; jede Ansicht hat e
 | `#/netzwerk` | Freigabe im Netzwerk, Ollama-Zugang (eingeklappt, offen wenn aktiv) |
 | `#/system` | Updates, Sicherung, Audit-Protokoll |
 
+**Server & Modelle.** Liste: eine Tabelle, ein Server pro Zeile, Reihenfolge nach Name und nie nach Zustand (nichts springt bei der Aktualisierung); die ganze Zeile führt zum Detail, der echte Link steht in der ersten Zelle. Detail: Kopf mit Status und *einer* Hauptaktion, die dem Zustand folgt (bereit → Testantwort prüfen, gestoppt → Modell starten, Fehler → Erneut starten, lädt → keine); auf dem Reiter „Betrieb“ entfällt sie, weil die Aktionen dort direkt darunter liegen. Der Servername steht als Seitentitel (Monospace) in der Kopfzeile, nicht doppelt auf der Seite. Der Reiter wird von der Adresse gesteuert (`role=tablist`, Pfeiltasten).
+
 **Serverdetail als Seite, nicht als Seitenfenster.** Gründe: Hinweise verlinken direkt auf einen Reiter; „Modell hinzufügen“ ist selbst ein Dialog und würde sonst auf einem Overlay liegen; die Modell-Liste braucht Breite; die Zurück-Taste verhält sich wie erwartet.
 
 Vor der Anmeldung: nur eine ruhige Anmeldeseite. Kein Werbe-Bereich.
@@ -61,7 +63,7 @@ Jede Ansicht hat vier Zustände, die gestaltet sein müssen: **lädt** (ruhiger 
 
 ## Statusvokabular
 
-Eine Pille pro Server, aus den bestehenden Zuständen abgeleitet: **Bereit** (ok) · **Lädt 42 %** (aktiv, Prozent aus dem Download) · **Prüft** / **Startet** (aktiv) · **Bereitschaft** (neutral, lädt bei Bedarf) · **Gestoppt** (neutral) · **Wartet auf Agent** (Hinweis) · **Läuft auf CPU** (Hinweis) · **Fehler** (Fehler) · **Gesperrt** (neutral).
+Eine Pille pro Server, aus den bestehenden Zuständen abgeleitet: **Bereit** (ok) · **Lädt 42 %** (aktiv, Prozent aus dem Download) · **Prüft** / **Startet** (aktiv) · **Bereitschaft** (neutral, lädt bei Bedarf) · **Gestoppt** (neutral) · **Wartet auf Agent** (Hinweis) · **Läuft auf CPU** (Hinweis) · **Fehler** (Fehler) · **Gesperrt** (neutral). Ergänzt, weil der Agent diese Zustände meldet: **Heruntergeladen** und **Verbunden** (neutral, Modell läuft nicht) sowie **Nicht erreichbar** (Fehler, nur bei Servern mit direkter Verbindung).
 
 ## Sorgfaltsdetails
 
@@ -81,6 +83,6 @@ Sie-Form, Satzanfang groß, kurze Sätze. Eine Erklärzeile pro Abschnitt; Läng
 - Kein Framework, keine externen Ressourcen. CSP verbietet Inline-Skripte und `style="…"`-Attribute; Stil nur über Klassen (JS darf `element.style` setzen).
 - Modulmuster `KB.register` bleibt; neue Module unter `ui/` (Dateinamen `[a-z0-9-]+.js`).
 - Bestehende Element-IDs bleiben erhalten, weil Logik und Tests sie nutzen.
-- Die Aktualisierung alle 10 s baut DOM neu: Route, aktiver Reiter, offene Klappbereiche, Scrollposition und Fokus müssen erhalten bleiben.
+- Die Aktualisierung alle 10 s baut DOM neu: Route, aktiver Reiter, offene Klappbereiche, Scrollposition und Fokus müssen erhalten bleiben. Die Serverseiten bestehen aus Blöcken (`ui/server-detail.js`), die nur neu entstehen, wenn sich ihre Daten ändern; ungesendete Auswahlen, Hinweise an Schaltflächen und offene Klappbereiche liegen in Maps außerhalb des DOM; ein offener Dialog pausiert die Aktualisierung (`ctx.editing`).
 - `agent.html` nutzt dasselbe Stylesheet; ihre Klassen (`.panel`, `.setup-wizard`, `.steps`, `.actions`, `.muted`, `.error`, `.badge`, `.check-label`, `header`, `.brand`) müssen weiter gut aussehen.
 - Vorschau mit Testdaten: `scripts/ui_preview/` (siehe README dort).

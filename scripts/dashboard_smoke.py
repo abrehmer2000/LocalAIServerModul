@@ -234,8 +234,9 @@ with tempfile.TemporaryDirectory(prefix="ki-dashboard-") as temp:
                 timeout=15000,
             )
             page.locator("#refresh-top").click()
+            page.evaluate("location.hash = '#/server'")
             page.locator("#managed-devices").get_by_role(
-                "heading", name="browser-node"
+                "link", name="browser-node"
             ).wait_for()
             page.locator("#load-audit").click()
             page.wait_for_function(
