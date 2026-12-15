@@ -1,6 +1,13 @@
 "use strict";
 // App shell behaviour: the heartbeat in the top bar, the "gateway unreachable" band, the mobile navigation sheet and
 // the sidebar counters. It only reads events (loaded, load-failed, health, attention, route, clear) and ctx.editing.
+// SHELL-BEGIN (pure; also exercised by scripts/dashboard_overview_test.cjs)
+// Browser tab title: the page, with the number of open hints in front so a background tab signals problems.
+function pageTitle({ title, count = 0, down = false }) {
+  if (down) return "Gateway nicht erreichbar · KI-Basis";
+  return (count > 0 ? "(" + count + ") " : "") + title + " · KI-Basis";
+}
+// SHELL-END
 KB.register("shell", (ctx) => {
   const { byId, state: S } = ctx;
   const beat = byId("heartbeat");
@@ -10,6 +17,14 @@ KB.register("shell", (ctx) => {
   let lastLoad = 0;
   let loadFailed = false;
   let gatewayDown = false;
+  let attentionCount = 0;
+
+  function paintTitle() {
+    const route = ctx.router?.current();
+    if (!S.connected || !route) return;
+    const title = pageTitle({ title: route.title, count: attentionCount, down: gatewayDown });
+    if (document.title !== title) document.title = title;
+  }
 
   function ago(ms) {
     const s = Math.max(0, Math.round(ms / 1000));
@@ -54,8 +69,12 @@ KB.register("shell", (ctx) => {
     byId("offline-band").hidden = ok || !S.connected;
     document.body.classList.toggle("gateway-down", !ok && Boolean(S.connected));
     paintHeartbeat();
+    paintTitle();
   });
+  ctx.on("route", paintTitle);
   ctx.on("clear", () => {
+    attentionCount = 0;
+    document.title = "Anmelden · KI-Basis";
     lastLoad = 0;
     loadFailed = false;
     byId("offline-band").hidden = true;
@@ -82,9 +101,12 @@ KB.register("shell", (ctx) => {
   ctx.on("route", () => setSheet(false));
 
   // Sidebar counters: open server problems and an available update (computed in overview.js).
-  ctx.on("attention", ({ serverCount, updateAvailable }) => {
+  ctx.on("attention", ({ items, serverCount, serverTone, updateAvailable }) => {
+    attentionCount = items.length;
+    paintTitle();
     const badge = byId("nav-count-server");
     badge.hidden = serverCount === 0;
+    badge.classList.toggle("warn", serverTone === "warn");
     if (serverCount > 0) {
       const number = document.createElement("span");
       number.setAttribute("aria-hidden", "true");

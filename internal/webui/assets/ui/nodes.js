@@ -126,7 +126,7 @@ function serverWarnings(row, deps) {
   const r = row.report || {};
   const out = [];
   if (!r.os) return out;
-  if (r.error) out.push({ tone: "err", text: deps.modelErrors[r.error] || "Der Agent meldet einen Fehler.", tab: "betrieb", action: "Zum Betrieb" });
+  if (r.error) out.push({ tone: "err", text: deps.modelErrors[r.error] || "Der Agent meldet einen Fehler.", tab: errorTab(r.error), action: needsSettings(r.error) ? "Einstellungen anpassen" : "Zum Betrieb" });
   else if (cpuFallback(r))
     out.push({
       tone: "warn",
@@ -186,13 +186,13 @@ function serverFacts(row) {
   );
   return rows;
 }
-// What the header offers as the one primary action: test | start | restart | waiting | "" (nothing sensible).
+// What the header offers as the one primary action: test | start | restart | settings | waiting | "" (nothing sensible).
 function primaryAction(row) {
   const key = serverPill(row).key;
   if (!row.outbound || !row.device) return "";
   if (key === "ready" || key === "cpu") return "test";
   if (key === "stopped" || key === "idle" || key === "downloaded") return "start";
-  if (key === "error") return "restart";
+  if (key === "error") return needsSettings(row.report?.error) ? "settings" : "restart";
   if (key === "waiting") return "waiting";
   return "";
 }

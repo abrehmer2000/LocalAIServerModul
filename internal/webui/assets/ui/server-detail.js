@@ -259,6 +259,11 @@ KB.register("server-detail", (ctx) => {
             const test = button("Testantwort prüfen", "primary", () => void runTest(row), "head-primary");
             test.disabled = testing.has(row.id) || row.node?.state !== "ready";
             actions.append(test, noteEl(row.id + ":test"));
+          } else if (kind === "settings") {
+            // Memory, disk or engine errors: starting again fails the same way, so the primary leads to the settings.
+            const fix = el("a", "button primary head-primary", "Einstellungen anpassen");
+            fix.href = ctx.servers.hrefFor(row.id, "betrieb/erweitert");
+            actions.append(fix);
           } else {
             const start = button(kind === "restart" ? "Erneut starten" : "Modell starten", "primary", () => void runAction(row.device, "start"), "head-primary");
             start.disabled = pendingActions.has(row.id);
@@ -357,7 +362,7 @@ KB.register("server-detail", (ctx) => {
       const busy = pendingActions.has(id);
       const bar = el("div", "action-bar");
       for (const [action, label, primary] of [
-        ["start", "Herunterladen und starten", !running(row)],
+        ["start", running(row) ? "Mit diesen Einstellungen neu starten" : "Herunterladen und starten", !running(row)],
         ["download", "Nur herunterladen", false],
         ["stop", "Stoppen", false],
       ]) {
@@ -884,7 +889,16 @@ KB.register("server-detail", (ctx) => {
       return;
     }
     current = { id: route.id, tab: route.tab };
+    if (route.section === "erweitert") openDetails.set(route.id + ":betrieb-erweitert", true);
     render();
+    if (route.section === "erweitert") {
+      // Already built (same tab, new section): open it now and bring it into view.
+      const more = [...host.querySelectorAll("details.advanced")].find((d) => d.querySelector("summary")?.textContent === "Erweitert");
+      if (more) {
+        more.open = true;
+        more.scrollIntoView({ block: "center" });
+      }
+    }
   });
   ctx.on("servers", () => {
     render();

@@ -17,11 +17,13 @@ function attentionItems(input) {
     const report = device.report || {};
     const live = nodes.find((n) => n.id === id);
     if (report.state === "error" || report.error) {
-      add("error", "server", id + ": " + (errorTexts[report.error] || "Die letzte Aktion ist fehlgeschlagen."), link(id, "betrieb"), "Server prüfen");
+      add("error", "server", id + ": " + (errorTexts[report.error] || "Die letzte Aktion ist fehlgeschlagen."), link(id, errorTab(report.error)),
+        needsSettings(report.error) ? "Einstellungen anpassen" : "Server prüfen");
     } else if (report.total_layers > 0 && !(report.gpu_layers > 0)) {
       add("warn", "server", id + " läuft auf der CPU: 0 von " + report.total_layers + " Schichten auf der GPU.", link(id, "betrieb"), "Betrieb prüfen");
     }
-    const version = skew(report.agent_version, admin?.central_version);
+    // A server that has not reported yet has no version to compare; it only waits for its agent (below).
+    const version = report.os || report.agent_version ? skew(report.agent_version, admin?.central_version) : "";
     if (version) add("warn", "server", id + ": " + version + ".", link(id, "ueberblick"), "Version ansehen");
     if (!report.state && live?.state !== "ready") add("warn", "server", id + " wartet auf den Agenten.", link(id, "ueberblick"), "Einrichtung fortsetzen");
   }
@@ -41,6 +43,11 @@ function attentionItems(input) {
   if (update?.available && update.latest)
     add("info", "system", "Version " + update.latest.version + " ist verfügbar (installiert: " + update.current + ").", "/system", "Update ansehen");
   return items.map((item, i) => ({ item, i })).sort((a, b) => SEVERITY_ORDER[a.item.sev] - SEVERITY_ORDER[b.item.sev] || a.i - b.i).map((x) => x.item);
+}
+// Sidebar badge of "Server & Modelle": one number per server-related item, red only if one of them is an error.
+function serverBadge(items) {
+  const own = items.filter((i) => i.scope === "server");
+  return { count: own.length, tone: own.some((i) => i.sev === "error") ? "err" : own.length ? "warn" : "" };
 }
 // Checklist of a fresh installation, ticked from real state.
 function firstSteps(status, admin, keys) {
@@ -171,9 +178,11 @@ KB.register("overview", (ctx) => {
       errorTexts: ctx.labels.modelErrors,
       skew: versionSkew,
     });
+    const badge = serverBadge(items);
     ctx.attention = {
       items,
-      serverCount: items.filter((i) => i.scope === "server").length,
+      serverCount: badge.count,
+      serverTone: badge.tone,
       updateAvailable: Boolean(data.update?.available),
     };
     renderAttention(items);
@@ -243,8 +252,8 @@ KB.register("overview", (ctx) => {
     lastStepsSignature = "";
     byId("attention-list").replaceChildren();
     byId("first-steps-list").replaceChildren();
-    ctx.attention = { items: [], serverCount: 0, updateAvailable: false };
+    ctx.attention = { items: [], serverCount: 0, serverTone: "", updateAvailable: false };
     ctx.emit("attention", ctx.attention);
   });
-  ctx.attention = { items: [], serverCount: 0, updateAvailable: false };
+  ctx.attention = { items: [], serverCount: 0, serverTone: "", updateAvailable: false };
 });

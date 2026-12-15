@@ -686,6 +686,10 @@ dialog::backdrop {
   text-align: center;
   line-height: 20px;
 }
+.nav-count.warn {
+  background: var(--warn-bg);
+  color: var(--warn);
+}
 .nav-dot {
   width: 8px;
   height: 8px;
@@ -1083,7 +1087,7 @@ dialog::backdrop {
 /* Modelle im Betrieb */
 .model-row {
   display: grid;
-  grid-template-columns: minmax(0, 1.4fr) minmax(0, 1.2fr) 11em 6em;
+  grid-template-columns: minmax(0, 1.5fr) minmax(10em, 1fr) 10em 6em;
   gap: var(--s4);
   align-items: center;
   padding: var(--s3) 0;
@@ -1095,10 +1099,14 @@ dialog::backdrop {
 }
 .model-name {
   display: flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   align-items: center;
   gap: var(--s2);
   min-width: 0;
+}
+.model-name .tag {
+  flex: none;
+  white-space: nowrap;
 }
 .model-name strong {
   font-size: 13px;
@@ -1128,7 +1136,8 @@ dialog::backdrop {
 }
 .model-util {
   flex: none;
-  min-width: 7.5em;
+  width: 8.5em;
+  white-space: nowrap;
   color: var(--ink-2);
 }
 .model-ready {
@@ -2037,6 +2046,13 @@ body > main:not(.login) > .panel {
   .model-row {
     grid-template-columns: minmax(0, 1fr) auto;
     gap: var(--s2) var(--s3);
+  }
+  .model-name {
+    flex-wrap: wrap;
+  }
+  .model-name .tag {
+    flex: 0 1 auto;
+    white-space: normal;
   }
   .model-load {
     grid-column: 1 / -1;

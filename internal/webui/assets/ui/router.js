@@ -29,20 +29,22 @@ function parseRoute(hash, adminDenied) {
       }
     });
   const make = (view, extra = {}) => {
-    const route = { view, nav: view.startsWith("server") ? "server" : view, id: "", tab: "", ...extra };
+    const route = { view, nav: view.startsWith("server") ? "server" : view, id: "", tab: "", section: "", ...extra };
     route.title = view === "server-detail" ? route.id : ROUTE_TITLES[view];
     const path = "/" + (view === "server-detail" ? "server/" + encodeURIComponent(route.id) : view === "server-neu" ? "server/neu" : view);
-    route.path = route.tab ? path + "/" + route.tab : path;
+    route.path = route.tab ? path + "/" + route.tab + (route.section ? "/" + route.section : "") : path;
     return route;
   };
   let route = make("uebersicht");
-  const [head, second, third] = parts;
+  const [head, second, third, fourth] = parts;
   if (head === "server") {
     if (!second) route = make("server");
     else if (second === "neu") route = make("server-neu");
     else {
       const tabs = ROUTE_TABS["server-detail"];
-      route = make("server-detail", { id: second, tab: tabs.includes(third) ? third : tabs[0] });
+      const tab = tabs.includes(third) ? third : tabs[0];
+      // #/server/<id>/betrieb/erweitert opens the "Erweitert" details of the Betrieb tab.
+      route = make("server-detail", { id: second, tab, section: tab === "betrieb" && fourth === "erweitert" ? "erweitert" : "" });
     }
   } else if (head === "zugang") {
     const tabs = ROUTE_TABS.zugang;
@@ -68,7 +70,6 @@ KB.register("router", (ctx) => {
     for (const view of document.querySelectorAll(".view")) view.hidden = view.dataset.view !== route.view;
     document.body.dataset.view = route.view; // the server name in the top bar is set in mono (style.css)
     byId("page-title").textContent = route.title;
-    document.title = route.title + " · KI-Basis";
     for (const link of document.querySelectorAll("#main-nav [data-nav]")) {
       if (link.dataset.nav === route.nav) link.setAttribute("aria-current", "page");
       else link.removeAttribute("aria-current");
@@ -103,6 +104,7 @@ KB.register("router", (ctx) => {
     byId("app").hidden = !connected;
     applyAdminVisibility();
     if (!connected) {
+      document.title = "Anmelden · KI-Basis";
       current = null;
       lastKey = "";
       return;

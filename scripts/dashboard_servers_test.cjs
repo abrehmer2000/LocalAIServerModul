@@ -51,6 +51,7 @@ const action = (d, n) => api.primaryAction(rowOf(d, n));
 assert.equal(action(device("a"), node("a", "ready")), "test");
 assert.equal(action(device("a", { report: report({ state: "stopped" }) })), "start");
 assert.equal(action(device("a", { report: report({ state: "error", error: "x" }) })), "restart");
+assert.equal(action(device("a", { report: report({ state: "error", error: "disk_full" }) })), "settings");
 assert.equal(action(device("a", { report: report({ state: "downloading", total: 10, downloaded: 1 }) })), "");
 assert.equal(action(device("a", { report: {} }), node("a", "unavailable")), "waiting");
 assert.equal(action(device("a", { connection: "direct", report: {} }), node("a", "ready")), "");
