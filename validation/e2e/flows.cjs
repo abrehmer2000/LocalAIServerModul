@@ -27,17 +27,44 @@ function gatewayJSON(stack, urlPath, key, payload, headers = {}) {
 const bearer = (key) => ({ Authorization: `Bearer ${key}` });
 const xApiKey = (key) => ({ 'x-api-key': key, 'anthropic-version': '2023-06-01' });
 
+// goto opens a dashboard route like a person following a link (#/server, #/server/neu, #/server/<id>/<tab>,
+// #/zugang/<tab>, #/netzwerk, #/system, #/uebersicht) and waits until that view, and for tabs the selected tab, is shown.
+async function goto(page, route) {
+  const hash = route.startsWith('#') ? route : `#${route}`;
+  const parts = hash.replace(/^#\/?/, '').split('/').filter(Boolean).map(decodeURIComponent);
+  let ready;
+  if (parts[0] === 'server' && parts[1] === 'neu') ready = ['#view-server-neu'];
+  else if (parts[0] === 'server' && parts[1]) ready = ['#view-server-detail', `#detail-tabs [data-tab="${parts[2] || 'ueberblick'}"][aria-selected="true"]`, '#detail-panel[data-mode="ok"]'];
+  else if (parts[0] === 'server') ready = ['#view-server'];
+  else if (parts[0] === 'zugang') ready = ['#view-zugang', `#view-zugang [data-tab-panel="${parts[1] || 'schluessel'}"]:not([hidden])`];
+  else if (parts[0] === 'netzwerk' || parts[0] === 'system') ready = [`#view-${parts[0]}`];
+  else ready = ['#view-uebersicht'];
+  await page.evaluate((h) => { location.hash = h; }, hash);
+  for (const selector of ready) await page.locator(selector).waitFor({ state: 'visible' });
+}
+
+const serverTab = (page, id, tab) => goto(page, `#/server/${encodeURIComponent(id)}/${tab}`);
+
+// serverRow is the row of one server in the table at #/server (active or, once opened, blocked servers).
+const serverRow = (page, id) => page.locator(`tr.server-row[data-id="${id}"]`);
+
 async function login(page, stack) {
   await page.goto(stack.uiUrl);
   assert.equal(await page.locator('#user-id').evaluate((e) => e.required), false, 'user ID must be optional');
   await page.locator('#api-key').fill(stack.key);
   await page.locator('#connect-button').click();
+  // After the login the app lands on the overview; the server list lives in #/server and is hidden here.
+  await page.locator('#view-uebersicht').waitFor({ state: 'visible' });
+  assert.equal(await page.evaluate(() => location.hash), '#/uebersicht');
+  await goto(page, '#/server');
   await page.locator('#admin-tools').waitFor({ state: 'visible' });
+  await goto(page, '#/uebersicht');
 }
 
 // enrollLocal walks "Server hinzufügen" for a local-GGUF server and saves the connection file.
 async function enrollLocal(page, stack, name, gpu = 'cpu') {
-  await page.locator('#add-server').evaluate((e) => (e.open = true));
+  await goto(page, '#/server/neu');
+  assert.ok(await page.locator('#add-server').evaluate((e) => e.open), 'the wizard page shows the assistant open');
   await page.locator('#connection-kind').selectOption('local');
   await page.locator('#server-name').fill(name);
   assert.ok(await page.locator('#loopback-ack').isChecked(), 'same-machine address is prefilled and acknowledged');
@@ -107,17 +134,21 @@ async function finishLocalSetup(page) {
   return text;
 }
 
-// newKey creates a key in the panel and returns its secret; it waits for a secret that differs from the previous one.
+// newKey creates a key in the dialog at #/zugang/schluessel, reads the one-time secret and closes the dialog.
 async function newKey(page, owner) {
-  const secret = page.locator('#key-secret code, #key-secret pre, #key-secret input').first();
-  const read = async () => ((await secret.count()) ? (await secret.evaluate((e) => e.value || e.textContent)).trim() : '');
-  const previous = await read();
+  await goto(page, '#/zugang/schluessel');
+  await page.locator('#key-new').click();
+  await page.locator('#key-dialog').waitFor({ state: 'visible' });
   await page.locator('#key-owner').fill(owner);
-  await page.locator('#keys-panel button[type=submit]').click();
-  return waitFor(async () => {
-    const v = await read();
-    return v && v !== previous ? v : '';
-  }, 'new key secret');
+  await page.locator('#key-dialog form button[type=submit]').click();
+  const secret = page.locator('#key-secret code.secret-key');
+  await secret.waitFor({ state: 'visible' });
+  const value = (await secret.innerText()).trim();
+  assert.match(await page.locator('#key-secret').innerText(), /nie wieder angezeigt/);
+  await page.getByRole('button', { name: 'Gespeichert, schließen' }).click();
+  await page.locator('#key-dialog').waitFor({ state: 'hidden' });
+  assert.equal(await page.locator('#key-secret').evaluate((e) => e.textContent), '', 'the secret is wiped with the dialog');
+  return value;
 }
 
 async function createApiKey(page, stack, owner) {
@@ -146,16 +177,21 @@ function fetchModels(stack, key) {
 }
 
 async function checkCapacity(page, stack, name) {
+  await serverTab(page, name, 'einstellungen');
   const input = page.locator(`input[aria-label="Kapazität von ${name}"]`);
   await input.fill('2');
   await page.getByRole('button', { name: 'Kapazität speichern' }).click();
-  await page.waitForFunction(() => document.getElementById('admin-message').textContent.includes('Kapazität gespeichert'));
+  await page.waitForFunction(() => document.getElementById('dashboard-message').textContent.includes('Kapazität gespeichert'));
   await page.locator('#refresh-top').click();
   await waitFor(async () => (await input.inputValue()) === '2', 'saved capacity');
 }
 
 // checkClientsSnippet verifies the gateway address (not the dashboard port), the ready model and the Anthropic route.
 async function checkClientsSnippet(page, stack, key) {
+  await goto(page, '#/zugang/anwendungen');
+  await page.locator('#clients-panel').waitFor({ state: 'visible' });
+  // Address and model sit under "Anpassen".
+  await page.locator('#cl-custom').evaluate((e) => (e.open = true));
   const base = await page.locator('#cl-base').inputValue();
   assert.equal(base, `https://127.0.0.1:${stack.ports.gateway}`);
   assert.notEqual(new URL(base).port, String(stack.ports.ui));
@@ -182,6 +218,10 @@ async function checkClientsSnippet(page, stack, key) {
 
 // checkNetworkRelease exposes the gateway, checks the reachable URLs and the CA download.
 async function checkNetworkRelease(page) {
+  await goto(page, '#/netzwerk');
+  await page.locator('#network-panel').waitFor({ state: 'visible' });
+  // The form sits in the details "Ändern".
+  await page.locator('#net-change').evaluate((e) => (e.open = true));
   await page.locator('#net-exposed').check();
   await page.locator('#net-hosts input').first().check();
   await page.locator('#network-panel button[type=submit]').first().click();
@@ -189,7 +229,7 @@ async function checkNetworkRelease(page) {
   const note = await page.locator('#net-note').innerText();
   assert.match(note, /Gespeichert/, note);
   // The result block is filled after the note, once the API listener has been rebound.
-  await page.waitForFunction(() => /Erreichbar unter/.test(document.getElementById('net-result').innerText), null, { timeout: 30000 })
+  await page.waitForFunction(() => /Clients im Netzwerk erreichen die Zentrale unter/.test(document.getElementById("net-result").innerText), null, { timeout: 30000 })
     .catch(async (e) => { throw new Error(`${e.message}; net-note: ${note}; net-result: ${await page.locator('#net-result').innerText()}`); });
   const [download] = await Promise.all([
     page.waitForEvent('download'),
@@ -214,7 +254,7 @@ async function replayOpenWebUI(stack, key, model) {
 }
 
 module.exports = {
-  newKey, finishLocalSetup, enrollLocal, setupAgent,
+  goto, serverTab, serverRow, newKey, finishLocalSetup, enrollLocal, setupAgent,
   replayOpenWebUI,
   login, firstAnswer, createApiKey, checkCapacity, checkClientsSnippet, checkNetworkRelease, gatewayJSON, bearer, xApiKey, fetchModels,
 };

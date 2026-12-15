@@ -18,18 +18,22 @@ async function main() {
     await flows.login(page, stack);
     const answer = await flows.firstAnswer(browser, page, stack, { engine, model, name: 'gpu-pc', gpu: 'auto' });
     console.log(`ok - first answer with GPU mode auto: ${answer}`);
-    const detail = await waitFor(async () => {
+    // The facts of the server detail (tab Überblick) list backend and GPU layers.
+    await flows.serverTab(page, 'gpu-pc', 'ueberblick');
+    const facts = await waitFor(async () => {
       await page.locator('#refresh-top').click();
-      const text = await page.locator('#nodes .node-detail').first().innerText();
-      return /Backend: Vulkan \(\d+\/\d+ Schichten auf GPU\)/.test(text) ? text : '';
+      const all = await page.locator('#detail-panel .fact').evaluateAll((items) =>
+        Object.fromEntries(items.map((i) => [i.querySelector('dt').textContent.trim(), i.querySelector('dd').textContent.trim()])));
+      return all['Backend'] === 'Vulkan' && /^\d+ von \d+$/.test(all['GPU-Schichten'] || '') ? all : null;
     }, 'Vulkan backend with GPU layers in the dashboard', 60000);
-    const [, gpu, total] = detail.match(/Backend: Vulkan \((\d+)\/(\d+) Schichten/);
-    assert.ok(Number(gpu) > 0 && Number(gpu) <= Number(total), detail);
+    const [gpu, total] = facts['GPU-Schichten'].split(' von ');
+    assert.ok(Number(gpu) > 0 && Number(gpu) <= Number(total), JSON.stringify(facts));
     console.log(`ok - dashboard: backend vulkan, ${gpu}/${total} layers offloaded to the GPU`);
     // The gateway routes only to a node it has probed as ready.
+    await flows.goto(page, '#/server');
     await waitFor(async () => {
       await page.locator('#refresh-top').click();
-      return (await page.locator('#nodes .node-state.ready').count()) > 0;
+      return (await flows.serverRow(page, 'gpu-pc').filter({ hasText: 'Bereit' }).count()) > 0;
     }, 'node ready in the dashboard', 60000);
     await flows.createApiKey(page, stack, 'gpu-app');
     console.log('ok - chat answer through the gateway with an API key');

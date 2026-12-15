@@ -37,7 +37,9 @@ async function addSecondAgent(browser, page, stack, engine, model, root) {
   const agentUrl = await stack.startAgent2({
     engine: `http://127.0.0.1:${await freePort()}`, binary: engine, models: path.join(root, 'models2'), existing_model: model,
   });
-  await page.locator('button', { hasText: 'Weiteren Server für dieses Modell hinzufügen' }).first().click();
+  await flows.serverTab(page, 'buero-pc', 'einstellungen');
+  await page.getByRole('button', { name: 'Weiteren Server für dieses Modell hinzufügen' }).click();
+  await page.locator('#view-server-neu').waitFor({ state: 'visible' });
   const bundle = await flows.enrollLocal(page, stack, 'zweiter-pc');
   await flows.setupAgent(browser, stack, bundle, { engine, model, name: 'zweiter-pc', agentUrl });
   await flows.finishLocalSetup(page);
@@ -57,10 +59,12 @@ async function fairness(stack, keyA, keyB) {
 }
 
 async function revocation(page, stack, keyC) {
+  await flows.goto(page, '#/zugang/schluessel');
+  await page.locator('tr', { hasText: 'e2e-revoke' }).getByRole('button', { name: 'widerrufen' }).waitFor();
   const inflight = Array.from({ length: 20 }, () => timed(stack, keyC, 96));
   await sleep(700);
   page.once('dialog', (d) => d.accept());
-  await page.locator('tr', { hasText: 'e2e-revoke' }).getByRole('button', { name: 'Widerrufen' }).click();
+  await page.locator('tr', { hasText: 'e2e-revoke' }).getByRole('button', { name: 'widerrufen' }).click();
   await page.waitForFunction(() => document.getElementById('keys-note').textContent.includes('widerrufen'));
   const results = await Promise.all(inflight);
   const revoked = results.filter((r) => r.status === 401 && r.code === 'key_revoked');
@@ -84,8 +88,11 @@ async function centralRestart(stack, key) {
 async function narrowLayout(browser, stack) {
   const page = await browser.newPage({ viewport: { width: 375, height: 800 } });
   await flows.login(page, stack);
-  const [sw, iw] = await page.evaluate(() => [document.documentElement.scrollWidth, window.innerWidth]);
-  assert.ok(sw <= iw, `horizontal scroll at 375 px: ${sw} > ${iw}`);
+  for (const route of ['#/uebersicht', '#/server', '#/zugang/schluessel', '#/zugang/anwendungen', '#/netzwerk', '#/system']) {
+    await flows.goto(page, route);
+    const [sw, iw] = await page.evaluate(() => [document.documentElement.scrollWidth, window.innerWidth]);
+    assert.ok(sw <= iw, `horizontal scroll at 375 px on ${route}: ${sw} > ${iw}`);
+  }
   await page.close();
 }
 

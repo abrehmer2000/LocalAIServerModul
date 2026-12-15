@@ -98,12 +98,16 @@ with tempfile.TemporaryDirectory(prefix="ki-dashboard-") as temp:
             page.locator("#user-id").fill("browser-admin")
             page.locator("#connect-button").click()
             page.locator("#app").wait_for(state="visible")
+            page.locator("#view-uebersicht").wait_for(state="visible")
+            assert page.evaluate("location.hash") == "#/uebersicht"
             page.evaluate("location.hash = '#/server'")
             page.locator("#admin-tools").wait_for(state="visible")
             assert page.locator("#api-key").input_value() == ""
             assert page.evaluate("Object.keys(localStorage).length") == 0
             page.evaluate("location.hash = '#/server/neu'")
-            page.locator("#add-server").evaluate("(e)=>e.open=true")
+            page.locator("#view-server-neu").wait_for(state="visible")
+            assert page.locator("#add-server").evaluate("(e)=>e.open")
+            page.locator("#connection-kind").select_option("local")
             page.locator("#server-name").fill("browser-node")
             page.locator("#gateway-address").fill(f"https://127.0.0.1:{gp}")
             page.locator("#loopback-ack").check()
@@ -152,6 +156,8 @@ with tempfile.TemporaryDirectory(prefix="ki-dashboard-") as temp:
             with setup.expect_download() as backup_pending:
                 setup.locator("#backup-agent").click()
             backup_pending.value.save_as(root / "agent-backup.zip")
+            page.evaluate("location.hash = '#/system'")
+            page.locator("#backup-central").wait_for(state="visible")
             with page.expect_download() as backup_pending:
                 page.locator("#backup-central").click()
             backup_pending.value.save_as(root / "central-backup.zip")
@@ -238,6 +244,7 @@ with tempfile.TemporaryDirectory(prefix="ki-dashboard-") as temp:
             page.locator("#managed-devices").get_by_role(
                 "link", name="browser-node"
             ).wait_for()
+            page.evaluate("location.hash = '#/system'")
             page.locator("#load-audit").click()
             page.wait_for_function(
                 "() => document.getElementById('audit-rows').textContent.includes('node.joined') && document.getElementById('audit-rows').textContent.includes('agent.settings_change_requested')"
@@ -245,6 +252,7 @@ with tempfile.TemporaryDirectory(prefix="ki-dashboard-") as temp:
             if args.screenshot:
                 page.screenshot(path=str(args.screenshot), full_page=True)
             page.locator("#disconnect-top").click()
+            page.locator("#login-page").wait_for(state="visible")
             assert page.locator("#admin-tools").is_hidden()
             assert page.locator("#audit-rows").text_content() == ""
             assert not errors, errors

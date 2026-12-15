@@ -52,19 +52,23 @@ async function main() {
     assert.ok(machine, 'main device in the overview');
 
     // The administrator drives everything through the dashboard: add form, approval of the file, start.
-    const card = page.locator('.device-card').filter({ has: page.getByRole('heading', { name: 'buero-pc', exact: true }) });
+    const card = page.locator('#detail-panel');
     const refresh = () => page.locator('#refresh-top').click();
+    await flows.serverTab(page, 'buero-pc', 'modelle');
     await refresh();
-    await card.locator('details.add-model > summary').click();
-    assert.match(await card.locator('.ledger-row').first().innerText(), /RAM: .* GB frei · .* GB belegt/);
-    await card.locator('.add-model select[aria-label^="Modell für"]').selectOption(SECOND);
-    await card.locator('.add-model input[aria-label="Pfad einer vorhandenen GGUF-Datei auf diesem Server"]').fill(model);
+    const dialog = page.locator('#model-dialog');
+    await card.getByRole('button', { name: 'Modell hinzufügen', exact: true }).click();
+    await dialog.waitFor({ state: 'visible' });
+    assert.match(await dialog.locator('.ledger-row').first().innerText(), /RAM: .* GB frei · .* GB belegt/);
+    await dialog.locator('select[aria-label^="Modell für"]').selectOption(SECOND);
+    await dialog.locator('input[aria-label="Pfad einer vorhandenen GGUF-Datei auf diesem Server"]').fill(model);
     // The 10 s refresh must not wipe the open form.
     await page.evaluate(() => document.querySelector('#refresh-top').click());
     await page.waitForTimeout(1500);
-    assert.equal(await card.locator('.add-model input[aria-label="Pfad einer vorhandenen GGUF-Datei auf diesem Server"]').inputValue(), model);
-    await card.locator('.add-model button', { hasText: 'Modell hinzufügen' }).click();
-    const row = card.locator('.slot-row', { hasText: SECOND });
+    assert.equal(await dialog.locator('input[aria-label="Pfad einer vorhandenen GGUF-Datei auf diesem Server"]').inputValue(), model);
+    await dialog.getByRole('button', { name: 'Modell hinzufügen', exact: true }).click();
+    await dialog.waitFor({ state: 'hidden' });
+    const row = card.locator('.model-item', { hasText: SECOND });
     await row.waitFor({ timeout: 15000 });
     assert.match(await row.innerText(), /Platz 2/);
     const pending = (await overview()).slot_grants.find((g) => g.device_id === machine.id && g.slot === 2);
@@ -74,10 +78,10 @@ async function main() {
     // The agent enrolls the slot and its engine hashes the file; the operator approves exactly that hash.
     await waitFor(async () => {
       await refresh();
-      return row.locator('.slot-ack').count();
+      return row.locator('input[data-fk^="ack:"]').count();
     }, 'approval offered for the hashed file', 90000);
-    await row.locator('.slot-ack input').check();
-    await row.getByRole('button', { name: 'Starten' }).click();
+    await row.locator('input[data-fk^="ack:"]').check();
+    await row.getByRole('button', { name: 'Starten', exact: true }).click();
     await waitFor(async () => (await flows.fetchModels(stack, stack.key)).models.includes(SECOND), 'second model listed', 120000);
     await waitFor(async () => (await chat(stack, SECOND)).status === 200, 'second model answers', 120000);
     const main = await chat(stack, 'local-gguf');
@@ -107,7 +111,7 @@ async function main() {
     const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
     assert.ok(overflow <= 0, `horizontal scroll at 375 px: ${overflow}`);
     page.once('dialog', (d) => d.accept());
-    await card.locator('.slot-row', { hasText: SECOND }).getByRole('button', { name: 'Modell entfernen' }).click();
+    await card.locator('.model-item', { hasText: SECOND }).getByRole('button', { name: 'Modell entfernen' }).click();
     await waitFor(async () => (await chat(stack, SECOND)).status !== 200, 'second model unreachable', 30000);
     await waitFor(async () => (await chat(stack, 'local-gguf')).status === 200, 'main model still answers', 30000);
     step('removing the second model in the dashboard leaves the main model answering');
