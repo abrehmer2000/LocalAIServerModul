@@ -103,7 +103,7 @@ KB.register("keys", (ctx) => {
       );
     });
     const done = el("button", "Gespeichert, schließen", { type: "button" });
-    done.addEventListener("click", () => dialog.close());
+    done.addEventListener("click", () => closeDialog());
     const line = el("div", "", { className: "secret-line" });
     line.append(el("code", data.key, { className: "mono secret-key" }), copy);
     secret.replaceChildren(
@@ -145,25 +145,31 @@ KB.register("keys", (ctx) => {
     }
   });
   // The secret must not outlive the dialog: closing (also with Esc) wipes it.
-  dialog.addEventListener("close", () => {
+  // The close event fires asynchronously, so every close path wipes first; the event covers Esc.
+  const wipe = () => {
     secret.hidden = true;
     secret.replaceChildren();
     form.reset();
     form.hidden = false;
-  });
+  };
+  const closeDialog = () => {
+    wipe();
+    dialog.close();
+  };
+  dialog.addEventListener("close", wipe);
   const dialogTitle = el("h2", "Schlüssel erstellen", { id: "key-dialog-title" });
   const closeX = el("button", "\u00d7", { type: "button", className: "icon-button" });
   closeX.setAttribute("aria-label", "Dialog schließen");
   closeX.addEventListener("click", () => {
     if (!secret.hidden && !confirm("Der Schlüssel wird nie wieder angezeigt. Wirklich schließen?")) return;
-    dialog.close();
+    closeDialog();
   });
   // Esc on the reveal step asks the same question instead of silently losing the key.
   dialog.addEventListener("cancel", (event) => {
     if (!secret.hidden && !confirm("Der Schlüssel wird nie wieder angezeigt. Wirklich schließen?")) event.preventDefault();
   });
   const cancel = el("button", "Abbrechen", { type: "button", className: "secondary" });
-  cancel.addEventListener("click", () => dialog.close());
+  cancel.addEventListener("click", () => closeDialog());
   const dialogHead = el("div", "", { className: "dialog-head" });
   dialogHead.append(dialogTitle, closeX);
   const ownerField = el("div", "", { className: "field" });
