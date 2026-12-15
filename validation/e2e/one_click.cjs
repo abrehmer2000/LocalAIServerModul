@@ -24,10 +24,15 @@ async function restartScene(browser, stack) {
   await stack.restartCentral();
   const page = await browser.newPage({ viewport: { width: 1400, height: 1200 } });
   await flows.login(page, stack);
-  // the revoked companion card is still listed, so match the heading exactly
-  const card = page.locator('.device-card').filter({ has: page.getByRole('heading', { name: 'dieser-rechner', exact: true }) });
-  assert.match(await card.innerText(), /Version: local-[0-9a-f]{12}/);
+  await flows.goto(page, '#/server');
+  // the revoked companion is still listed (collapsed), so match the row of the server by its exact name
+  const card = flows.serverRow(page, 'dieser-rechner');
   assert.doesNotMatch(await card.innerText(), /Verbindungsdatei/);
+  await flows.serverTab(page, 'dieser-rechner', 'einstellungen');
+  const settings = page.locator('#detail-panel');
+  assert.match(await settings.innerText(), /Modellversion\s*local-[0-9a-f]{12}/);
+  assert.doesNotMatch(await settings.innerText(), /Verbindungsdatei/);
+  await flows.goto(page, '#/server');
   const t0 = Date.now();
   await card.locator('button:has-text("Agent auf diesem Rechner starten")').click();
   await card.locator('text=/Bereit/').waitFor({ timeout: 60000 });
@@ -43,16 +48,17 @@ async function restartScene(browser, stack) {
 // embeddingScene: the one-click RAG companion (slot 1 of the same agent). It must serve embeddings next to the chat
 // model, and removing it must leave chat working.
 async function embeddingScene(page, stack, model) {
-  const card = page.locator('.device-card', { hasText: 'dieser-rechner' }).first();
+  await flows.serverTab(page, 'dieser-rechner', 'modelle');
+  const card = page.locator('#detail-panel');
   // The control appears with the next periodic refresh; filling it focuses it, which pauses further refreshes.
   const pathInput = card.locator('input[aria-label="Pfad der Embedding-GGUF-Datei"]');
   await pathInput.waitFor({ state: 'visible', timeout: 30000 });
   await pathInput.fill(model);
   await card.locator('button:has-text("Embedding-Modell hinzufügen")').click();
   await page.locator('#setup-local-text').waitFor({ state: 'visible', timeout: 15000 }).catch(async (e) => {
-    console.error('embedding note:', await card.locator('[role=status]').allInnerTexts());
-    console.error('node:', await page.locator('#setup-node-name').innerText(), '|', await page.locator('#setup-progress').innerText());
-    console.error((await page.locator('#managed-devices').innerText()).slice(0, 1500));
+    console.error('embedding note:', await page.locator('#detail-panel [role=status]').allInnerTexts().catch(() => []));
+    console.error('node:', await page.locator('#setup-node-name').innerText().catch(() => '?'), '|', await page.locator('#setup-progress').innerText().catch(() => '?'));
+    console.error((await page.locator('#view-server-detail, #view-server-neu').first().innerText().catch(() => '')).slice(0, 1500));
     console.error(require('node:fs').readFileSync(path.join(stack.root, 'central.log'), 'utf8').slice(-800));
     await page.screenshot({ path: path.join(stack.root, 'embedding-fail.png') });
     throw e;
@@ -69,7 +75,8 @@ async function embeddingScene(page, stack, model) {
   await page.locator('#setup-start').click();
   const ready = async () => (await flows.fetchModels(stack, stack.key)).models.includes('local-embedding-gguf');
   await waitFor(ready, 'embedding model listed', 120000);
-  const card2 = page.locator('.device-card', { hasText: 'dieser-rechner-embedding' });
+  await flows.goto(page, '#/server');
+  const card2 = flows.serverRow(page, 'dieser-rechner-embedding');
   await waitFor(async () => {
     await page.locator('#refresh-top').click();
     return /Bereit/.test(await card2.innerText());
@@ -97,11 +104,14 @@ async function embeddingScene(page, stack, model) {
   await waitFor(async () => (await chat()).status === 200, 'chat answers next to the companion', 60000);
   console.log(`ok - embedding companion ready, ${vec.length}-dim vector, /api/embed works, chat still answers`);
 
+  await flows.serverTab(page, 'dieser-rechner-embedding', 'modelle');
   page.once('dialog', (d) => d.accept());
-  await card2.locator('button:has-text("Embedding-Modell entfernen")').click();
+  await page.locator('#detail-panel').locator('button:has-text("Embedding-Modell entfernen")').click();
   // /v1/models keeps listing the model of a registered node; what counts is that nobody can reach it any more.
   await waitFor(async () => (await embed()).status !== 200, 'embedding node unreachable', 30000);
-  await page.locator('.device-card', { hasText: 'dieser-rechner-embedding' }).locator('text=/Zugang gesperrt/').waitFor({ timeout: 30000 });
+  await flows.goto(page, '#/server');
+  await page.locator('#revoked-servers').evaluate((e) => (e.open = true));
+  await page.locator('#revoked-servers').locator('tr.server-row[data-id="dieser-rechner-embedding"]').locator('text=/Gesperrt/').waitFor({ timeout: 30000 });
   // the chat engine restarts without the companion
   await waitFor(async () => (await chat()).status === 200, 'chat answers after removal', 90000);
   console.log('ok - companion removed, chat still answers');
@@ -131,7 +141,8 @@ async function main() {
     const downloads = [];
     page.on('download', (d) => downloads.push(d.suggestedFilename()));
     await flows.login(page, stack);
-    await page.locator('#add-server').evaluate((e) => (e.open = true));
+    await flows.goto(page, '#/server/neu');
+    assert.ok(await page.locator('#add-server').evaluate((e) => e.open), 'the wizard page shows the assistant open');
     assert.equal(await page.locator('#connection-kind').inputValue(), 'thishost');
     await page.locator('#server-name').fill('dieser-rechner');
     await click(page, '#server-next');

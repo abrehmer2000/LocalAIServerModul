@@ -13,6 +13,10 @@ KB.register("apitest", (ctx) => {
     byId("test-send").disabled = true;
     byId("test-cancel").disabled = false;
     byId("test-answer").textContent = "";
+    byId("test-answer").hidden = false;
+    byId("test-empty").hidden = true;
+    byId("test-output").classList.add("streaming");
+    byId("test-message").classList.remove("error");
     byId("test-message").textContent = "Anfrage läuft …";
     let timer = setTimeout(() => controller.abort(), 180000);
     let done = false;
@@ -82,6 +86,7 @@ KB.register("apitest", (ctx) => {
               : "Antwort vollständig empfangen.";
       }
     } catch (error) {
+      if (current === S.session) byId("test-message").classList.add("error");
       if (current === S.session)
         byId("test-message").textContent =
           error.name === "AbortError"
@@ -89,6 +94,7 @@ KB.register("apitest", (ctx) => {
             : error.message;
     } finally {
       clearTimeout(timer);
+      byId("test-output").classList.remove("streaming");
       S.inferenceController = null;
       byId("test-send").disabled = false;
       byId("test-cancel").disabled = true;
@@ -110,6 +116,9 @@ KB.register("apitest", (ctx) => {
     if (S.inferenceController) S.inferenceController.abort();
     byId("test-panel").hidden = true;
     byId("test-answer").textContent = "";
+    byId("test-answer").hidden = true;
+    byId("test-empty").hidden = false;
+    byId("test-message").textContent = "";
     byId("test-prompt").value = "";
     byId("test-model").replaceChildren();
   });

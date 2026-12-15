@@ -66,7 +66,7 @@ KB.register("setup", (ctx) => {
         const fit = ref ? (modelFitWarning(p, ref) ? " · zu groß" : " · passt") : "";
         const on = p.alias === chosen;
         b.setAttribute("aria-pressed", String(on));
-        if (on) Object.assign(b.style, { borderColor: "#3f6b3a", background: "#dcebd7", color: "#1f3d1b", fontWeight: "700" });
+        b.classList.toggle("chosen", on);
         b.textContent = describeProfile(p) + fit;
         b.addEventListener("click", () => {
           byId("server-model").value = p.alias;
@@ -269,7 +269,7 @@ KB.register("setup", (ctx) => {
         : report.os
           ? states[report.state] || "Agent verbunden"
           : isThisHost(S.setupNode)
-            ? "Warte auf den Agenten dieses Rechners. Starten Sie ihn auf der Server-Karte."
+            ? "Warte auf den Agenten dieses Rechners. Starten Sie ihn in der Serverliste oder auf der Seite des Servers."
             : "Warte auf den Agenten. Verbindungsdatei auf dem gewünschten Rechner öffnen.";
     const needsApproval = renderLocalOffer(device);
     byId("setup-start").disabled =
@@ -372,9 +372,11 @@ KB.register("setup", (ctx) => {
       byId("setup-test").disabled = false;
     }
   });
+  // The finished server opens on its own page; the wizard is reset for the next one.
   byId("setup-finish").addEventListener("click", () => {
+    const id = S.setupNode;
     byId("add-server").open = false;
-    byId("managed-devices").scrollIntoView({ behavior: "smooth" });
+    ctx.router?.go(id ? "/server/" + encodeURIComponent(id) + "/ueberblick" : "/server");
     S.setupNode = "";
     showServerStep(0);
   });
@@ -389,7 +391,7 @@ KB.register("setup", (ctx) => {
       byId("server-name").value = "server-" + String(number).padStart(2, "0");
     }
     byId("add-server").open = true;
-    byId("add-server").scrollIntoView({ behavior: "smooth" });
+    ctx.router?.go("/server/neu");
   });
   for (const id of [
     "server-name",

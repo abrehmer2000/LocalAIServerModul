@@ -67,6 +67,14 @@ function versionSkew(agent, central) {
   if (!agent) return "Agent-Version unbekannt (älter) – bitte aktualisieren";
   return "Agent-Version " + agent + " ≠ Zentrale " + central + " – bitte aktualisieren";
 }
+// Agent errors that only go away after a settings change (memory, disk, engine, model source). Everything else is
+// transient and is fixed by starting again. Returns the tab (with sub-section) where the fix lives.
+const SETTINGS_ERRORS = [
+  "engine_out_of_memory", "insufficient_memory_slot", "engine_too_old", "disk_full", "local_copy_disk_full",
+  "hash_mismatch", "external_engine_running", "engine_missing", "hub_models_disabled",
+];
+const needsSettings = (code) => SETTINGS_ERRORS.includes(code);
+const errorTab = (code) => (needsSettings(code) ? "betrieb/erweitert" : "betrieb");
 // Model slots 2..3 run on the machine of their main device (device_id); everything else stays its own card.
 function groupDevices(devices) {
   const isSlot = (d) => d.device_id && d.slot >= 2 && (devices || []).some((p) => p.id === d.device_id);

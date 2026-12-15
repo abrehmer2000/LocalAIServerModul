@@ -3,12 +3,16 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width,initial-scale=1" />
-    <title>KI-Basis · Lokale KI</title>
+    <title>Anmelden · KI-Basis</title>
     <link rel="stylesheet" href="/style.css" />
     <script src="/app.js" defer></script>
+    <script src="/ui/router.js" defer></script>
+    <script src="/ui/shell.js" defer></script>
     <script src="/ui/scaling.js" defer></script>
+    <script src="/ui/overview.js" defer></script>
     <script src="/ui/hub.js" defer></script>
     <script src="/ui/nodes.js" defer></script>
+    <script src="/ui/server-detail.js" defer></script>
     <script src="/ui/setup.js" defer></script>
     <script src="/ui/audit.js" defer></script>
     <script src="/ui/backup.js" defer></script>
@@ -18,180 +22,223 @@
     <script src="/ui/update.js" defer></script>
     <script src="/ui/clients.js" defer></script>
   </head>
-  <body>
-    <header>
-      <a class="brand" href="/" aria-label="KI-Basis Startseite"
-        ><span class="mark">K</span> KI-Basis</a
-      ><span class="local"><span class="dot"></span> Eigene Infrastruktur</span>
-    </header>
-    <main>
-      <nav
-        id="dashboard-nav"
-        class="dashboard-nav"
-        aria-label="Verwaltung"
-        hidden
-      >
-        <div>
-          <strong>Ihre KI-Zentrale</strong><span id="signed-in-as"></span>
-        </div>
-        <div class="actions">
-          <button type="button" id="new-server">+ Server hinzufügen</button
-          ><a href="#managed-devices">Server</a
-          ><button type="button" class="secondary" id="refresh-top">
-            Aktualisieren</button
-          ><a href="#test-panel">API testen</a
-          ><a href="#backup-panel">Sicherung</a><a href="#audit-panel">Audit</a
-          ><button type="button" class="secondary" id="disconnect-top">
-            Abmelden
-          </button>
-        </div>
-        <p id="dashboard-message" role="status" aria-live="polite"></p>
-      </nav>
-      <div class="eyebrow">IHR LOKALES KI-BACKEND</div>
-      <div class="intro">
-        <div>
-          <h1>Ein Zugang.<br />Mehr Möglichkeiten.</h1>
-          <p>
-            Modelle auf Ihren Servern. Eine gemeinsame API.<br />Nachvollziehbar,
-            erweiterbar und unter Ihrer Kontrolle.
-          </p>
-        </div>
-        <div
-          class="topology"
-          aria-label="Anwendungen verbinden sich über das Gateway mit Modellservern"
+  <body class="is-login">
+    <!-- Anmeldeseite: sichtbar, solange keine Verbindung besteht -->
+    <main id="login-page" class="login" aria-labelledby="login-title">
+      <div class="login-card">
+        <a class="brand" href="#/uebersicht" aria-label="KI-Basis"
+          ><span class="mark" aria-hidden="true">K</span
+          ><span class="brand-name">KI-Basis</span></a
         >
-          <div>Anwendungen</div>
-          <span>↓</span>
-          <div class="gateway-node">KI-Basis Gateway</div>
-          <span>↓</span>
-          <div class="replicas">
-            <span>CPU</span><span>GPU</span><span>Weitere Knoten</span>
-          </div>
-        </div>
-      </div>
-      <section class="metrics" aria-label="Systemübersicht">
-        <article>
-          <div class="label">Gateway</div>
-          <div class="metric" id="gateway-status">Wird geprüft …</div>
-          <p id="gateway-note">Verbindung zum API-Prozess</p>
-        </article>
-        <article>
-          <div class="label">Bereite Agenten</div>
-          <div class="metric" id="ready-count">—</div>
-          <p id="node-note">Zugang erforderlich</p>
-        </article>
-        <article>
-          <div class="label">Gelistete Modelle</div>
-          <div class="metric" id="model-count">—</div>
-          <p>Konfiguration, keine Qualitätsaussage</p>
-        </article>
-      </section>
-      <div class="columns">
-        <section class="panel">
-          <div class="panel-heading">
-            <h2>Mit dem Gateway verbinden</h2>
-            <span class="badge">API-Zugang</span>
-          </div>
-          <p class="muted">
-            Der API-Key wird für Statusabfragen benötigt, eine Benutzer-ID ist
-            optional. Der Key bleibt nur in diesem Tab (nicht auf der
-            Festplatte) und geht beim Schließen des Tabs verloren.
-          </p>
-          <form id="connect-form">
-            <label for="api-key">API-Key</label
-            ><input
-              id="api-key"
-              type="password"
-              autocomplete="off"
-              placeholder="kb_…"
-              required
-            /><label for="user-id">Benutzer-ID (optional)</label
-            ><input
-              id="user-id"
-              autocomplete="off"
-              placeholder="z. B. admin-01"
-              pattern="[a-zA-Z0-9][a-zA-Z0-9._:\-]{0,127}"
-            />
-            <label class="check"
-              ><input type="checkbox" id="remember-key" checked /> In diesem
-              Tab merken (Reload bleibt angemeldet)</label
-            >
-            <div class="actions">
-              <button type="submit" id="connect-button">
-                Status laden <span>↗</span></button
-              ><button type="button" class="secondary" id="disconnect">
-                Trennen
-              </button>
-            </div>
-          </form>
-          <p id="admin-access-note" class="muted"></p>
-          <p id="connection-message" role="status" aria-live="polite">
-            Noch nicht verbunden.
-          </p>
-        </section>
-        <section class="panel model-panel">
-          <div class="panel-heading">
-            <h2>Ihr Standardmodell</h2>
-            <span class="badge purple">Standardprofil</span>
-          </div>
-          <div class="model-icon">K</div>
-          <h3>Empfehlung abhängig von der Hardware</h3>
-          <p class="muted">Das Modell wird bei der Einrichtung gewählt.</p>
-          <p class="model-note">
-            Ein Modell ist erst verfügbar, wenn es heruntergeladen und auf
-            einem bereiten Knoten gestartet wurde.
-          </p>
-          <a
-            href="https://huggingface.co/models?library=gguf"
-            target="_blank"
-            rel="noopener noreferrer"
-            >Modellkatalog (Hugging Face) ↗</a
+        <h1 id="login-title">Ihre KI-Zentrale.</h1>
+        <p class="lead">Modelle auf Ihren eigenen Servern.</p>
+        <form id="connect-form">
+          <label for="api-key">API-Schlüssel</label>
+          <input
+            id="api-key"
+            type="password"
+            autocomplete="off"
+            placeholder="kb_…"
+            required
+          />
+          <label for="user-id">Benutzer-ID <span class="opt">(optional)</span></label>
+          <input
+            id="user-id"
+            autocomplete="off"
+            placeholder="z. B. admin-01"
+            pattern="[a-zA-Z0-9][a-zA-Z0-9._:\-]{0,127}"
+          />
+          <label class="check-label"
+            ><input type="checkbox" id="remember-key" checked /> Im Tab merken,
+            damit ein Neuladen angemeldet bleibt</label
           >
-        </section>
+          <button type="submit" id="connect-button" class="primary">Anmelden</button>
+          <p id="connection-message" class="form-message" role="status" aria-live="polite"></p>
+        </form>
+        <p class="login-foot">
+          Der Schlüssel bleibt nur in diesem Tab und nie auf der Festplatte.
+        </p>
+        <p class="login-gateway" id="login-gateway"><span class="dot" id="login-gateway-dot"></span><span id="login-gateway-text">Gateway wird geprüft …</span></p>
+        <button type="button" id="disconnect" class="link-button" hidden>Trennen</button>
       </div>
-      <section class="panel" id="scaling-panel" hidden>
-        <div class="panel-heading"><h2>Auslastung</h2></div>
-        <div id="scaling" aria-live="polite"></div>
-      </section>
-      <section class="panel nodes-panel" id="nodes-summary">
-        <div class="panel-heading">
-          <h2>Modellserver</h2>
-          <button type="button" class="secondary" id="refresh" disabled>
-            Aktualisieren ↻
+    </main>
+
+    <!-- App-Rahmen: Seitenleiste, Kopfzeile, eine Ansicht pro Adresse -->
+    <div id="app" class="app" hidden>
+      <aside class="sidebar" id="sidebar">
+        <div class="side-head">
+          <a class="brand" href="#/uebersicht" aria-label="KI-Basis, zur Übersicht"
+            ><span class="mark" aria-hidden="true">K</span
+            ><span class="brand-text"
+              ><span class="brand-name">KI-Basis</span
+              ><span class="brand-sub">Zentrale</span></span
+            ></a
+          >
+          <button
+            type="button"
+            id="menu-button"
+            class="menu-button"
+            aria-expanded="false"
+            aria-controls="side-sheet"
+          >
+            <span class="menu-icon" aria-hidden="true"></span>
+            <span class="sr-only">Menü</span>
           </button>
         </div>
-        <div id="nodes" class="empty">
-          Verbinden Sie sich mit dem Gateway, um die registrierten Knoten zu sehen.
+        <div class="side-sheet" id="side-sheet">
+          <nav id="main-nav" class="main-nav" aria-label="Hauptnavigation">
+            <a href="#/uebersicht" data-nav="uebersicht">Übersicht</a>
+            <a href="#/server" data-nav="server" data-admin
+              >Server &amp; Modelle<span
+                class="nav-count"
+                id="nav-count-server"
+                hidden
+              ></span
+            ></a>
+            <a href="#/zugang" data-nav="zugang">Zugang &amp; Anwendungen</a>
+            <a href="#/netzwerk" data-nav="netzwerk" data-admin>Netzwerk</a>
+            <a href="#/system" data-nav="system" data-admin
+              >System<span
+                class="nav-dot"
+                id="nav-dot-system"
+                hidden
+                title="Ein Update ist verfügbar"
+                ><span class="sr-only">Update verfügbar</span></span
+            ></a>
+          </nav>
+          <div class="side-user">
+            <span class="side-user-label">Angemeldet als</span>
+            <span class="side-user-id" id="signed-in-as"></span>
+            <button type="button" id="disconnect-top" class="side-logout">Abmelden</button>
+          </div>
         </div>
-      </section>
-      <section class="panel" id="update-panel" hidden></section>
-      <section class="panel" id="admin-tools" hidden>
-        <div class="panel-heading">
-          <h2>Server und Modelle verwalten</h2>
-          <span class="badge">Administration</span>
+      </aside>
+
+      <div class="main-col">
+        <header class="topbar">
+          <h1 id="page-title" tabindex="-1">Übersicht</h1>
+          <p id="dashboard-message" class="topbar-message" role="status" aria-live="polite"></p>
+          <div class="heartbeat" id="heartbeat" data-state="idle" title="Jede Aktualisierung wird im Audit-Protokoll erfasst.">
+            <span class="beat-dot" aria-hidden="true"></span>
+            <span id="heartbeat-text">Verbinde …</span>
+          </div>
+          <button type="button" id="refresh-top" class="icon-button" aria-label="Jetzt aktualisieren" title="Jetzt aktualisieren">
+            <svg viewBox="0 0 20 20" width="18" height="18" aria-hidden="true" focusable="false">
+              <path d="M16 10a6 6 0 1 1-1.9-4.4M16 3.5v3.3h-3.3" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" />
+            </svg>
+          </button>
+        </header>
+        <div class="offline-band" id="offline-band" role="alert" hidden>
+          <span>Das Gateway ist nicht erreichbar. Die angezeigten Daten sind nicht aktuell.</span>
+          <button type="button" id="offline-retry" class="secondary">Erneut versuchen</button>
         </div>
-        <p class="muted">
-          Weitere Rechner verbinden sich ausgehend mit dieser Zentrale.
-          Cloud-Instanzen und eigene Rechner werden auf dieselbe Weise
-          aufgenommen.
-        </p>
-        <details id="add-server" class="setup-wizard">
-          <summary>+ Server hinzufügen</summary>
-          <p>
-            Cloud oder eigener Server: Jeder Rechner durchläuft dieselbe
-            Einrichtung.
-          </p>
-          <ol
-            class="steps"
-            id="server-steps"
-            aria-label="Fortschritt der Servereinrichtung"
-          >
-            <li>1 · Verbindung</li>
-            <li>2 · Modell</li>
-            <li>3 · Anmeldung</li>
-            <li>4 · Einrichtung</li>
-            <li>5 · Test</li>
-          </ol>
+
+        <main id="content" class="content">
+          <!-- Übersicht -->
+          <section id="view-uebersicht" class="view" data-view="uebersicht" aria-labelledby="page-title">
+            <div class="status-strip" aria-label="Systemstatus">
+              <div class="strip-cell">
+                <div class="label">Gateway</div>
+                <div class="metric" id="gateway-status">Wird geprüft …</div>
+                <p class="strip-note" id="gateway-note">Verbindung zum API-Prozess</p>
+              </div>
+              <div class="strip-cell">
+                <div class="label">Server bereit</div>
+                <div class="metric" id="ready-count">—</div>
+                <p class="strip-note" id="node-note">Zugang erforderlich</p>
+              </div>
+              <div class="strip-cell">
+                <div class="label">Modelle</div>
+                <div class="metric" id="model-count">—</div>
+                <p class="strip-note">Auf Servern eingerichtet</p>
+              </div>
+              <div class="strip-cell">
+                <div class="label">Anfragen jetzt</div>
+                <div class="metric" id="load-now">—</div>
+                <p class="strip-note" id="load-note">Aktiv · wartend</p>
+              </div>
+            </div>
+            <p id="admin-access-note" class="admin-line"></p>
+            <div class="ov-grid" id="ov-grid">
+              <div class="ov-main">
+                <section class="card" id="first-steps" aria-labelledby="first-steps-title" hidden>
+                  <h2 id="first-steps-title">Erste Schritte</h2>
+                  <p class="section-lead">In drei Schritten zur ersten Antwort.</p>
+                  <ol class="todo" id="first-steps-list"></ol>
+                </section>
+                <section class="card" id="attention" aria-labelledby="attention-title">
+                  <h2 id="attention-title">Braucht Aufmerksamkeit</h2>
+                  <ul class="attention-list" id="attention-list"></ul>
+                  <p class="all-clear" id="attention-clear" hidden></p>
+                </section>
+                <section class="card" id="scaling-panel" aria-labelledby="scaling-title" hidden>
+                  <h2 id="scaling-title">Modelle im Betrieb</h2>
+                  <div id="scaling" aria-live="polite"></div>
+                </section>
+              </div>
+              <aside class="ov-side" id="quick-access" aria-labelledby="quick-title">
+                <section class="card">
+                  <h2 id="quick-title">Schnellzugriff</h2>
+                  <ul class="quick-list">
+                    <li data-admin><a href="#/server/neu">Server hinzufügen</a></li>
+                    <li><a href="#/zugang/anwendungen">Anwendung verbinden</a></li>
+                    <li><a href="#/zugang/testen">API testen</a></li>
+                  </ul>
+                </section>
+              </aside>
+            </div>
+          </section>
+
+          <!-- Server & Modelle: eine Tabelle, ein Server pro Zeile -->
+          <section id="view-server" class="view" data-view="server" aria-labelledby="page-title" hidden>
+            <div class="view-head">
+              <p class="section-lead">Ihre Modellserver und was auf ihnen läuft.</p>
+              <div class="view-actions">
+                <button type="button" class="primary" id="new-server">Server hinzufügen</button>
+              </div>
+            </div>
+            <section id="admin-tools" class="server-list" aria-label="Modellserver" hidden>
+              <div id="managed-devices" class="empty">Server werden geladen …</div>
+              <details id="revoked-servers" class="revoked-servers" hidden>
+                <summary id="revoked-summary">Gesperrte Server</summary>
+                <div id="revoked-body"></div>
+              </details>
+            </section>
+          </section>
+
+          <!-- Serverdetail: Kopf, Reiter (route-gesteuert), Inhalt -->
+          <section id="view-server-detail" class="view" data-view="server-detail" aria-labelledby="page-title" hidden>
+            <p class="crumb"><a href="#/server">&larr; Server &amp; Modelle</a></p>
+            <div id="detail-head"></div>
+            <nav class="tabs" id="detail-tabs" role="tablist" aria-label="Serverdetails">
+              <a href="#" role="tab" id="tab-ueberblick" data-tab="ueberblick" aria-controls="detail-panel">Überblick</a>
+              <a href="#" role="tab" id="tab-betrieb" data-tab="betrieb" aria-controls="detail-panel">Betrieb</a>
+              <a href="#" role="tab" id="tab-modelle" data-tab="modelle" aria-controls="detail-panel">Modelle</a>
+              <a href="#" role="tab" id="tab-einstellungen" data-tab="einstellungen" aria-controls="detail-panel">Einstellungen</a>
+            </nav>
+            <div id="detail-panel" class="detail-panel" role="tabpanel"></div>
+            <dialog id="model-dialog" class="dialog-wide" aria-labelledby="model-dialog-title">
+              <div class="dialog-head">
+                <h2 id="model-dialog-title">Modell hinzufügen</h2>
+                <button type="button" class="icon-button" id="model-dialog-close" aria-label="Dialog schließen">&times;</button>
+              </div>
+              <div id="model-dialog-body"></div>
+            </dialog>
+          </section>
+
+          <!-- Server hinzufügen: fokussierte Seite -->
+          <section id="view-server-neu" class="view view-narrow" data-view="server-neu" aria-labelledby="page-title" hidden>
+            <p class="crumb"><a href="#/server">&larr; Server &amp; Modelle</a></p>
+            <div class="panel wizard-page">
+              <details id="add-server" class="setup-wizard">
+                <summary>Server hinzufügen</summary>
+                <ol class="steps" id="server-steps" aria-label="Fortschritt der Servereinrichtung">
+                  <li><span>Verbindung</span></li>
+                  <li><span>Modell</span></li>
+                  <li><span>Anmeldung</span></li>
+                  <li><span>Einrichtung</span></li>
+                  <li><span>Test</span></li>
+                </ol>
           <form id="enroll-server">
             <section data-server-step="0">
               <h3>Welchen Rechner möchten Sie verbinden?</h3>
@@ -271,7 +318,7 @@
               <p id="capacity-hint" class="muted">
                 Automatisch (Hardware): Der Wert startet bei 1 und wird nach der
                 Hardwaremeldung des Servers vorgeschlagen; er lässt sich später
-                in der Serverkarte ändern.
+                unter „Einstellungen“ des Servers ändern.
               </p>
               <div id="model-catalog" aria-label="Modellkatalog"></div>
               <div id="model-hub"></div>
@@ -310,7 +357,7 @@
               <a id="bundle-download" hidden download="connection.json"
                 >Verbindungsdatei herunterladen</a
               >
-              <p id="enroll-file-note">
+              <p id="enroll-file-note" class="muted">
                 Die Datei ist zehn Minuten gültig und enthält einen
                 vertraulichen Anmeldecode. Bei Ablauf hier eine neue Datei
                 erstellen.
@@ -351,103 +398,32 @@
               <button type="button" id="setup-finish" hidden>Zum Server</button>
             </section>
             <div class="wizard-nav">
-              <button type="button" class="secondary" id="server-back" hidden>
-                Zurück</button
-              ><button type="button" id="server-next">
-                Weiter zur Modellauswahl
-              </button>
+              <a class="cancel-link" href="#/server">Abbrechen</a>
+              <div class="wizard-nav-main">
+                <button type="button" class="secondary" id="server-back" hidden>Zurück</button>
+                <button type="button" id="server-next">Weiter zur Modellauswahl</button>
+              </div>
             </div>
           </form>
-        </details>
-        <div id="managed-devices" class="empty">
-          Noch keine verwalteten Server.
-        </div>
-        <p id="admin-message" role="status" aria-live="polite"></p>
-      </section>
-      <section class="panel" id="backup-panel" hidden>
-        <h2>Sichern und später fortsetzen</h2>
-        <p>
-          Vor dem Abschalten kurzlebiger Cloud-Server die Zentrale und jeden
-          Agenten sichern. Die Archive enthalten vertrauliche Schlüssel.
-          Modelldateien werden nicht mitgesichert.
-        </p>
-        <button type="button" id="backup-central">Zentrale sichern</button>
-        <p id="backup-central-result" role="status"></p>
-        <details>
-          <summary>Was wird gesichert?</summary>
-          <p>
-            Konfiguration, Zertifikate und eine konsistente Datenbankkopie mit
-            Audit-Verlauf. Die Agent-Identität wird im jeweiligen
-            Agent-Assistenten gesichert. Das Abschalten erfolgt beim Anbieter;
-            mögliche Speicherkosten dort prüfen.
-          </p>
-        </details>
-      </section>
-      <section class="panel" id="audit-panel" hidden>
-        <div class="panel-heading">
-          <h2>Audit-Trail</h2>
-          <button type="button" id="load-audit" class="secondary">
-            Letzte Einträge laden
-          </button>
-        </div>
-        <p class="muted">
-          Metadaten zu Anfragen und Verwaltungsaktionen. Keine Prompts oder
-          Modellantworten. Die letzten 100 Einträge werden angezeigt.
-        </p>
-        <div class="table-scroll">
-          <table>
-            <thead>
-              <tr>
-                <th>Zeit</th>
-                <th>Ereignis</th>
-                <th>Benutzer / Akteur</th>
-                <th>Server</th>
-                <th>Ergebnis</th>
-              </tr>
-            </thead>
-            <tbody id="audit-rows"></tbody>
-          </table>
-        </div>
-      </section>
-      <section class="panel" id="test-panel" hidden>
-        <h2>API ausprobieren</h2>
-        <p class="muted">
-          Die Anfrage verwendet Ihren verbundenen API-Zugang und Ihre
-          Benutzer-ID. Im Audit werden ausschließlich Metadaten gespeichert.
-        </p>
-        <form id="test-form">
-          <label for="test-model">Modell</label
-          ><select id="test-model"></select
-          ><label for="test-prompt">Nachricht</label
-          ><input
-            id="test-prompt"
-            placeholder="Was ist eine API?"
-            maxlength="4000"
-            required
-          />
-          <div class="actions">
-            <button type="submit" id="test-send">Antwort streamen</button
-            ><button type="button" class="secondary" id="test-cancel" disabled>
-              Abbrechen
-            </button>
-          </div>
-        </form>
-        <p id="test-message" role="status"></p>
-        <pre id="test-answer"></pre>
-      </section>
-      <section class="panel" id="keys-panel" hidden></section>
-      <section class="panel" id="network-panel" hidden></section>
-      <section class="panel" id="clients-panel" hidden></section>
-      <section class="api-section">
-        <div>
-          <div class="eyebrow">API ZUERST</div>
-          <h2>Bereit für Ihre Anwendung.</h2>
-          <p>
-            OpenAI-kompatible Chat-Completions mit Streaming.<br />Ein Modell
-            pro Server, zusätzliche Kapazität durch weitere Knoten.
-          </p>
-        </div>
-        <pre><code>POST /v1/chat/completions
+              </details>
+            </div>
+          </section>
+
+          <!-- Zugang & Anwendungen -->
+          <section id="view-zugang" class="view" data-view="zugang" aria-labelledby="page-title" hidden>
+            <nav class="tabs" id="zugang-tabs" aria-label="Zugang">
+              <a href="#/zugang/schluessel" data-tab="schluessel" data-admin>Schlüssel</a>
+              <a href="#/zugang/anwendungen" data-tab="anwendungen">Anwendungen</a>
+              <a href="#/zugang/testen" data-tab="testen">Testen</a>
+            </nav>
+            <div class="tab-panel" data-tab-panel="schluessel">
+              <section class="panel" id="keys-panel" hidden></section>
+            </div>
+            <div class="tab-panel" data-tab-panel="anwendungen" hidden>
+              <section class="panel" id="clients-panel" hidden></section>
+              <details class="advanced api-example" id="api-example">
+                <summary>API-Beispiel</summary>
+                <pre class="code"><code>POST /v1/chat/completions
 Authorization: Bearer &lt;API-Key&gt;
 
 {
@@ -455,14 +431,101 @@ Authorization: Bearer &lt;API-Key&gt;
   "messages": [{"role": "user", "content": "Hallo"}],
   "stream": true
 }</code></pre>
-      </section>
-      <footer>
-        <span>KI-Basis · Lokaler Betrieb</span
-        ><span
-          >Audit mit Metadaten · Keine Usecase-Bewertung · Keine
-          Lizenzprüfung</span
-        >
-      </footer>
-    </main>
+              </details>
+            </div>
+            <div class="tab-panel" data-tab-panel="testen" hidden>
+<section class="panel" id="test-panel" hidden>
+                <h2>API ausprobieren</h2>
+                <p class="section-lead">
+                  Die Anfrage nutzt Ihren Zugang und Ihre Benutzer-ID. Im Audit werden nur Metadaten gespeichert.
+                </p>
+                <form id="test-form" class="test-form">
+                  <div class="test-fields">
+                    <div class="field">
+                      <label for="test-model">Modell</label>
+                      <select id="test-model"></select>
+                    </div>
+                    <div class="field test-prompt-field">
+                      <label for="test-prompt">Nachricht</label>
+                      <input id="test-prompt" placeholder="Was ist eine API?" maxlength="4000" required />
+                    </div>
+                  </div>
+                  <div class="actions">
+                    <button type="submit" class="primary" id="test-send">Senden</button>
+                    <button type="button" class="secondary" id="test-cancel" disabled>Abbrechen</button>
+                    <span id="test-message" class="inline-note" role="status"></span>
+                  </div>
+                </form>
+                <div class="output-box" id="test-output">
+                  <p class="output-empty" id="test-empty">Die Antwort erscheint hier, sobald sie eintrifft.</p>
+                  <pre id="test-answer" aria-live="polite" hidden></pre>
+                </div>
+              </section>
+            </div>
+          </section>
+
+          <!-- Netzwerk -->
+          <section id="view-netzwerk" class="view" data-view="netzwerk" aria-labelledby="page-title" hidden>
+            <div id="network-panel" class="stack" hidden></div>
+          </section>
+
+          <!-- System -->
+          <section id="view-system" class="view" data-view="system" aria-labelledby="page-title" hidden>
+            <section class="panel" id="update-panel" hidden></section>
+<section class="panel" id="backup-panel" hidden>
+              <h2>Sicherung</h2>
+              <p class="section-lead">
+                Sichern Sie Zentrale und Agenten, bevor Sie kurzlebige Cloud-Server abschalten. Die Archive enthalten vertrauliche Schlüssel.
+              </p>
+              <div class="actions backup-actions">
+                <button type="button" class="secondary" id="backup-central">Zentrale sichern</button>
+                <span id="backup-central-result" class="inline-note" role="status"></span>
+              </div>
+              <details class="advanced">
+                <summary>Was wird gesichert?</summary>
+                <p>
+                  Konfiguration, Zertifikate und eine konsistente Datenbankkopie mit Audit-Verlauf. Modelldateien werden nicht
+                  mitgesichert. Die Agent-Identität sichern Sie im jeweiligen Agent-Assistenten. Das Abschalten erfolgt beim
+                  Anbieter; mögliche Speicherkosten dort prüfen.
+                </p>
+              </details>
+            </section>
+            <section class="panel" id="audit-panel" hidden>
+              <div class="panel-heading">
+                <h2>Audit-Protokoll</h2>
+                <button type="button" id="load-audit" class="secondary">Neu laden</button>
+              </div>
+              <p class="section-lead">
+                Metadaten zu Anfragen und Verwaltungsaktionen, keine Prompts oder Antworten. Die letzten 100 Einträge.
+              </p>
+              <div class="toolbar">
+                <input id="audit-filter" type="search" placeholder="Ereignis, Benutzer oder Server suchen" aria-label="Einträge filtern" />
+                <select id="audit-result" aria-label="Nach Ergebnis filtern">
+                  <option value="all">Alle Ergebnisse</option>
+                  <option value="ok">Erfolgreich</option>
+                  <option value="fail">Fehlgeschlagen</option>
+                </select>
+                <span class="inline-note" id="audit-count" role="status"></span>
+              </div>
+              <div class="table-scroll">
+                <table class="audit-table">
+                  <thead>
+                    <tr>
+                      <th>Zeit</th>
+                      <th>Ereignis</th>
+                      <th>Benutzer / Akteur</th>
+                      <th>Server</th>
+                      <th>Ergebnis</th>
+                    </tr>
+                  </thead>
+                  <tbody id="audit-rows"></tbody>
+                </table>
+              </div>
+              <p class="empty" id="audit-empty" hidden></p>
+            </section>
+          </section>
+        </main>
+      </div>
+    </div>
   </body>
 </html>

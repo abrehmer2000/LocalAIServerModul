@@ -70,9 +70,12 @@ KB.register("clients", (ctx) => {
     Object.assign(node, attrs);
     return node;
   };
-  const field = (label, control) => {
-    const wrap = el("label", label + " ");
-    wrap.append(control);
+  const field = (label, control, hint) => {
+    const wrap = el("div", "", { className: "field" });
+    const labelEl = el("label", label);
+    labelEl.append(control);
+    wrap.append(labelEl);
+    if (hint) wrap.append(el("span", hint, { className: "field-hint" }));
     return wrap;
   };
   let key = "";
@@ -89,33 +92,39 @@ KB.register("clients", (ctx) => {
   }
   const model = el("select", "", { id: "cl-model" });
   const small = el("select", "", { id: "cl-small" });
-  const keyInput = el("input", "", { id: "cl-key", type: "password", placeholder: "vorhandenen Schlüssel einfügen" });
-  const owner = el("input", "", { id: "cl-owner", maxLength: 128, placeholder: "Besitzer, z. B. anna" });
+  const keyInput = el("input", "", { id: "cl-key", type: "password", placeholder: "kb_…", autocomplete: "off" });
+  const owner = el("input", "", { id: "cl-owner", maxLength: 128, placeholder: "z. B. anna", autocomplete: "off" });
   const create = el("button", "Neuen Schlüssel erstellen", { type: "button", className: "secondary" });
-  const caPath = el("input", "", { id: "cl-ca", placeholder: "Pfad der CA-Datei, z. B. ~/ki-basis-ca.pem" });
+  const caPath = el("input", "", { id: "cl-ca", placeholder: "~/ki-basis-ca.pem" });
   const testBtn = el("button", "Verbindung testen", { type: "button", className: "secondary", id: "cl-test" });
-  const testNote = el("p", "", { id: "cl-test-note", role: "status" });
+  const testNote = el("span", "", { id: "cl-test-note", className: "inline-note", role: "status" });
   let baseDirty = false;
   let readyModels = new Set();
   let privateCA = false;
   const caBtn = el("button", "CA herunterladen", { type: "button", className: "secondary", hidden: true });
-  const note = el("p", "", { id: "cl-note", role: "status" });
-  const hint = el("p", "", { id: "cl-hint", className: "muted" });
-  const caNote = el("p", "", { id: "cl-ca-note", className: "muted" });
-  const out = el("div", "", { id: "cl-out" });
+  const note = el("p", "", { id: "cl-note", className: "inline-note", role: "status" });
+  const hint = el("p", "", { id: "cl-hint", className: "alert warn", hidden: true });
+  const caNote = el("p", "", { id: "cl-ca-note", className: "inline-note" });
+  const caLine = el("p", "", { className: "inline-note", hidden: true });
+  const summaryNote = el("span", "", { className: "summary-note mono" });
+  const out = el("div", "", { id: "cl-out", className: "code-stack" });
   function block(title, text) {
     const pre = el("pre", text);
-    const copy = el("button", "Kopieren", { type: "button", className: "secondary" });
+    const copy = el("button", "Kopieren", { type: "button", className: "secondary small" });
+    copy.setAttribute("aria-label", title + " kopieren");
     copy.addEventListener("click", () => {
       navigator.clipboard?.writeText(text).then(
         () => (copy.textContent = "Kopiert"),
         () => (copy.textContent = "Kopieren nicht möglich"),
       );
     });
-    const wrap = el("div");
-    wrap.append(el("h3", title), pre, copy);
+    const head = el("div", "", { className: "codeblock-head" });
+    head.append(el("h3", title, { className: "mono" }), copy);
+    const wrap = el("div", "", { className: "codeblock" });
+    wrap.append(head, pre);
     return wrap;
   }
+  const stepNumbers = [];
   function render() {
     const opts = {
       baseURL: base.value,
@@ -125,11 +134,20 @@ KB.register("clients", (ctx) => {
       caPath: caPath.value.trim() || (privateCA ? "~/ki-basis-ca.pem" : ""),
     };
     out.replaceChildren();
-    hint.textContent =
-      model.value && ready.has(model.value) && !ready.get(model.value)
-        ? "Für Claude Code ist ein Server mit mindestens 32k Kontext pro Slot nötig; für dieses Modell ist keiner bereit."
-        : "";
-    if (!opts.model) return;
+    const needs32k = tool.value === "claude" && model.value && ready.has(model.value) && !ready.get(model.value);
+    hint.textContent = needs32k
+      ? "Für Claude Code ist ein Server mit mindestens 32k Kontext pro Slot nötig; für dieses Modell ist keiner bereit."
+      : "";
+    hint.hidden = !needs32k;
+    os.closest(".field").hidden = tool.value !== "claude";
+    summaryNote.textContent = [trimBase(base.value), model.value].filter(Boolean).join(" · ");
+    caLine.hidden = !privateCA;
+    caLine.textContent = privateCA ? "Privates Zertifikat: Die CA-Datei laden Sie unter „Anpassen“ herunter." : "";
+    stepNumbers[1]?.classList.toggle("done", Boolean(key || keyInput.value));
+    if (!opts.model) {
+      out.append(el("p", "Sobald ein Modell eingerichtet ist, erscheinen hier die fertigen Einstellungen.", { className: "empty" }));
+      return;
+    }
     if (tool.value === "claude") {
       const s = claudeCodeSnippet(opts);
       out.append(block("~/.claude/settings.json", s.settings));
@@ -141,6 +159,7 @@ KB.register("clients", (ctx) => {
   }
   async function createKey() {
     create.disabled = true;
+    note.classList.remove("error");
     try {
       const response = await fetch("/admin/keys", {
         method: "POST",
@@ -152,9 +171,11 @@ KB.register("clients", (ctx) => {
       const data = await response.json();
       if (!response.ok) throw Error("Schlüssel konnte nicht erstellt werden (Besitzer: Buchstaben, Ziffern, . _ : -).");
       key = data.key;
-      note.textContent = "Neuer Schlüssel " + data.id + " – nur in diesem Snippet sichtbar, jetzt speichern.";
+      keyInput.value = "";
+      note.textContent = "Neuer Schlüssel " + data.id + " ist in den Einstellungen unten eingetragen. Er wird nur hier angezeigt: jetzt speichern.";
       render();
     } catch (error) {
+      note.classList.add("error");
       note.textContent = error.message;
     } finally {
       create.disabled = false;
@@ -179,8 +200,10 @@ KB.register("clients", (ctx) => {
   // The browser may only call its own origin (CSP), so the dashboard backend relays the probe to the gateway.
   async function testConnection() {
     const apiKey = key || keyInput.value;
+    testNote.classList.remove("error", "ok");
     if (!apiKey || !model.value) {
-      testNote.textContent = "Bitte zuerst Schlüssel und Modell wählen.";
+      testNote.classList.add("error");
+      testNote.textContent = "Bitte zuerst in Schritt 2 einen Schlüssel eintragen oder erstellen.";
       return;
     }
     testBtn.disabled = true;
@@ -193,8 +216,10 @@ KB.register("clients", (ctx) => {
         cache: "no-store",
         signal: AbortSignal.timeout(30000),
       });
+      testNote.classList.add(r.ok ? "ok" : "error");
       testNote.textContent = r.ok ? "Verbindung ok (HTTP " + r.status + ")." : "Die Zentrale antwortet mit HTTP " + r.status + ".";
     } catch {
+      testNote.classList.add("error");
       testNote.textContent = "Die Zentrale ist nicht erreichbar.";
     } finally {
       testBtn.disabled = false;
@@ -228,28 +253,52 @@ KB.register("clients", (ctx) => {
   for (const c of [base, tool, os, model, small, keyInput, caPath]) c.addEventListener("input", render);
   keyInput.addEventListener("input", () => (key = ""));
   const row = (...children) => {
-    const d = el("div", "", { className: "actions" });
+    const d = el("div", "", { className: "inline-form" });
     d.append(...children);
     return d;
   };
-  const heading = el("div", "", { className: "panel-heading" });
-  heading.append(el("h2", "Clients verbinden"));
-  panel.append(
-    heading,
-    el("p", "Fertige Einstellungen für Claude Code und andere Werkzeuge. Der Schlüssel bleibt im Browser und geht nur an die Zentrale.", {
-      className: "muted",
-    }),
-    row(field("Werkzeug", tool), field("System", os)),
-    row(field("Adresse der Zentrale", base)),
-    row(field("Modell", model), field("Kleines Modell", small)),
-    row(field("Schlüssel", keyInput), field("Besitzer", owner), create),
+  // Numbered step: the number turns into a green mark once the step has what it needs.
+  function step(number, title, ...content) {
+    const li = el("li", "", { className: "connect-step" });
+    const mark = el("span", String(number), { className: "todo-mark" });
+    mark.setAttribute("aria-hidden", "true");
+    stepNumbers[number] = mark;
+    const body = el("div", "", { className: "connect-body" });
+    body.append(el("h3", title), ...content);
+    li.append(mark, body);
+    return li;
+  }
+  const customize = el("details", "", { className: "advanced", id: "cl-custom" });
+  const customizeSummary = el("summary", "Anpassen");
+  customizeSummary.append(summaryNote);
+  customize.append(
+    customizeSummary,
+    row(field("Adresse der Zentrale", base, "Unter dieser Adresse erreichen die Anwendungen die Zentrale.")),
+    row(field("Modell", model), field("Kleines Modell", small, "Für kurze Hilfsanfragen.")),
     row(field("CA-Datei (nur bei privatem Zertifikat)", caPath), caBtn),
     caNote,
-    row(testBtn),
-    testNote,
-    note,
-    hint,
-    out,
+  );
+  const testRow = el("div", "", { className: "test-row" });
+  testRow.append(testBtn, testNote);
+  const steps = el("ol", "", { className: "connect-steps" });
+  const osField = field("System", os);
+  steps.append(
+    step(1, "Werkzeug und System wählen", row(field("Werkzeug", tool), osField)),
+    step(
+      2,
+      "Schlüssel eintragen",
+      row(field("Vorhandenen Schlüssel einfügen", keyInput)),
+      el("p", "oder neu erstellen", { className: "or-line" }),
+      row(field("Besitzer", owner), create),
+      note,
+    ),
+    step(3, "Einstellungen übernehmen", hint, out, caLine, testRow, customize),
+  );
+  panel.append(
+    el("p", "Fertige Einstellungen für Claude Code und andere Werkzeuge. Der Schlüssel bleibt im Browser und geht nur an die Zentrale.", {
+      className: "section-lead",
+    }),
+    steps,
   );
   ctx.on("status", (data) => {
     panel.hidden = false;
