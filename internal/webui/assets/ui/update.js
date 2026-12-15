@@ -103,6 +103,7 @@ KB.register("update", (ctx) => {
     if (st.error) note.textContent += " Letzte Prüfung nicht möglich (" + st.error + ").";
     parts.push(toggle, proxy, saveProxy, check, note);
     panel.replaceChildren(...parts);
+    ctx.emit("update-status", st);
   }
   let shownFor = -1;
   // The dashboard refreshes every 10 s; ask once per login, the server throttles the real check anyway.
@@ -119,6 +120,7 @@ KB.register("update", (ctx) => {
     } catch {
       panel.hidden = true;
       shownFor = -1;
+      ctx.emit("update-status", null);
     }
   });
   ctx.on("admin-denied", () => (panel.hidden = true));

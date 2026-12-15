@@ -374,7 +374,7 @@ KB.register("setup", (ctx) => {
   });
   byId("setup-finish").addEventListener("click", () => {
     byId("add-server").open = false;
-    byId("managed-devices").scrollIntoView({ behavior: "smooth" });
+    ctx.router?.go("/server");
     S.setupNode = "";
     showServerStep(0);
   });
@@ -389,7 +389,7 @@ KB.register("setup", (ctx) => {
       byId("server-name").value = "server-" + String(number).padStart(2, "0");
     }
     byId("add-server").open = true;
-    byId("add-server").scrollIntoView({ behavior: "smooth" });
+    ctx.router?.go("/server/neu");
   });
   for (const id of [
     "server-name",

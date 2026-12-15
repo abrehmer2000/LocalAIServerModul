@@ -69,6 +69,7 @@ KB.register("keys", (ctx) => {
       const data = await call("/admin/keys");
       if (current !== S.session) return;
       body.replaceChildren(...data.keys.map(row));
+      ctx.emit("keys-changed", data.keys);
     } catch (error) {
       if (current === S.session) note.textContent = error.message;
     }

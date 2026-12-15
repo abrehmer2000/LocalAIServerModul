@@ -97,9 +97,12 @@ with tempfile.TemporaryDirectory(prefix="ki-dashboard-") as temp:
             page.locator("#api-key").fill(key)
             page.locator("#user-id").fill("browser-admin")
             page.locator("#connect-button").click()
+            page.locator("#app").wait_for(state="visible")
+            page.evaluate("location.hash = '#/server'")
             page.locator("#admin-tools").wait_for(state="visible")
             assert page.locator("#api-key").input_value() == ""
             assert page.evaluate("Object.keys(localStorage).length") == 0
+            page.evaluate("location.hash = '#/server/neu'")
             page.locator("#add-server").evaluate("(e)=>e.open=true")
             page.locator("#server-name").fill("browser-node")
             page.locator("#gateway-address").fill(f"https://127.0.0.1:{gp}")

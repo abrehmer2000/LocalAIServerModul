@@ -30,9 +30,11 @@ window.KB = {
       for (const fn of handlers[event] || []) fn(data);
     },
   };
-  let startupFragment = location.hash;
+  // Hash routes (#/uebersicht ...) belong to ui/router.js. Only the one-time login link (#access=...) is consumed
+  // here and replaced by the default route, so the key never stays in the address bar or history.
+  let startupFragment = location.hash.startsWith("#access=") ? location.hash : "";
   if (startupFragment)
-    history.replaceState(null, "", location.pathname + location.search);
+    history.replaceState(null, "", location.pathname + location.search + "#/uebersicht");
   let loading = false;
   // A load asked for while one runs (e.g. right after a save) must not be dropped: it may carry the saved state.
   let reloadPending = false;
@@ -41,10 +43,26 @@ window.KB = {
   const ctxLabel = (n) =>
     n >= 1024 ? Math.round(n / 1024) + "k" : n > 0 ? String(n) : dash;
   ctx.fmt = { dash, gib, ctxLabel };
+  // Success messages show briefly in the top bar; errors stay until the next action replaces them.
+  let messageTimer = 0;
+  let fadeTimer = 0;
   const message = (text, error = false) => {
+    const top = byId("dashboard-message");
     byId("connection-message").textContent = text;
-    byId("dashboard-message").textContent = text;
     byId("connection-message").classList.toggle("error", error);
+    top.textContent = text;
+    top.classList.toggle("error", error);
+    top.classList.remove("fade");
+    clearTimeout(messageTimer);
+    clearTimeout(fadeTimer);
+    if (text && !error) {
+      messageTimer = setTimeout(() => {
+        top.classList.add("fade");
+        fadeTimer = setTimeout(() => {
+          if (top.classList.contains("fade")) top.textContent = "";
+        }, 200);
+      }, 6000);
+    }
   };
   async function health() {
     try {
@@ -55,16 +73,23 @@ window.KB = {
       if (!response.ok) throw new Error();
       const data = await response.json();
       if (data.status !== "ok") throw new Error();
-      byId("gateway-status").textContent = "Erreichbar";
-      byId("gateway-note").textContent = "API-Prozess antwortet";
+      setGateway(true);
     } catch {
-      byId("gateway-status").textContent = "Nicht erreichbar";
-      byId("gateway-note").textContent = "Gateway-Verbindung prüfen";
+      setGateway(false);
     }
+  }
+  function setGateway(ok) {
+    S.gatewayOk = ok;
+    byId("gateway-status").textContent = ok ? "Erreichbar" : "Nicht erreichbar";
+    byId("gateway-status").classList.toggle("bad", !ok);
+    byId("gateway-note").textContent = ok ? "API-Prozess antwortet" : "Gateway-Verbindung prüfen";
+    byId("login-gateway-text").textContent = ok ? "Gateway erreichbar" : "Gateway nicht erreichbar";
+    byId("login-gateway").classList.toggle("down", !ok);
+    ctx.emit("health", ok);
   }
   function clear() {
     document.body.classList.remove("connected-dashboard");
-    byId("dashboard-nav").hidden = true;
+    S.connected = false;
     S.session += 1;
     S.apiKey = "";
     S.userId = "";
@@ -73,11 +98,13 @@ window.KB = {
     byId("ready-count").textContent = "—";
     byId("model-count").textContent = "—";
     byId("node-note").textContent = "Zugang erforderlich";
+    byId("signed-in-as").textContent = "";
     byId("admin-access-note").textContent = "";
     byId("admin-tools").hidden = true;
     S.latestOverview = null;
     S.adminAllowed = false;
     ctx.emit("clear");
+    ctx.router?.sync();
     message("Zugangsdaten aus diesem Tab entfernt.");
   }
   // sessionStorage is per tab and dies with it; the admin key stays off disk and out of other tabs.
@@ -111,6 +138,7 @@ window.KB = {
         S.apiKey = saved.key;
         S.userId = typeof saved.user === "string" ? saved.user : "";
         byId("user-id").value = S.userId;
+        message("Verbindung wird hergestellt …");
         void load();
       }
     } catch {
@@ -146,25 +174,31 @@ window.KB = {
       }
       const data = await response.json();
       if (currentSession !== S.session) return;
+      const firstLoad = !S.connected;
+      S.connected = true;
       document.body.classList.add("connected-dashboard");
-      byId("dashboard-nav").hidden = false;
-      byId("signed-in-as").textContent = S.userId ? " · " + S.userId : "";
+      byId("signed-in-as").textContent = S.userId || "Administrator-Zugang";
       remember();
-      byId("ready-count").textContent = data.nodes.filter(
-        (node) => node.state === "ready",
-      ).length;
+      const ready = data.nodes.filter((node) => node.state === "ready").length;
+      byId("ready-count").textContent = ready + " von " + data.nodes.length;
       byId("model-count").textContent = data.models.length;
-      byId("node-note").textContent =
-        data.nodes.length + " Knoten konfiguriert";
+      byId("node-note").textContent = !data.nodes.length
+        ? "Noch kein Server angemeldet"
+        : ready === data.nodes.length
+          ? "Alle bereit"
+          : data.nodes.length - ready + " nicht bereit";
+      if (firstLoad) ctx.router?.sync();
       ctx.emit("status", data);
       await loadAdmin(currentSession);
-      message(
-        "Status geladen · " +
-          new Date().toLocaleTimeString("de-DE") +
-          " · Abfrage im Audit erfasst.",
-      );
+      if (S.loadFailed || firstLoad) {
+        S.loadFailed = false;
+        message("");
+      }
+      ctx.emit("loaded", { at: Date.now() });
     } catch (error) {
       if (currentSession !== S.session) return;
+      S.loadFailed = true;
+      ctx.emit("load-failed");
       message(
         error.name === "TimeoutError"
           ? "Zeitüberschreitung beim Laden."
@@ -305,7 +339,7 @@ window.KB = {
       if (currentSession === S.session) {
         byId("admin-tools").hidden = true;
         byId("admin-access-note").textContent =
-          "Verwaltung benötigt einen Administratorzugang und einen aktivierten Dashboard-Endpunkt.";
+          "Die Verwaltung benötigt einen Administrator-Schlüssel und einen aktivierten Dashboard-Endpunkt. Dieser Schlüssel kann Anwendungen verbinden und die API testen.";
         ctx.emit("admin-denied");
       }
       return;
@@ -313,16 +347,19 @@ window.KB = {
     if (currentSession !== S.session) return;
     S.latestOverview = data;
     S.adminAllowed = true;
-    byId("admin-access-note").textContent = "Administratorzugang aktiv.";
+    byId("admin-access-note").textContent = "";
     byId("admin-tools").hidden = false;
     ctx.emit("admin", data);
   }
   byId("disconnect-top").addEventListener("click", clear);
-  byId("refresh-top").addEventListener("click", load);
+  byId("refresh-top").addEventListener("click", () => void load());
+  byId("offline-retry").addEventListener("click", () => void load());
   // The periodic refresh rebuilds the admin cards; skip it while the user types in or has focused a field there.
+  // Exposed as ctx.editing so the heartbeat in the top bar can say why nothing updates.
   const editing = () =>
     (document.activeElement?.matches?.("input:not([type=checkbox]):not([type=radio]), textarea, select") ?? false) ||
     Boolean(document.querySelector("details.add-model[open]"));
+  ctx.editing = editing;
   setInterval(() => {
     if (S.apiKey && !document.hidden && !editing()) void load();
   }, 10000);
@@ -332,6 +369,7 @@ window.KB = {
     S.apiKey = byId("api-key").value;
     S.userId = byId("user-id").value.trim();
     byId("api-key").value = "";
+    message("Verbindung wird hergestellt …");
     void load();
   });
   byId("refresh").addEventListener("click", () => {

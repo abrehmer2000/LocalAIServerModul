@@ -159,6 +159,7 @@ KB.register("network", (ctx) => {
       ollamaKey.value = view.key_id;
     }
     ollamaNote.classList.toggle("error", view.enabled && !view.running);
+    ctx.emit("ollama-changed", view);
     if (view.enabled && !view.running) {
       ollamaNote.textContent =
         view.error === "listener_failed"

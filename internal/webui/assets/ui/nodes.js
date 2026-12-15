@@ -58,39 +58,49 @@ KB.register("nodes", (ctx) => {
     const cc = claudeCodeReadiness(nodes);
     for (const m of result.rows) {
       const row = document.createElement("div");
-      row.className = "scaling-row";
+      row.className = "model-row";
+      const name = document.createElement("div");
+      name.className = "model-name";
       const label = document.createElement("strong");
+      label.className = "mono";
       label.textContent = m.model;
-      const stats = document.createElement("span");
-      stats.textContent =
-        (m.capacity > 0 ? Math.round(m.util * 100) + " % ausgelastet" : dash) +
-        " · " +
-        m.queued +
-        " wartend · " +
-        m.ready +
-        " / " +
-        m.total +
-        " Server bereit";
-      row.append(label, stats);
+      name.append(label);
       if (m.ready > 0) {
         const ok = cc.get(m.model) === true;
-        const badge = document.createElement("p");
-        badge.className = ok ? "muted" : "scaling-hint";
-        badge.setAttribute("role", "status");
-        badge.textContent = ok
-          ? "Bereit für Claude Code"
-          : "Kontext pro Slot unter 32k – Claude Code-Anfragen werden abgelehnt (400 context_too_large)";
-        row.append(badge);
+        const tag = document.createElement("span");
+        tag.className = "tag " + (ok ? "ok" : "warn");
+        tag.textContent = ok ? "Claude Code bereit" : "Claude Code: unter 32k Kontext";
+        if (!ok) tag.title = "Kontext pro Slot unter 32k – Claude Code-Anfragen werden abgelehnt (400 context_too_large)";
+        name.append(tag);
       }
-      if (m.hint) {
-        const hint = document.createElement("p");
-        hint.className = "scaling-hint";
-        hint.setAttribute("role", "status");
-        hint.textContent = m.hint;
-        row.append(hint);
-      }
+      const load = document.createElement("div");
+      load.className = "model-load";
+      const pct = m.capacity > 0 ? Math.round(m.util * 100) : 0;
+      const bar = document.createElement("div");
+      bar.className = "util-bar" + (pct >= 80 ? " high" : "");
+      bar.setAttribute("role", "meter");
+      bar.setAttribute("aria-valuemin", "0");
+      bar.setAttribute("aria-valuemax", "100");
+      bar.setAttribute("aria-valuenow", String(pct));
+      bar.setAttribute("aria-label", "Auslastung von " + m.model);
+      const fill = document.createElement("span");
+      fill.style.width = pct + "%";
+      bar.append(fill);
+      const util = document.createElement("span");
+      util.className = "model-util";
+      util.textContent = m.capacity > 0 ? pct + " % ausgelastet" : "Keine Kapazität";
+      load.append(bar, util);
+      const ready = document.createElement("div");
+      ready.className = "model-ready" + (m.ready === 0 ? " none" : "");
+      ready.textContent = m.ready + " von " + m.total + " Server bereit";
+      const queued = document.createElement("div");
+      queued.className = "model-queued" + (m.queued > 0 ? " some" : "");
+      queued.textContent = m.queued + " wartend";
+      row.append(name, load, ready, queued);
       box.append(row);
     }
+    // Hints (no server ready, queue building up) are listed under "Braucht Aufmerksamkeit" on the overview.
+    ctx.emit("scaling", result.rows);
   }
   // How much of the model the running engine really put on the GPU (from its startup log); "" while unknown.
   function offloadLabel(report) {
@@ -291,7 +301,7 @@ KB.register("nodes", (ctx) => {
         byId("add-server").open = true;
         ctx.setup.showStep(3);
         void load();
-        byId("add-server").scrollIntoView({ behavior: "smooth" });
+        ctx.router?.go("/server/neu");
       } catch (e) {
         note.textContent = e.message;
       } finally {
@@ -625,6 +635,7 @@ KB.register("nodes", (ctx) => {
       replicate.textContent = "Weiteren Server für dieses Modell hinzufügen";
       replicate.addEventListener("click", () => {
         byId("add-server").open = true;
+        ctx.router?.go("/server/neu");
         byId("server-name").value = "";
         byId("server-model").value = device.model;
         byId("server-revision").value = device.revision;
@@ -679,7 +690,7 @@ KB.register("nodes", (ctx) => {
               : 3,
           );
           ctx.setup.update(data);
-          byId("add-server").scrollIntoView({ behavior: "smooth" });
+          ctx.router?.go("/server/neu");
         });
         card.append(resume);
       }
