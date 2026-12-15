@@ -435,87 +435,94 @@ Authorization: Bearer &lt;API-Key&gt;
             </div>
             <div class="tab-panel" data-tab-panel="testen" hidden>
 <section class="panel" id="test-panel" hidden>
-        <h2>API ausprobieren</h2>
-        <p class="muted">
-          Die Anfrage verwendet Ihren verbundenen API-Zugang und Ihre
-          Benutzer-ID. Im Audit werden ausschließlich Metadaten gespeichert.
-        </p>
-        <form id="test-form">
-          <label for="test-model">Modell</label
-          ><select id="test-model"></select
-          ><label for="test-prompt">Nachricht</label
-          ><input
-            id="test-prompt"
-            placeholder="Was ist eine API?"
-            maxlength="4000"
-            required
-          />
-          <div class="actions">
-            <button type="submit" id="test-send">Antwort streamen</button
-            ><button type="button" class="secondary" id="test-cancel" disabled>
-              Abbrechen
-            </button>
-          </div>
-        </form>
-        <p id="test-message" role="status"></p>
-        <pre id="test-answer"></pre>
-      </section>
+                <h2>API ausprobieren</h2>
+                <p class="section-lead">
+                  Die Anfrage nutzt Ihren Zugang und Ihre Benutzer-ID. Im Audit werden nur Metadaten gespeichert.
+                </p>
+                <form id="test-form" class="test-form">
+                  <div class="test-fields">
+                    <div class="field">
+                      <label for="test-model">Modell</label>
+                      <select id="test-model"></select>
+                    </div>
+                    <div class="field test-prompt-field">
+                      <label for="test-prompt">Nachricht</label>
+                      <input id="test-prompt" placeholder="Was ist eine API?" maxlength="4000" required />
+                    </div>
+                  </div>
+                  <div class="actions">
+                    <button type="submit" class="primary" id="test-send">Senden</button>
+                    <button type="button" class="secondary" id="test-cancel" disabled>Abbrechen</button>
+                    <span id="test-message" class="inline-note" role="status"></span>
+                  </div>
+                </form>
+                <div class="output-box" id="test-output">
+                  <p class="output-empty" id="test-empty">Die Antwort erscheint hier, sobald sie eintrifft.</p>
+                  <pre id="test-answer" aria-live="polite" hidden></pre>
+                </div>
+              </section>
             </div>
           </section>
 
           <!-- Netzwerk -->
           <section id="view-netzwerk" class="view" data-view="netzwerk" aria-labelledby="page-title" hidden>
-            <section class="panel" id="network-panel" hidden></section>
+            <div id="network-panel" class="stack" hidden></div>
           </section>
 
           <!-- System -->
           <section id="view-system" class="view" data-view="system" aria-labelledby="page-title" hidden>
             <section class="panel" id="update-panel" hidden></section>
 <section class="panel" id="backup-panel" hidden>
-        <h2>Sichern und später fortsetzen</h2>
-        <p>
-          Vor dem Abschalten kurzlebiger Cloud-Server die Zentrale und jeden
-          Agenten sichern. Die Archive enthalten vertrauliche Schlüssel.
-          Modelldateien werden nicht mitgesichert.
-        </p>
-        <button type="button" id="backup-central">Zentrale sichern</button>
-        <p id="backup-central-result" role="status"></p>
-        <details>
-          <summary>Was wird gesichert?</summary>
-          <p>
-            Konfiguration, Zertifikate und eine konsistente Datenbankkopie mit
-            Audit-Verlauf. Die Agent-Identität wird im jeweiligen
-            Agent-Assistenten gesichert. Das Abschalten erfolgt beim Anbieter;
-            mögliche Speicherkosten dort prüfen.
-          </p>
-        </details>
-      </section>
-<section class="panel" id="audit-panel" hidden>
-        <div class="panel-heading">
-          <h2>Audit-Trail</h2>
-          <button type="button" id="load-audit" class="secondary">
-            Letzte Einträge laden
-          </button>
-        </div>
-        <p class="muted">
-          Metadaten zu Anfragen und Verwaltungsaktionen. Keine Prompts oder
-          Modellantworten. Die letzten 100 Einträge werden angezeigt.
-        </p>
-        <div class="table-scroll">
-          <table>
-            <thead>
-              <tr>
-                <th>Zeit</th>
-                <th>Ereignis</th>
-                <th>Benutzer / Akteur</th>
-                <th>Server</th>
-                <th>Ergebnis</th>
-              </tr>
-            </thead>
-            <tbody id="audit-rows"></tbody>
-          </table>
-        </div>
-      </section>
+              <h2>Sicherung</h2>
+              <p class="section-lead">
+                Sichern Sie Zentrale und Agenten, bevor Sie kurzlebige Cloud-Server abschalten. Die Archive enthalten vertrauliche Schlüssel.
+              </p>
+              <div class="actions backup-actions">
+                <button type="button" class="secondary" id="backup-central">Zentrale sichern</button>
+                <span id="backup-central-result" class="inline-note" role="status"></span>
+              </div>
+              <details class="advanced">
+                <summary>Was wird gesichert?</summary>
+                <p>
+                  Konfiguration, Zertifikate und eine konsistente Datenbankkopie mit Audit-Verlauf. Modelldateien werden nicht
+                  mitgesichert. Die Agent-Identität sichern Sie im jeweiligen Agent-Assistenten. Das Abschalten erfolgt beim
+                  Anbieter; mögliche Speicherkosten dort prüfen.
+                </p>
+              </details>
+            </section>
+            <section class="panel" id="audit-panel" hidden>
+              <div class="panel-heading">
+                <h2>Audit-Protokoll</h2>
+                <button type="button" id="load-audit" class="secondary">Neu laden</button>
+              </div>
+              <p class="section-lead">
+                Metadaten zu Anfragen und Verwaltungsaktionen, keine Prompts oder Antworten. Die letzten 100 Einträge.
+              </p>
+              <div class="toolbar">
+                <input id="audit-filter" type="search" placeholder="Ereignis, Benutzer oder Server suchen" aria-label="Einträge filtern" />
+                <select id="audit-result" aria-label="Nach Ergebnis filtern">
+                  <option value="all">Alle Ergebnisse</option>
+                  <option value="ok">Erfolgreich</option>
+                  <option value="fail">Fehlgeschlagen</option>
+                </select>
+                <span class="inline-note" id="audit-count" role="status"></span>
+              </div>
+              <div class="table-scroll">
+                <table class="audit-table">
+                  <thead>
+                    <tr>
+                      <th>Zeit</th>
+                      <th>Ereignis</th>
+                      <th>Benutzer / Akteur</th>
+                      <th>Server</th>
+                      <th>Ergebnis</th>
+                    </tr>
+                  </thead>
+                  <tbody id="audit-rows"></tbody>
+                </table>
+              </div>
+              <p class="empty" id="audit-empty" hidden></p>
+            </section>
           </section>
         </main>
       </div>

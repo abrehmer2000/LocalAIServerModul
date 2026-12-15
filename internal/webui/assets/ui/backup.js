@@ -3,6 +3,9 @@ KB.register("backup", (ctx) => {
   const { byId, state: S } = ctx;
   byId("backup-central").addEventListener("click", async () => {
     byId("backup-central").disabled = true;
+    const result = byId("backup-central-result");
+    result.classList.remove("error", "ok");
+    result.textContent = "Sicherung wird erstellt …";
     const current = S.session;
     try {
       const response = await fetch("/admin/backup", {
@@ -19,11 +22,14 @@ KB.register("backup", (ctx) => {
       link.download = "ki-basis-zentrale-backup.zip";
       link.click();
       setTimeout(() => URL.revokeObjectURL(url), 60000);
-      byId("backup-central-result").textContent =
+      result.classList.add("ok");
+      result.textContent =
         "Sicherung heruntergeladen. Vertraulich aufbewahren und zusätzlich die Agent-Einstellungen sichern.";
     } catch (error) {
-      if (current === S.session)
-        byId("backup-central-result").textContent = error.message;
+      if (current === S.session) {
+        result.classList.add("error");
+        result.textContent = error.message;
+      }
     } finally {
       byId("backup-central").disabled = false;
     }
@@ -36,5 +42,6 @@ KB.register("backup", (ctx) => {
   });
   ctx.on("clear", () => {
     byId("backup-panel").hidden = true;
+    byId("backup-central-result").textContent = "";
   });
 });

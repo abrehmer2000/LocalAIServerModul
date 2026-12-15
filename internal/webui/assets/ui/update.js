@@ -44,6 +44,7 @@ KB.register("update", (ctx) => {
   function link(text, href) {
     return el("a", text, { href, target: "_blank", rel: "noopener noreferrer" });
   }
+  let settingsOpen = false;
   function render(st) {
     const enabled = el("input", "", { type: "checkbox", checked: st.enabled });
     const toggle = el("label", " Automatisch prüfen (höchstens einmal täglich)", { className: "check-label" });
@@ -66,7 +67,7 @@ KB.register("update", (ctx) => {
       }
     });
     const check = el("button", "Jetzt prüfen", { type: "button", className: "secondary", disabled: !st.configured || !st.enabled });
-    const note = el("p", "", { className: "muted", role: "status" });
+    const note = el("span", "", { className: "inline-note", role: "status" });
     check.addEventListener("click", async () => {
       check.disabled = true;
       try {
@@ -76,32 +77,39 @@ KB.register("update", (ctx) => {
         check.disabled = false;
       }
     });
-    const parts = [el("div", "", { className: "panel-heading" })];
-    parts[0].append(el("h2", "Updates"));
+    const parts = [el("h2", "Updates")];
+    const status = el("p", "", { className: "status-sentence" });
     if (!st.configured) {
-      note.textContent = "Update-Prüfung nicht eingerichtet.";
+      status.textContent = "Update-Prüfung nicht eingerichtet.";
     } else if (!st.enabled) {
-      note.textContent = "Update-Prüfung ausgeschaltet.";
+      status.textContent = "Update-Prüfung ausgeschaltet. Installiert: " + st.current + ".";
     } else if (st.available) {
-      parts.push(el("p", "Version " + st.latest.version + " verfügbar (installiert: " + st.current + ").", { className: "badge" }));
-      const list = el("ul");
+      const notice = el("div", "", { className: "alert info update-notice" });
+      notice.append(el("strong", "Version " + st.latest.version + " verfügbar", { className: "alert-text" }));
+      const list = el("ul", "", { className: "link-list" });
       for (const [key, asset] of Object.entries(st.latest.assets || {})) {
         const item = el("li");
         item.append(link(labels[key] || key, asset.url));
         list.append(item);
       }
-      parts.push(list);
-      if (st.latest.notes_url) {
-        const notes = el("p");
-        notes.append(link("Versionshinweise", st.latest.notes_url));
-        parts.push(notes);
-      }
+      notice.append(list);
+      if (st.latest.notes_url) notice.append(link("Versionshinweise", st.latest.notes_url));
+      status.textContent = "Installiert: " + st.current;
+      parts.push(status, notice);
     } else {
-      note.textContent = "Installiert: " + st.current + (st.latest ? " (aktuell)." : ".");
+      status.textContent = "Installiert: " + st.current + (st.latest ? " · aktuell" : "");
     }
-    for (const text of manifestAgeNotes(st)) parts.push(el("p", text, { className: text.includes("veraltet") ? "error" : "muted" }));
-    if (st.error) note.textContent += " Letzte Prüfung nicht möglich (" + st.error + ").";
-    parts.push(toggle, proxy, saveProxy, check, note);
+    if (!parts.includes(status)) parts.push(status);
+    if (st.error) parts.push(el("p", "Letzte Prüfung nicht möglich (" + st.error + ").", { className: "inline-note error" }));
+    for (const text of manifestAgeNotes(st)) parts.push(el("p", text, { className: text.includes("veraltet") ? "inline-note error" : "inline-note" }));
+    const settings = el("details", "", { className: "advanced", open: settingsOpen });
+    settings.addEventListener("toggle", () => (settingsOpen = settings.open));
+    const proxyRow = el("div", "", { className: "inline-form" });
+    proxyRow.append(proxy, saveProxy);
+    const checkRow = el("div", "", { className: "test-row" });
+    checkRow.append(check, note);
+    settings.append(el("summary", "Einstellungen"), toggle, proxyRow, checkRow);
+    parts.push(settings);
     panel.replaceChildren(...parts);
     ctx.emit("update-status", st);
   }
@@ -124,5 +132,8 @@ KB.register("update", (ctx) => {
     }
   });
   ctx.on("admin-denied", () => (panel.hidden = true));
-  ctx.on("clear", () => (panel.hidden = true));
+  ctx.on("clear", () => {
+    panel.hidden = true;
+    settingsOpen = false;
+  });
 });
