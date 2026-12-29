@@ -151,6 +151,12 @@ Bei statischen Knoten gilt der Konfigurationswert `capacity`; die Zentrale kennt
 
 Die Freigabe eines angemeldeten Servers lässt sich im Dashboard ändern: in der Serverkarte das Feld **Kapazität (Slots)** (ganze Zahl 1 bis 128) setzen und **Kapazität speichern**. Dahinter steht `POST /admin/nodes/{id}/capacity` (`{"capacity": N}`). Die Zentrale wendet den Wert sofort an, der Agent erhält ihn mit dem nächsten Heartbeat (Sekunden); die Änderung steht im Audit (`node.capacity_changed`). Ein neuer Knoten mit neuer ID ist dafür nicht mehr nötig. Die tatsächlichen Slots bestimmt weiterhin der Agent aus Hardware und Modell; die Freigabe ist nur die Obergrenze.
 
+### Laufende Importe
+
+Anwendungen können einen Import anmelden (`/v1/import-leases`). Solange eine Reservierung besteht, lehnt die Zentrale „Anhalten“ und „Starten“ (Neustart mit anderen Werten) eines laufenden Modells mit 409 `import_running` ab; das Dashboard fragt nach und führt die Aktion nach Bestätigung trotzdem aus. Download, erster Start, Widerruf und das Entladen eines Modells „bei Bedarf“ sind nicht betroffen.
+
+Eine abgelaufene Reservierung zählt weiter, bis sie beendet wird: Verliert die Anwendung kurz die Verbindung, soll das Modell nicht mitten im Import neu starten. Nach einem abgestürzten Import die Aktion im Dashboard bestätigen oder die Reservierung entfernen: `GET /admin/import-leases` listet sie, `DELETE /admin/import-leases/{id}` entfernt eine. Die Reservierung gilt für alle Modelle, weil die Anwendung keines nennt. Audit: `import.lease_created`, `import.lease_released` (Verlängerungen nicht).
+
 ## Automatische Profile
 
 Der Plan wird einmal pro Start aus der Hardware berechnet. Alle Werte sind der Code-Stand von `internal/engine/auto.go`.

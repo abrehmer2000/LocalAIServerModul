@@ -8,6 +8,7 @@ Zwei Gruppen: Fehler, die API-Clients vom Gateway erhalten, und Fehlercodes, die
 
 - **OpenAI-Endpunkte** (`/v1/chat/completions`, `/v1/completions`, `/v1/embeddings`, `/v1/models`, `/v1/status`): `{"error": {"message": …, "type": "gateway_error", "param": null, "code": "<code>"}}`.
 - **`/v1/messages`**: `{"type": "error", "error": {"type": "<anthropic-typ>", "message": …, "param": …}}`. Dort gibt es **kein** `code`-Feld; `param` nennt bei 400 das fehlerhafte Feld (wie bei `/v1/chat/completions`). Der Typ folgt dem Status: 400/415/422 `invalid_request_error`, 401 `authentication_error`, 403 `permission_error`, 404 `not_found_error`, 413 `request_too_large`, 429 `rate_limit_error`, 503 `overloaded_error`, sonst `api_error`. Der genaue Code steht im Audit (Feld Ergebnis).
+- **Gemeinsamer Name**: Jede Fehlerantwort nennt im Header `X-Error-Code` einen Namen, den alle Varianten der Zentrale gleich verwenden. Der `code` im Body bleibt unverändert und ist oft genauer; auf `/v1/messages` ist der Header der einzige Code. Zuordnung siehe [Gemeinsame Namen](#gemeinsame-namen-x-error-code).
 - Jede Antwort enthält `X-Request-ID`; mit ihr lässt sich der Vorgang im Audit finden.
 - Fehlermeldungen enthalten nie Prompt-Inhalte oder rohe Engine-Texte.
 
@@ -27,6 +28,8 @@ Zwei Gruppen: Fehler, die API-Clients vom Gateway erhalten, und Fehlercodes, die
 | 400 | `model_has_no_vision` | Bild in der Anfrage, aber kein bereiter Server dieses Modells hat eine Projektor-Datei. | Ein Modell mit `mmproj`-Datei neben der Modelldatei verwenden (README, Abschnitt Bilder); der Agent meldet dann „vision“. |
 | 400 | `model_is_embedding` | Chat oder Completions auf ein Embedding-Modell. | Ein Chat-Modell wählen; Embedding-Modelle nur über `/v1/embeddings`. |
 | 401 | `key_revoked` | Der Schlüssel wurde widerrufen, während die Anfrage in der Warteschlange wartete. Bereits laufende Antworten laufen zu Ende. | Neuen Schlüssel verwenden. Audit: `request.rejected`, Ergebnis `key_revoked`. |
+| 404 | `import_lease_not_found` | Die Import-Reservierung wurde beendet, vom Betreiber entfernt oder gehört einem anderen Schlüssel. | Bei Bedarf eine neue anlegen. |
+| 429 | `too_many_import_leases` | Der Schlüssel hält schon 32 Import-Reservierungen. Header `Retry-After: 30`. | Alte Reservierungen beenden oder als Betreiber entfernen ([BETRIEB.md](BETRIEB.md#laufende-importe)). |
 | 404 | `not_found` | Unbekannter Endpunkt. | Nur die dokumentierten Endpunkte verwenden. |
 | 413 | `request_too_large` | Nur über einen ausgehenden Agenten (Tunnel): der Body überschreitet die Tunnelgrenze von 16 MiB. Der Knoten gilt dadurch nicht als gestört. | Kontext verkleinern lassen; `max_body_bytes` unter 16 MiB halten. |
 | 429 | `model_busy` | Alle Slots sind belegt und die Warteschlange ist voll (`queue_max`), das Limit dieses Keys ist erreicht (`queue_max_per_key`) oder die Wartezeit ist abgelaufen (`queue_wait_seconds`). Auch ein statischer Knoten, der nach 3 Fehlern in Folge 30 Sekunden pausiert, sowie ein voll belegter Tunnel zu einem ausgehenden Agenten führen zu Wartezeit und gegebenenfalls zu 429. Header `Retry-After: 5`. | Später wiederholen. Dauerhaft: mehr Slots oder Knoten ([BETRIEB.md](BETRIEB.md)), Limits anpassen. |
@@ -45,6 +48,22 @@ Zwei Gruppen: Fehler, die API-Clients vom Gateway erhalten, und Fehlercodes, die
 | 500 | `internal_error` | Die Upstream-Anfrage konnte nicht aufgebaut werden. | Fehler melden. |
 | 403 | `admin_required` | Nur `/admin/…`: der Key hat keine Administratorrechte. | Mit einem Administratorschlüssel anmelden (Dashboard „API-Schlüssel“, oder lokal `ki-basis admin-key --config … --out …`). |
 | 403 | `cross_site_request` | Nur `/admin/…`: schreibende Anfrage mit `Sec-Fetch-Site: cross-site`. | Das Dashboard nur direkt (same-origin) verwenden. |
+
+### Gemeinsame Namen (`X-Error-Code`)
+
+| `X-Error-Code` | `code` im Body |
+|---|---|
+| `unauthorized` | `invalid_api_key`, `key_revoked` |
+| `forbidden` | `admin_required`, `cross_site_request` |
+| `context_length_exceeded` | `context_too_large` |
+| `vision_not_supported` | `model_has_no_vision` |
+| `invalid_request` | `invalid_request`, `invalid_user_id`, `invalid_content_type`, `user_mismatch`, `request_too_large`, `model_is_embedding`, `model_not_embedding`, `not_found` |
+| `model_unavailable` | `model_unavailable`, `audit_unavailable`, `upstream_unavailable`, `shutting_down`, `insufficient_memory_slot` |
+| `upstream_failure` | `invalid_upstream`, `upstream_rejected`, `stream_interrupted`, `internal_error` |
+| `timeout` | `timeout_or_cancelled` |
+| `client_disconnect` | `client_cancelled` |
+
+Alle übrigen Codes (`model_busy`, `model_loading`, `model_not_found`, …) heißen im Header wie im Body.
 
 ### Wiederholen: 429 oder 503?
 
@@ -102,6 +121,7 @@ Zusätzlich für Schlüssel und Netzwerk:
 | 400 | `invalid_key_request` | Besitzer ungültig (1–128 Zeichen: Buchstaben, Ziffern, `._:-`). | Besitzer korrigieren. |
 | 409 | `managed_by_config_file` | Die Netzwerkfreigabe lässt sich nur in der verwalteten Installation per Dashboard ändern; hier steuert die Konfigurationsdatei den Listener. | `listen` in der Konfiguration ändern ([BETRIEB.md](BETRIEB.md#netzwerk-freigeben)). |
 | 400 | `invalid_network_settings` | Kein Host angegeben, ungültiger Host oder Port außerhalb 1–65535. | Eingabe korrigieren. |
+| 409 | `import_running` | Eine Anwendung hat einen laufenden Import angemeldet; Anhalten oder Neustarten würde ihn stören. | Warten oder im Dashboard bestätigen (`override_import`), siehe [BETRIEB.md](BETRIEB.md#laufende-importe). |
 | 409 | `port_in_use` | Der gewählte Port ist belegt. | Anderen Port wählen. |
 | 500 | `network_change_failed` | Die Änderung konnte nicht angewendet werden. | Zentrale-Log prüfen; die bisherigen Einstellungen bleiben bestehen. |
 

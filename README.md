@@ -58,10 +58,12 @@ Wichtig:
 - `POST /v1/completions` (Text-Completion, OpenAI-Format) und `POST /v1/embeddings` (Vektoren aus einer Embedding-Datei; `input` als Text oder Liste, `encoding_format` nur `float`). Embeddings brauchen ein eigenes Modell („Eigene Embedding-GGUF-Datei“, Alias `local-embedding-gguf`), das der Betreiber freigibt.
 - `POST /v1/messages`: Anthropic Messages API (Text und Tools, streamend und nicht streamend; Schlüssel als Bearer oder `x-api-key`).
 - `GET /v1/models`, `GET /v1/status` (Knotenstatus ohne Adressen), `GET /healthz`.
+- `GET /v1/models/{modell}/capabilities`: Was das Modell kann, ohne die Engine zu fragen: `capabilities` mit `vision`, `state`, `revision`, `context_per_slot`, `slots_total`, `slots_free`, `slots_active`, `queue_length`, dazu `import_leases`, `max_output_tokens`, `generation_timeout_seconds`, `queue_wait_seconds`. `vision` bleibt während eines Neustarts wahr; Bildanfragen erhalten dann 503 und können wiederholt werden.
+- `POST /v1/import-leases`, `PUT` und `DELETE /v1/import-leases/{id}`: Eine Anwendung meldet einen laufenden Import an (`{"ttl_seconds": 1–300}`, Standard 120), erneuert und beendet ihn. Solange eine Reservierung besteht, hält die Zentrale kein laufendes Modell an ([BETRIEB.md](BETRIEB.md#laufende-importe)).
 - Authentifizierung: `Authorization: Bearer <Schlüssel>`. Die Identität (Besitzer) ergibt sich aus dem Schlüssel.
 - `X-User-ID` ist **optional**: Wer mehrere Endnutzer hinter einem Schlüssel bedient, kann damit einen Unter-Benutzer benennen (1–128 Zeichen: Buchstaben, Ziffern, `._:-`). Im Audit steht dann `user_id` = Besitzer des Schlüssels und `sub_user` = der Header; die Warteschlange verteilt fair nach Unter-Benutzer. Ein gesetztes Feld `user` im Body muss dem Header entsprechen.
 - Jede Antwort enthält `X-Request-ID` zur Zuordnung im Audit. Fehlercodes: [FEHLERCODES.md](FEHLERCODES.md). Faire Warteschlange: 429 `model_busy` mit `Retry-After`, 503 `model_unavailable` ohne bereiten Server.
-- Weder Prompts noch Antworten werden gespeichert. Es gibt keine Kontingente je Schlüssel und keine Bilderzeugung. Fehler sind deutsch, nennen das fehlerhafte Feld in `param` und tragen einen stabilen `code` ([FEHLERCODES.md](FEHLERCODES.md)).
+- Weder Prompts noch Antworten werden gespeichert. Es gibt keine Kontingente je Schlüssel und keine Bilderzeugung. Fehler sind deutsch, nennen das fehlerhafte Feld in `param` und tragen einen stabilen `code` ([FEHLERCODES.md](FEHLERCODES.md)); der Header `X-Error-Code` nennt dazu den gemeinsamen Namen.
 
 ## Bilder
 

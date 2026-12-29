@@ -21,6 +21,7 @@ Diese Begriffe werden in allen Betriebsdokumenten einheitlich verwendet.
 | **Katalog** | Feste Allowlist herunterladbarer Modelle. Eingebaut ist die Gemma-4-Familie; weitere Einträge stehen in `catalog.local.json`. |
 | **Profil (automatisch)** | Die vom Agent aus Hardware (RAM, VRAM, Kerne) und Modell berechneten Slots, Kontext pro Slot, KV-Typ und GPU-Modus. Siehe [BETRIEB.md](BETRIEB.md). |
 | **Report** | Der Zustandsbericht des Agents im Heartbeat: Zustand, Fehlercode, Hardware, Slots, Kontext, Geschwindigkeit, Engine-Version. |
+| **Import-Reservierung** | Eine Anwendung meldet einen laufenden Import an (`/v1/import-leases`). Bis sie ihn beendet, hält die Zentrale kein laufendes Modell an. |
 | **Heartbeat / Lease** | Der Agent meldet sich regelmäßig. Die Zentrale vergibt eine Routing-Freigabe (Lease) von 20 Sekunden; ohne Heartbeat läuft sie ab und der Knoten wird nicht mehr genutzt. |
 | **Warteschlange** | Faire Warteschlange je Modell in der Zentrale für Anfragen, die gerade keinen freien Slot finden. Fair reihum über API-Keys, dann über Benutzer-IDs. |
 | **Priorität** | `X-Priority: background` markiert Batch-Anfragen. Sie nutzen nur Kapazität, auf die keine interaktive Anfrage wartet. |

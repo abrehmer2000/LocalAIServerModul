@@ -250,6 +250,8 @@ window.KB = {
       "Die Modellquelle verlangt eine Freigabe. Download wurde nicht gestartet.",
     outbound_agent_required:
       "Dieser Server verwendet noch den direkten Verbindungsmodus. Für Modellverwaltung einen neuen Agenten im ausgehenden Modus anmelden.",
+    import_running:
+      "Eine Anwendung importiert gerade Dokumente. Bitte warten oder die Aktion ausdrücklich bestätigen.",
     model_not_in_catalog:
       "Dieses Modell ist noch nicht im Downloadkatalog enthalten.",
     node_not_ready_or_busy:
@@ -278,6 +280,15 @@ window.KB = {
     if (!response.ok) {
       const code =
         typeof data.error === "string" ? data.error : data.error?.code;
+      // The central protects running imports; the operator may go ahead, e.g. after a crashed import.
+      if (
+        code === "import_running" &&
+        !body?.override_import &&
+        confirm(
+          "Eine Anwendung importiert gerade Dokumente. Wird das Modell jetzt angehalten oder neu gestartet, kann der Import abbrechen. Trotzdem fortfahren?",
+        )
+      )
+        return adminRequest(path, { ...body, override_import: true }, method);
       const failure = Error(
         errorMessages[code] ||
           "Verwaltungsaktion fehlgeschlagen (HTTP " + response.status + ").",

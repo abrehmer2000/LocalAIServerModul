@@ -62,7 +62,8 @@ Richtung: `cmd → central/agent → gateway/control → pool/store/engine/runti
 | CA, Gateway-Zertifikat | `<dir>/pki/` (Dateien, 0600) |
 | Statische Betreiberkonfiguration | `config.json` (optional, Dateimodus) |
 | Agent-Identität und Einstellungen | Agent-Verzeichnis (`agent.json`, `settings.json`, Modelle) |
-| Reports, Leases, Queue | nur im Speicher; geht beim Neustart verloren (gewollt) |
+| Import-Reservierungen | `store`, Tabelle `import_leases` (Schema 10) |
+| Reports, Leases (Heartbeat), Queue | nur im Speicher; geht beim Neustart verloren (gewollt) |
 
 ## Anfragepfad (6 Schritte)
 

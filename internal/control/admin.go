@@ -208,6 +208,8 @@ type actionRequest struct {
 	IdleSeconds *int  `json:"idle_seconds"`
 	// Approve is the SHA-256 of an agent-supplied local file the operator confirms in the GUI.
 	Approve string `json:"approve_sha256"`
+	// OverrideImport stops or restarts the model although a client announced a running import.
+	OverrideImport bool `json:"override_import"`
 }
 
 func (s *Service) action(w http.ResponseWriter, r *http.Request) {
@@ -238,6 +240,9 @@ var rejected = map[string]string{"error": "control request rejected"}
 func (s *Service) applyAction(ctx context.Context, n config.Node, in actionRequest) (int, any) {
 	if n.Connection != "outbound" {
 		return 409, map[string]string{"error": "outbound_agent_required"}
+	}
+	if status, body := s.importRunning(ctx, n.ID, in); status != 0 {
+		return status, body
 	}
 	if p, ok := catalog.Lookup(n.Model); ok && p.Source == catalog.HubSource && in.Action != "stop" {
 		// A library model must not be removed between this check and the stored plan (hubRemove looks at the plans).

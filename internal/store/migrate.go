@@ -48,6 +48,9 @@ func migrations() []migration {
 		// The error code of an automatic start that was refused; the entry stays so the dashboard can show it.
 		{version: 9, sql: `
  ALTER TABLE slot_starts ADD COLUMN error TEXT NOT NULL DEFAULT '';`},
+		// Running imports of clients; a row blocks stopping or restarting a model until it is released.
+		{version: 10, sql: `
+ CREATE TABLE IF NOT EXISTS import_leases(id TEXT PRIMARY KEY, key_id TEXT NOT NULL, expires INTEGER NOT NULL);`},
 	}
 }
 

@@ -50,7 +50,8 @@ func anthropicError(w http.ResponseWriter, status int, msg string) {
 
 // anthropicParamWriter adds the offending field as `param`, like the OpenAI path; empty param is omitted.
 func anthropicParamWriter(param string) errorWriter {
-	return func(w http.ResponseWriter, status int, _, msg string) {
+	return func(w http.ResponseWriter, status int, code, msg string) {
+		setErrorCode(w, code)
 		body := map[string]any{"type": anthropicErrType(status), "message": msg}
 		if param != "" {
 			body["param"] = param
@@ -88,7 +89,8 @@ func (g *Gateway) rejectA(w http.ResponseWriter, e event.Event, status int, code
 	g.rejectWith(anthropicCodeless, w, e, status, code, msg)
 }
 
-func anthropicCodeless(w http.ResponseWriter, status int, _, msg string) {
+func anthropicCodeless(w http.ResponseWriter, status int, code, msg string) {
+	setErrorCode(w, code)
 	anthropicError(w, status, msg)
 }
 
@@ -120,7 +122,7 @@ func (g *Gateway) countTokens(w http.ResponseWriter, r *http.Request) {
 	n := int64(max(1, chars/4))
 	e.Model, e.Type, e.Status, e.PromptTokens = q.model, "tokens.counted", 200, &n
 	if err = g.append(e); err != nil {
-		anthropicError(w, 503, "Audit-Speicher nicht verfügbar")
+		anthropicCodeless(w, 503, "audit_unavailable", "Audit-Speicher nicht verfügbar")
 		return
 	}
 	writeJSON(w, 200, map[string]int64{"input_tokens": n})

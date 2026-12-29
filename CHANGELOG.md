@@ -2,6 +2,12 @@
 
 Verhaltensänderungen seit Commit `84cc728` (Stand 01.12.2026). Das Umstellen einer bestehenden Installation beschreibt [UPGRADE.md](UPGRADE.md). Fehlerbedeutungen: [FEHLERCODES.md](FEHLERCODES.md). Begriffe: [GLOSSAR.md](GLOSSAR.md).
 
+## Auskunft über Modelle und Schutz laufender Importe
+
+- **`GET /v1/models/{modell}/capabilities`** meldet Bildunterstützung, Plätze, Kontext und Grenzen eines Modells. Anwendungen erkennen damit vor der ersten Anfrage, ob sie Bilder schicken können.
+- **Import-Reservierung** (`/v1/import-leases`): Solange eine Anwendung einen Import angemeldet hat, wird ein laufendes Modell nicht versehentlich angehalten oder neu gestartet (409 `import_running`, im Dashboard mit Bestätigung möglich). Datenbankschema 10.
+- **Gemeinsame Fehlernamen**: Jede Fehlerantwort trägt zusätzlich den Header `X-Error-Code`. Der `code` im Body ändert sich nicht.
+
 ## Audit-Schutz vor Fluten und Zeitüberschreitungen
 
 - **Anfragen ohne gültigen Schlüssel** schreiben keine Einzelzeilen mehr ins Audit: ein Ereignis `auth.rejected_summary` (Anzahl `count`, bis zu 10 `source_ips`) pro Minute. Mehr als 20 Fehlversuche pro Minute und Quelladresse ergeben 429 `too_many_auth_failures` mit `Retry-After`, ohne Datenbankzugriff. Widerrufene Schlüssel (`key_revoked`) werden weiter einzeln erfasst.

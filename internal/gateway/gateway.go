@@ -87,7 +87,11 @@ func (g *Gateway) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) { writeJSON(w, 200, map[string]string{"status": "ok"}) })
 	mux.HandleFunc("GET /v1/models", g.models)
+	mux.HandleFunc("GET /v1/models/{model}/capabilities", g.capabilities)
 	mux.HandleFunc("GET /v1/status", g.status)
+	mux.HandleFunc("POST /v1/import-leases", g.createImportLease)
+	mux.HandleFunc("PUT /v1/import-leases/{id}", g.renewImportLease)
+	mux.HandleFunc("DELETE /v1/import-leases/{id}", g.releaseImportLease)
 	mux.Handle("GET /admin/metrics", g.Admin(g.MetricsHandler()))
 	ui := webui.Handler()
 	mux.Handle("/{$}", ollamaRoot(ui))
@@ -112,6 +116,7 @@ func writeJSON(w http.ResponseWriter, status int, v any) {
 	_ = json.NewEncoder(w).Encode(v)
 }
 func apiError(w http.ResponseWriter, status int, code, message string) {
+	setErrorCode(w, code)
 	writeJSON(w, status, map[string]any{"error": map[string]any{"message": message, "type": "gateway_error", "param": nil, "code": code}})
 }
 
@@ -122,6 +127,7 @@ func paramWriter(param string) errorWriter {
 		if param != "" {
 			p = param
 		}
+		setErrorCode(w, code)
 		writeJSON(w, status, map[string]any{"error": map[string]any{"message": msg, "type": "gateway_error", "param": p, "code": code}})
 	}
 }
