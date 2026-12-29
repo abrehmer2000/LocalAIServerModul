@@ -41,3 +41,30 @@ func TestBrowserHandlerHintEscapesHost(t *testing.T) {
 		t.Fatalf("unescaped host: %q", rec.Body.String())
 	}
 }
+
+func TestBrowserHandlerForwardsOnlyKnownDeletes(t *testing.T) {
+	t.Parallel()
+	var got []string
+	backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		got = append(got, r.Method+" "+r.URL.Path)
+	}))
+	defer backend.Close()
+	h, err := BrowserHandler(backend.URL, "", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for path, want := range map[string]int{
+		"/admin/hub/demo":              http.StatusOK,
+		"/admin/import-leases/lease-1": http.StatusOK,
+		"/admin/keys/key-1":            http.StatusMethodNotAllowed,
+	} {
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, httptest.NewRequest(http.MethodDelete, path, nil))
+		if rec.Code != want {
+			t.Errorf("DELETE %s: status %d, want %d", path, rec.Code, want)
+		}
+	}
+	if len(got) != 2 {
+		t.Errorf("forwarded %v, want exactly the two allowed deletes", got)
+	}
+}

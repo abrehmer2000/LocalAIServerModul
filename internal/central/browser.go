@@ -95,7 +95,7 @@ func newProxy(target *url.URL, tc *tls.Config) *httputil.ReverseProxy {
 }
 
 func forwardManagement(proxy *httputil.ReverseProxy, w http.ResponseWriter, r *http.Request) {
-	if r.Method != "GET" && r.Method != "POST" && !(r.Method == "DELETE" && strings.HasPrefix(r.URL.Path, "/admin/hub/")) {
+	if r.Method != "GET" && r.Method != "POST" && !(r.Method == "DELETE" && deletable(r.URL.Path)) {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
@@ -109,6 +109,11 @@ func forwardManagement(proxy *httputil.ReverseProxy, w http.ResponseWriter, r *h
 	r = r.WithContext(ctx)
 	r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
 	proxy.ServeHTTP(w, r)
+}
+
+// deletable names the management resources the dashboard port may remove.
+func deletable(path string) bool {
+	return strings.HasPrefix(path, "/admin/hub/") || strings.HasPrefix(path, "/admin/import-leases/")
 }
 
 func forwardRead(proxy *httputil.ReverseProxy, w http.ResponseWriter, r *http.Request) {
